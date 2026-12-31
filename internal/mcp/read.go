@@ -55,9 +55,11 @@ type readOutput struct {
 }
 
 // read is memory_read's handler: the service chooses each document's chunk, the passages are cut to the
-// bytes asked, and the answer is brought within the byte budget. An inspected call is a look: no opening
-// is counted and the journal keeps no row — not even when its arguments are refused, a scope's refusal
-// aside.
+// bytes asked, and the answer is brought within the byte budget. The documents the answer keeps are the
+// reads: each is named in the journal's row, and an uninspected call counts each an opening — one that
+// stands with an error, or that the budget dropped, was no read of it. An inspected call is a look: no
+// opening is counted and the journal keeps no row — not even when its arguments are refused, a scope's
+// refusal aside.
 func (s *Server) read(ctx context.Context, _ *gomcp.CallToolRequest, in readInput) (*gomcp.CallToolResult, readOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out readOutput
 	tok, res := s.require(ctx, store.ScopeRead)
@@ -75,7 +77,7 @@ func (s *Server) read(ctx context.Context, _ *gomcp.CallToolRequest, in readInpu
 		passageBytes = *in.PassageBytes
 	}
 	r, err := s.svc.ReadPassages(ctx, tok, &service.ReadRequest{Bundle: in.Bundle, Paths: in.Paths, Query: in.Query,
-		PassageBytes: passageBytes, Section: in.Section, Unlogged: in.Inspect})
+		PassageBytes: passageBytes, Section: in.Section})
 	if err != nil {
 		return fail(readTool.Name, err), out, nil
 	}
@@ -85,16 +87,30 @@ func (s *Server) read(ctx context.Context, _ *gomcp.CallToolRequest, in readInpu
 		texts[i] = r.Documents[i].Passage
 	}
 	s.fitRead(&out, texts, passageBytes)
+	for i := range out.Documents {
+		if out.Documents[i].Error != "" || r.Views[i] == nil {
+			continue
+		}
+		readFound(ctx, r.Views[i])
+	}
+	if !in.Inspect {
+		for i := range out.Documents {
+			if out.Documents[i].Error == "" && r.Views[i] != nil {
+				s.svc.CountOpened(ctx, r.Views[i])
+			}
+		}
+	}
 	return nil, out, nil
 }
 
 // fitRead cuts the passages to the bytes asked and brings the answer within the byte budget. texts are the
 // chunks the passages are cut from, in the documents' order, so a passage is cut from its chunk, never
 // from a passage already cut. Over the budget, the passages are cut first — all to one number of bytes,
-// the largest that fits, found by halves (the marker of a cut passage may leave a smaller cap chosen than
-// the largest that would fit: the answer is within the budget, never over it) —; then the documents go,
-// from the end, counted in dropped and named in dropped_paths. The answer says truncated when anything
-// was cut by the budget or dropped.
+// the largest that fits —; then the documents go, from the end, counted in dropped and named in dropped_paths.
+// The answer says truncated when anything was cut by the budget or dropped. A passage's size does not grow
+// with the cap — a cut one ends in a marker and a whole one does not — so the largest cap that fits is
+// found as a pack's is: the breakpoints are tried from the largest down, every whole length and the byte
+// below it, and between two of them, where the answer only grows with the cap, by halves.
 func (s *Server) fitRead(out *readOutput, texts []string, passageBytes int) {
 	cutTo := func(n int) readOutput {
 		c := *out
@@ -109,16 +125,45 @@ func (s *Server) fitRead(out *readOutput, texts []string, passageBytes int) {
 		return
 	}
 	out.Truncated = true
-	lo, hi := 0, passageBytes
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if s.fits(cutTo(mid)) {
-			lo = mid
-		} else {
-			hi = mid - 1
+	// whole is a passage whole: its chunk to passage_bytes — the largest cap that leaves it as it is.
+	whole := make([]int, len(texts))
+	longest := 0
+	for i := range whole {
+		whole[i] = min(len(texts[i]), passageBytes)
+		longest = max(longest, whole[i])
+	}
+	points := []int{0}
+	for _, w := range whole {
+		if w > 0 {
+			points = append(points, w, w-1)
 		}
 	}
-	*out = cutTo(lo)
+	slices.Sort(points)
+	points = slices.Compact(points)
+	above := longest + 1 // the smallest cap known not to fit: none, past the largest
+	capThatFits := 0
+	for _, p := range slices.Backward(points) {
+		if !s.fits(cutTo(p)) {
+			above = p
+			continue
+		}
+		// p fits and above does not: the largest cap that fits stands between them.
+		lo, hi := p, above-1
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if s.fits(cutTo(mid)) {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		capThatFits = lo
+		break
+	}
+	*out = cutTo(capThatFits)
+	if s.fits(out) {
+		return
+	}
 	for len(out.Documents) > 0 && !s.fits(out) {
 		last := out.Documents[len(out.Documents)-1]
 		out.Documents = out.Documents[:len(out.Documents)-1]

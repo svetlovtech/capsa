@@ -162,11 +162,10 @@ func TestMemoryReadWithTheBreakerOpen(t *testing.T) {
 	assert.Equal(t, "word", res["mode"])
 	assert.Contains(t, res["fallback_reason"], "embedding provider failed:")
 
-	// Inside the pause the provider is not asked: the reason is the breaker's, and the answer comes at once.
+	// Inside the pause the provider is not asked: the reason is the breaker's, and the provider's call
+	// count stands — the wall clock is nobody's to read, a slow machine being one too.
 	calls := srv.calls.Load()
-	began := time.Now()
 	res = e.must(toolMemoryRead, args)
-	assert.Less(t, time.Since(began), 100*time.Millisecond, "no wait: the provider is not asked")
 	assert.Equal(t, "word", res["mode"])
 	assert.Contains(t, res["fallback_reason"], "embedding provider not asked: it failed")
 	assert.Equal(t, calls, srv.calls.Load(), "the server is asked nothing")
@@ -273,4 +272,190 @@ func TestMemoryReadIsListedAfterTheContext(t *testing.T) {
 	require.NotEqual(t, -1, i, "the tool is listed")
 	assert.Equal(t, toolMemoryContext, names[i-1], "after memory_context")
 	assert.Equal(t, toolMemoryGet, names[i+1], "before memory_get")
+}
+
+// The sections are resolved from the document's own outline, not from a chunk's headings: the chunker packs
+// the sections after the first under the one before them, and the section asked is its own text alone — a
+// document of two short sections answers each by name, and one that is not in the body is the entry's error.
+func TestMemoryReadNamesASectionTheOutlineHolds(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/small", "---\ntype: Note\ntitle: Small\n---\n# Alpha\n\nfirst alpha line\n\n# Beta\n\nbeta line here\n")
+
+	// The precondition: both sections share one chunk, headed by the first.
+	whole := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/small"],"query":"alpha"}`)
+	docs := packObjects(t, whole, "documents")
+	require.Len(t, docs, 1)
+	assert.Equal(t, "Alpha", docs[0]["heading"])
+	assert.Contains(t, docs[0]["passage"], "first alpha line")
+	assert.Contains(t, docs[0]["passage"], "beta line here", "the chunk holds both sections")
+
+	// The section asked is its own text alone, whatever chunk it was packed under.
+	for _, c := range []struct{ section, line, other string }{
+		{"Beta", "beta line here", "first alpha line"},
+		{"Alpha", "first alpha line", "beta line here"},
+	} {
+		bySection := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/small"],"query":"alpha","section":"`+c.section+`"}`)
+		docs = packObjects(t, bySection, "documents")
+		require.Len(t, docs, 1, c.section)
+		assert.Equal(t, c.section, docs[0]["heading"], c.section)
+		assert.Contains(t, docs[0]["passage"], c.line, c.section)
+		assert.NotContains(t, docs[0]["passage"], c.other, "%s: the passage is the section's own text", c.section)
+	}
+
+	// The breadcrumb's last link names a section of its own: the text is that section's, and the heading
+	// the breadcrumb whole.
+	f.put(t, opsBundle, "notes/deep", "---\ntype: Note\ntitle: Deep\n---\n# Top\n\n"+strings.Repeat("top line. ", 80)+"\n\n## Top > Deep\n\ndeep line here\n")
+	deep := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/deep"],"query":"deep","section":"Deep"}`)
+	docs = packObjects(t, deep, "documents")
+	require.Len(t, docs, 1)
+	assert.Equal(t, "Top > Deep", docs[0]["heading"])
+	assert.Contains(t, docs[0]["passage"], "deep line here")
+	assert.NotContains(t, docs[0]["passage"], "top line", "the parent section's text stays out")
+}
+
+// A named task is read as the document it is: its chunks are ranked like any document's — the words answer
+// the chunk the query's terms are in, and the vectors say pending only when no vector of the configured
+// identity stands. The ordinary searches keep the tasks out; a read of one named document admits it.
+func TestMemoryReadsANamedTask(t *testing.T) {
+	taskFile := "---\ntype: Task\nstatus: open\ntitle: Ship\n---\n# One\n\n" + strings.Repeat("first task line. ", 50) + "\n\n# Two\n\n" + strings.Repeat("the second task waits. ", 50) + "kubernetes\n"
+
+	// The words: the chunk the query's term is in answers, not the task's first.
+	f := newFixtureWithoutProvider(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "tasks/ship", taskFile)
+	byWords := e.must(toolMemoryRead, `{"bundle":"ops","paths":["tasks/ship"],"query":"kubernetes"}`)
+	docs := packObjects(t, byWords, "documents")
+	require.Len(t, docs, 1)
+	assert.Equal(t, "Two", docs[0]["heading"], "the words rank the document's chunks")
+	assert.Contains(t, docs[0]["passage"], "kubernetes")
+	assert.Greater(t, docs[0]["score"], float64(0))
+
+	// The vectors: the chunk with the vector nearest the query answers, pending stays away.
+	w := newFixture(t)
+	we := w.endpoint(t, w.plain[tokenReader])
+	w.put(t, opsBundle, "tasks/ship", taskFile)
+	byVectors := we.must(toolMemoryRead, `{"bundle":"ops","paths":["tasks/ship"],"query":"kubernetes"}`)
+	assert.Equal(t, "vector", byVectors["mode"])
+	docs = packObjects(t, byVectors, "documents")
+	require.Len(t, docs, 1)
+	assert.Equal(t, "Two", docs[0]["heading"])
+	assert.NotContains(t, docs[0], "pending", "the task's chunk was ranked")
+	assert.Greater(t, docs[0]["score"], float64(0))
+}
+
+// An identifier glued in lower case is one term of the query and the stem of nothing in the normalised
+// words: the words as written answer it, a search's standby, with the plain index's score — the passage is
+// not the first chunk's with no score.
+func TestMemoryReadAsksTheWordsAsWritten(t *testing.T) {
+	f := newFixtureWithoutProvider(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/glued", "---\ntype: Note\ntitle: Glued\n---\n# Notes\n\nuse memoryList to list the memories\n")
+
+	asWritten := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/glued"],"query":"memorylist"}`)
+	docs := packObjects(t, asWritten, "documents")
+	require.Len(t, docs, 1)
+	assert.Equal(t, "Notes", docs[0]["heading"])
+	assert.Contains(t, docs[0]["passage"], "memoryList")
+	assert.Greater(t, docs[0]["score"], float64(0), "the plain index's score, not the first chunk's none")
+}
+
+// The row of a read of several documents names every document the answer holds — a path that errored and
+// one the byte budget dropped are not among them — and an uninspected call counts each kept document an
+// opening, once: the dropped and the errored are no read of it. An inspected call counts nothing and
+// leaves no row.
+func TestMemoryReadKeysAndCountsTheDocumentsItKeeps(t *testing.T) {
+	f, e := threeNotes(t)
+	rows := func() int {
+		page, err := f.svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		return len(page.Journal)
+	}
+	last := func() store.JournalEntry {
+		page, err := f.svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		require.NotEmpty(t, page.Journal)
+		return page.Journal[len(page.Journal)-1]
+	}
+	key := func(p string) string { return opsBundle + "/" + p }
+	readsOf := func(e *endpoint, p string) float64 {
+		page := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","fields":["path","reads"]}`)
+		for _, row := range packObjects(t, page, "concepts") {
+			if row["path"] == p {
+				return row["reads"].(map[string]any)["opened"].(float64)
+			}
+		}
+		return -1
+	}
+
+	// Every document answered is named; a path that errored is not, and is no read of it.
+	e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/a","notes/ghost","notes/c"],"query":"note"}`)
+	assert.Equal(t, []string{key("notes/a"), key("notes/c")}, last().Targets)
+	assert.Equal(t, key("notes/a"), last().Target, "the first document the answer holds")
+	assert.Equal(t, float64(1), readsOf(e, "notes/a"), "the answer's document is an opening")
+	assert.Equal(t, float64(1), readsOf(e, "notes/c"))
+	assert.Equal(t, float64(0), readsOf(e, "notes/b"), "the document the call did not name")
+
+	// The byte budget drops a document from the end: it is not named, and no opening is counted for it.
+	// The budget is one byte under the answer that holds all three with no passage, so no cap fits and
+	// the third document goes.
+	probe := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"query":"note","passage_bytes":0,"inspect":true}`)
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: jsonBytes(probe) - 1})
+	wide := f.endpoint(t, f.plain[tokenReader])
+	got := wide.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"query":"note"}`)
+	require.Equal(t, float64(1), got["dropped"], "the third document is dropped")
+	assert.Equal(t, []string{key("notes/a"), key("notes/b")}, last().Targets, "the dropped document is not named")
+	assert.Equal(t, float64(2), readsOf(wide, "notes/a"), "the kept documents are the openings")
+	assert.Equal(t, float64(1), readsOf(wide, "notes/c"), "a dropped document is no read of it")
+	assert.Equal(t, float64(0), readsOf(wide, "notes/b"), "the document the first call did not keep")
+
+	// An inspected call is a look: no row, and no opening.
+	before := readsOf(wide, "notes/a")
+	count := rows()
+	inspected := wide.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/a"],"query":"note","inspect":true}`)
+	require.Len(t, listed(t, inspected), 1)
+	assert.Equal(t, count, rows(), "an inspected call leaves no row")
+	assert.Equal(t, before, readsOf(wide, "notes/a"), "inspect counts nothing")
+}
+
+// The cap the budget cuts the passages by is the largest that fits: a passage's size does not grow with
+// the cap — a cut one ends in a marker and a whole one does not — so the breakpoints stand beside the
+// search by halves, and the answer is never a smaller cap than the largest that fits.
+func TestMemoryReadCutsToTheLargestCapThatFits(t *testing.T) {
+	f := newFixture(t)
+	small := &Server{opts: f.srv.opts}
+	title := strings.Repeat("t", 500) // a long title: the answer's weight beside the passages
+	long, short := strings.Repeat("x", 800), strings.Repeat("y", 201)
+	build := func() (*readOutput, []string) {
+		out := &readOutput{Mode: "vector", Documents: []service.ReadDocument{
+			{Path: "a", Title: title, Passage: long, Score: 1, Version: 1},
+			{Path: "b", Title: title, Passage: short, Score: 1, Version: 1},
+		}}
+		return out, []string{long, short}
+	}
+	const passageBytes, budget = 800, 1029
+	small.opts.MaxResultBytes = budget
+	out, texts := build()
+	small.fitRead(out, texts, passageBytes)
+	require.True(t, small.fits(out), "the answer is within the budget")
+	require.Len(t, out.Documents, 2, "nothing was dropped")
+
+	// The cap is the largest that fits: the whole answer at it, byte for byte — a search by halves alone
+	// steps over the cap that crosses a passage from cut to whole.
+	largest := 0
+	for c := passageBytes; c >= 0; c-- {
+		candidate := *out
+		candidate.Documents = slices.Clone(out.Documents)
+		for i := range candidate.Documents {
+			candidate.Documents[i].Passage = packPassage(texts[i], c)
+		}
+		if small.fits(&candidate) {
+			largest = c
+			break
+		}
+	}
+	require.Positive(t, largest, "a cap that fits stands")
+	assert.Equal(t, packPassage(long, largest), out.Documents[0].Passage, "the largest cap that fits")
+	assert.Equal(t, packPassage(short, largest), out.Documents[1].Passage, "the largest cap that fits")
+	assert.True(t, out.Truncated)
 }
