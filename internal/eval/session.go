@@ -11,6 +11,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The price of a session: the bytes of the answers a fixed sequence of calls makes — the start, a search,
@@ -94,6 +95,23 @@ const SessionNote = "tokens are estimates: the bytes over 3.6 a token for Englis
 // ErrSessionNotComparable names a document the compare cannot set against another.
 var ErrSessionNotComparable = errors.New("the sessions are not comparable")
 
+// ErrSessionNotADocument names a file that is not a session's document as the command writes one.
+var ErrSessionNotADocument = errors.New("not a session's document")
+
+// CheckDocument refuses a document the command did not write: a profile it does not know, no bundle or
+// no call — an empty one would stand against another empty one and say that nothing grew.
+func (p *SessionProfile) CheckDocument() error {
+	switch {
+	case p.Profile != ProfileReader && p.Profile != ProfileCurator:
+		return fmt.Errorf("%w: the profile is %q, not %s or %s", ErrSessionNotADocument, p.Profile, ProfileReader, ProfileCurator)
+	case strings.TrimSpace(p.Slug) == "":
+		return fmt.Errorf("%w: no bundle is named", ErrSessionNotADocument)
+	case len(p.Calls) == 0:
+		return fmt.Errorf("%w: no call is recorded", ErrSessionNotADocument)
+	}
+	return nil
+}
+
 // SumSessions sets the sums of a profile from its calls: the bytes, the turns and the tokens. The
 // search's line is the caller's: a document stands as its calls make it.
 func (p *SessionProfile) Sum() {
@@ -170,6 +188,12 @@ const SessionGrowthPerCent = 10
 // sequence another build's command made is not set against this one's: ErrSessionNotComparable names
 // the first difference.
 func CompareSessions(before, after *SessionProfile) (*SessionComparison, error) {
+	if err := before.CheckDocument(); err != nil {
+		return nil, fmt.Errorf("the document before: %w", err)
+	}
+	if err := after.CheckDocument(); err != nil {
+		return nil, fmt.Errorf("the document after: %w", err)
+	}
 	cmp := &SessionComparison{Profile: before.Profile, Slug: before.Slug}
 	switch {
 	case before.Profile != after.Profile:
@@ -302,13 +326,24 @@ func cutRunes(s string, n int) string {
 var ErrSessionCallFailed = errors.New("a call of the session answered in error")
 
 // ResetSessionTask writes the curator's task open at SessionTaskPath: made where the bundle has none, and
-// written over what an earlier run left — claimed, noted, completed — so that every run claims the same
-// task. A task a live lease sits on is its holder's: the write is refused and the error says so.
+// written over what an earlier run left — noted, completed — so that every run claims the same task. A run
+// that stopped after its claim left the task in progress under this token's lease: the lease is released
+// first, that the run's claim be a claim and not a renewal. A lease another token holds refuses the reset.
 func ResetSessionTask(ctx context.Context, svc *service.Service, tok *store.Token, slug string) error {
 	var opts []service.WriteOption
-	if v, err := svc.GetConcept(ctx, tok, slug, SessionTaskPath); err == nil {
+	v, err := svc.GetConcept(ctx, tok, slug, SessionTaskPath)
+	switch {
+	case err == nil:
+		// A run that stopped after its claim leaves the task in progress under this token's lease, and the
+		// next claim would renew it — another answer, other bytes. The lease is released first, by its
+		// holder: a lease another token holds refuses the release and the reset with it.
+		if v.Status == okf.TaskInProgress {
+			if v, err = svc.ReleaseTask(ctx, tok, slug, SessionTaskPath); err != nil {
+				return fmt.Errorf("eval session: the curator's task at %s is claimed, and its lease is not this command's to release; it stands until it runs out, then run again: %w", SessionTaskPath, err)
+			}
+		}
 		opts = append(opts, service.ExpectVersion(v.Version))
-	} else if !errors.Is(err, service.ErrNotFound) {
+	case !errors.Is(err, service.ErrNotFound):
 		return fmt.Errorf("eval session: %w", err)
 	}
 	if _, _, err := svc.PutConcept(ctx, tok, slug, SessionTaskPath, SessionTask, opts...); err != nil {
@@ -367,6 +402,10 @@ func RunSession(ctx context.Context, c SessionCaller, o *SessionOptions, at time
 		}
 	}
 	if len(paths) == 0 {
+		if failedCalls(p) > 0 {
+			// The calls that failed are the document's: answered before the bundle's emptiness is named.
+			return p.end()
+		}
 		return nil, fmt.Errorf("eval session: the bundle %s has no concept to read", o.Slug)
 	}
 	paths = paths[:min(len(paths), SessionReads)]
@@ -389,11 +428,15 @@ func RunSession(ctx context.Context, c SessionCaller, o *SessionOptions, at time
 			return nil, err
 		}
 	}
+	return p.end()
+}
+
+// end sums the document and says, in ErrSessionCallFailed, how many of its calls answered in error: the
+// document is answered with it, naming each.
+func (p *SessionProfile) end() (*SessionProfile, error) {
 	p.Sum()
-	for _, call := range p.Calls {
-		if call.Status != SessionOK {
-			return p, fmt.Errorf("%w: %d of %d", ErrSessionCallFailed, failedCalls(p), len(p.Calls))
-		}
+	if n := failedCalls(p); n > 0 {
+		return p, fmt.Errorf("%w: %d of %d", ErrSessionCallFailed, n, len(p.Calls))
 	}
 	return p, nil
 }

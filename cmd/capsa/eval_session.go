@@ -108,8 +108,8 @@ func writeSession(path string, raw []byte) error {
 
 // runSession measures a session in process, as `eval run` asks its questions: the service of the words alone —
 // no embeddings and no reranker, so the search falls to the words and the document says so — and the MCP
-// server's own chain over a transport of the command's own, every call a look. The curator's task is written
-// open before the calls, inside the bundle named.
+// server's own chain over a transport of the command's own, every read a look. The curator's task is written
+// open before the calls, inside the bundle named, and its three task calls write as any client's do.
 func (c *cli) runSession(cmd *cobra.Command, slug, profile string) (*eval.SessionProfile, error) {
 	name, err := eval.ParseProfile(profile)
 	if err != nil {
@@ -147,11 +147,12 @@ func (c *cli) runSession(cmd *cobra.Command, slug, profile string) (*eval.Sessio
 	if err != nil && !errors.Is(err, eval.ErrSessionCallFailed) {
 		return nil, fmt.Errorf("eval session: %w", err)
 	}
-	return p, fmt.Errorf("eval session: %w", err) // ErrSessionCallFailed stays: the caller reads it
+	// ErrSessionCallFailed stays as it is: the caller reads it.
+	return p, err
 }
 
 // sessionClient is the profile's caller: capsa's MCP server over a transport of the command's own, in
-// process — the tools as an agent's client reaches them, every call a look (mcp.ServeInspected).
+// process — the tools as an agent's client reaches them, every read a look (mcp.ServeInspected).
 type sessionClient struct {
 	session *gomcp.ClientSession
 	cancel  context.CancelFunc
@@ -233,6 +234,10 @@ func readSession(path string) (*eval.SessionProfile, error) {
 	var p eval.SessionProfile
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	// A file that is not a session's document is the person's choice, as one of another profile is.
+	if err := p.CheckDocument(); err != nil {
+		return nil, usagef("%s: %s", path, err)
 	}
 	return &p, nil
 }

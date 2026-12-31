@@ -1,9 +1,11 @@
 package eval
 
 import (
+	"context"
 	"errors"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -128,4 +130,80 @@ func TestCompareSessions(t *testing.T) {
 	_, err = CompareSessions(before, other)
 	require.ErrorIs(t, err, ErrSessionNotComparable)
 	assert.True(t, errors.Is(err, ErrSessionNotComparable))
+}
+
+// A document the command did not write is refused by the compare: no profile or one it does not know, no
+// bundle, no call — as `{}` and `null` read — for two empty ones would stand as matching and say that
+// nothing grew.
+func TestCompareSessionsRefusesADocumentTheCommandDidNotWrite(t *testing.T) {
+	for name, blank := range map[string]func(p *SessionProfile){
+		"no profile":     func(p *SessionProfile) { p.Profile = "" },
+		"unknown":        func(p *SessionProfile) { p.Profile = "editor" },
+		"no bundle":      func(p *SessionProfile) { p.Slug = " " },
+		"no call":        func(p *SessionProfile) { p.Calls = nil },
+		"empty and null": func(p *SessionProfile) { *p = SessionProfile{} },
+	} {
+		p := sessionFixture()
+		blank(p)
+		require.ErrorIs(t, p.CheckDocument(), ErrSessionNotADocument, name)
+		_, err := CompareSessions(p, p)
+		require.ErrorIs(t, err, ErrSessionNotADocument, name)
+		assert.Contains(t, err.Error(), "the document before", name)
+		_, err = CompareSessions(sessionFixture(), p)
+		require.ErrorIs(t, err, ErrSessionNotADocument, name)
+		assert.Contains(t, err.Error(), "the document after", name)
+	}
+	assert.NoError(t, sessionFixture().CheckDocument())
+}
+
+// sessionFake is the profile's caller: every call answers its text, in error or not.
+type sessionFake map[string]struct {
+	text   string
+	failed bool
+}
+
+func (f sessionFake) Call(_ context.Context, tool string, _ map[string]any) (string, bool, error) {
+	a := f[tool]
+	return a.text, a.failed, nil
+}
+
+// A run whose listing and search answer in error ends in ErrSessionCallFailed with its document — the
+// three lines, each naming its error — never in the error of a bundle with no concept to read; that one
+// is for a bundle whose calls answered and named nothing.
+func TestRunSessionKeepsTheCallsThatFailed(t *testing.T) {
+	o := &SessionOptions{Profile: ProfileReader, Slug: "smoke"}
+	refused := sessionFake{
+		"memory_whoami": {text: `{"bundles":["smoke"]}`},
+		"memory_list":   {text: `the bundle smoke is not stored here`, failed: true},
+		"memory_search": {text: `no provider: the words did not answer`, failed: true},
+	}
+	p, err := RunSession(t.Context(), refused, o, time.Unix(0, 0))
+	require.ErrorIs(t, err, ErrSessionCallFailed)
+	require.NotNil(t, p, "the document of the calls that failed is answered")
+	assert.Equal(t, []string{"memory_whoami", "memory_list", "memory_search"}, tools(p.Calls))
+	assert.Equal(t, SessionOK, p.Calls[0].Status)
+	assert.Equal(t, "the bundle smoke is not stored here", p.Calls[1].Status)
+	assert.Equal(t, "no provider: the words did not answer", p.Calls[2].Status)
+	assert.Equal(t, 3, p.Turns)
+	assert.Equal(t, p.Calls[0].Bytes+p.Calls[1].Bytes+p.Calls[2].Bytes, p.Bytes)
+
+	empty := sessionFake{
+		"memory_whoami": {text: `{"bundles":["smoke"]}`},
+		"memory_list":   {text: `{"concepts":[]}`},
+		"memory_search": {text: `{"mode":"word","hits":[]}`},
+	}
+	p, err = RunSession(t.Context(), empty, o, time.Unix(0, 0))
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrSessionCallFailed)
+	assert.Contains(t, err.Error(), "the bundle smoke has no concept to read")
+	assert.Nil(t, p)
+}
+
+// tools is the names of the calls, in their order.
+func tools(calls []SessionCall) []string {
+	names := make([]string, 0, len(calls))
+	for _, call := range calls {
+		names = append(names, call.Tool)
+	}
+	return names
 }

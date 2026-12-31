@@ -9,6 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/svetlovtech/capsa/internal/eval"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // sessionDocument writes a reader's document of three calls to a file and answers its path: the search's
@@ -78,6 +81,17 @@ func TestEvalSessionCompare(t *testing.T) {
 	code, out = runArgs(t, "eval", "session", "--before", before, "--after", other)
 	assert.Equal(t, exitUsage, code)
 	assert.Contains(t, out.stderr, "reader and curator")
+
+	// A file that is not a session's document is a usage error naming the file: two empty ones would
+	// stand as matching and say that nothing grew.
+	for name, raw := range map[string]string{"empty.json": "{}", "null.json": "null", "nocall.json": `{"profile":"reader","slug":"smoke"}`} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(raw), 0o644))
+		code, out = runArgs(t, "eval", "session", "--before", before, "--after", path)
+		assert.Equal(t, exitUsage, code, name)
+		assert.Contains(t, out.stderr, "not a session's document", name)
+		assert.Contains(t, out.stderr, name, name)
+	}
 }
 
 // A run makes the profile's calls in process against the configured store: the reader's four, the curator's
@@ -128,6 +142,42 @@ func TestEvalSessionRun(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out.stdout), &again))
 	assert.Equal(t, toolsOf(curator.Calls), toolsOf(again.Calls))
 	for _, call := range again.Calls {
+		assert.Equal(t, "ok", call.Status, call.Tool)
+	}
+
+	// A run that stopped after its claim leaves the task in progress under the command's own lease: the
+	// reset releases it, that the next claim be a claim and not a renewal; a lease another token holds
+	// refuses the reset, and nothing is written.
+	svc := serviceOn(t, from.URL)
+	st := teststore.StoreOnDSN(t, from.URL)
+	tok := &store.Token{ID: "cli:eval", Name: "cli:eval", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	b, err := svc.BundleForRow(t.Context(), tok, "smoke")
+	require.NoError(t, err)
+	leases := func() int {
+		ls, err := st.ListTaskLeases(t.Context(), b.ID)
+		require.NoError(t, err)
+		return len(ls)
+	}
+	require.Equal(t, 0, leases(), "a completed task holds no lease")
+	_, err = svc.ClaimTask(t.Context(), tok, "smoke", eval.SessionTaskPath, "eval")
+	require.NoError(t, err)
+	require.Equal(t, 1, leases())
+	other := &store.Token{ID: "cli:other", Name: "cli:other", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	require.Error(t, eval.ResetSessionTask(t.Context(), svc, other, "smoke"))
+	v, err := svc.GetConcept(t.Context(), tok, "smoke", eval.SessionTaskPath)
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskInProgress, v.Status, "another holder's lease refuses the reset")
+	assert.Equal(t, 1, leases())
+	require.NoError(t, eval.ResetSessionTask(t.Context(), svc, tok, "smoke"))
+	assert.Equal(t, 0, leases(), "the command's own lease is released")
+	v, err = svc.GetConcept(t.Context(), tok, "smoke", eval.SessionTaskPath)
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskOpen, v.Status)
+	code, out = runArgs(t, "eval", "session", "--profile", "curator")
+	require.Equal(t, exitOK, code, out.stderr)
+	var afresh eval.SessionProfile
+	require.NoError(t, json.Unmarshal([]byte(out.stdout), &afresh))
+	for _, call := range afresh.Calls {
 		assert.Equal(t, "ok", call.Status, call.Tool)
 	}
 
