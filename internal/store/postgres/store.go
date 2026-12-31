@@ -48,6 +48,10 @@ type Store struct {
 	// buildMem is the memory the build of the vector index takes for itself alone (Options.IndexBuildMem): a size
 	// with its unit spelled. Empty: the server's own value stands.
 	buildMem string
+	// half says the index of the vector search is over halfvec at this store's width (Options.VectorHalf,
+	// CAPSA_VECTOR_HALF): the column stays `vector`, and the option is the index's alone. Above 2,000 dimensions the
+	// form is halfvec whatever it says (kind).
+	half bool
 	// fileMax is the bound of a blob's write in bytes (SetFileMax, CAPSA_FILE_MAX_MB). Zero stands for the store's
 	// default, defaultFileMax: read by every write of a blob, so it is an atomic.
 	fileMax atomic.Int64
@@ -65,6 +69,10 @@ type Options struct {
 	// size with its unit spelled — 64MB, 512MB, 1GB — as the configuration refuses any other. Empty: the server's
 	// own value stands.
 	IndexBuildMem string
+	// VectorHalf says the index of the vector search is built over halfvec at the store's width (CAPSA_VECTOR_HALF),
+	// off by default: half the bytes a vector in the index, and the search's page is ordered again by the full
+	// vectors. The stored vectors are not touched. Above 2,000 dimensions the index is halfvec's whatever this says.
+	VectorHalf bool
 	// FileStore is the file store of the installation, where a blob's bytes go by their hash (SetFileStore). Nil:
 	// none is set, and a blob's bytes stay in the column.
 	FileStore store.BlobFileStore
@@ -86,7 +94,8 @@ func NewDim(ctx context.Context, db *sql.DB, dim uint) (*Store, error) {
 	return NewDimWith(ctx, db, dim, Options{})
 }
 
-// NewDimWith is NewDim under the options given: the memory of the vector index's build, for the rest as NewDim.
+// NewDimWith is NewDim under the options given: the memory of the vector index's build and the form of its index,
+// for the rest as NewDim.
 func NewDimWith(ctx context.Context, db *sql.DB, dim uint, opts Options) (*Store, error) {
 	fsys, err := Schema()
 	if err != nil {
@@ -95,7 +104,8 @@ func NewDimWith(ctx context.Context, db *sql.DB, dim uint, opts Options) (*Store
 	if err := Apply(ctx, db, fsys); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: normRuleFirstTitle, buildMem: opts.IndexBuildMem, files: opts.FileStore}
+	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: normRuleFirstTitle, buildMem: opts.IndexBuildMem,
+		half: opts.VectorHalf, files: opts.FileStore}
 	s.currentStatuses, s.neverCurrent = listsOf(store.TypeRules())
 	// The index of the vector search is built at the width of the model in use: every process that opens the store
 	// passes here, and a second start changes nothing.

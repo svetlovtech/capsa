@@ -32,8 +32,8 @@ func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 		{4000, "(l2_normalize(embedding)::halfvec(4000)) halfvec_cosine_ops"},
 	} {
 		t.Run(strconv.Itoa(tc.dim), func(t *testing.T) {
-			assert.Contains(t, vectorIndexDefinition(tc.dim), "USING hnsw ("+tc.want+")")
-			assert.Contains(t, vectorIndexDefinition(tc.dim), "WHERE embedding IS NOT NULL AND vector_dims(embedding) = "+strconv.Itoa(tc.dim),
+			assert.Contains(t, vectorIndexDefinition(tc.dim, false), "USING hnsw ("+tc.want+")")
+			assert.Contains(t, vectorIndexDefinition(tc.dim, false), "WHERE embedding IS NOT NULL AND vector_dims(embedding) = "+strconv.Itoa(tc.dim),
 				"the predicate is the same at every width")
 		})
 	}
@@ -45,11 +45,11 @@ func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 		dim        int
 		want       bool
 	}{
-		{"the vector form at its width", vectorIndexDefinition(2000), 2000, true},
-		{"the vector form at another width", vectorIndexDefinition(2000), 1024, false},
-		{"the vector form read as the halfvec width", vectorIndexDefinition(2000), 2048, false},
-		{"the halfvec form at its width", vectorIndexDefinition(2048), 2048, true},
-		{"the halfvec form at the width beside it", vectorIndexDefinition(2048), 2001, false},
+		{"the vector form at its width", vectorIndexDefinition(2000, false), 2000, true},
+		{"the vector form at another width", vectorIndexDefinition(2000, false), 1024, false},
+		{"the vector form read as the halfvec width", vectorIndexDefinition(2000, false), 2048, false},
+		{"the halfvec form at its width", vectorIndexDefinition(2048, false), 2048, true},
+		{"the halfvec form at the width beside it", vectorIndexDefinition(2048, false), 2001, false},
 		{"the halfvec form read as a vector width", theirs, 1024, false},
 		{"the halfvec form at 2000 is not the vector form there", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw ((embedding::halfvec(2000)) halfvec_cosine_ops) WHERE embedding IS NOT NULL`, vectorIndex), 2000, false},
 		{"the halfvec form of the vector as it stands is another form", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw (((embedding)::halfvec(2048)) halfvec_cosine_ops) WHERE ((embedding IS NOT NULL) AND (vector_dims(embedding) = 2048))`, vectorIndex), 2048, false},
@@ -57,7 +57,7 @@ func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 		{"the catalogue's spelling of the vector form", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw (((embedding)::vector(2000)) vector_cosine_ops) WHERE ((embedding IS NOT NULL) AND (vector_dims(embedding) = 2000))`, vectorIndex), 2000, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, indexIsAtWidth(tc.definition, tc.dim))
+			assert.Equal(t, tc.want, indexIsAtWidth(tc.definition, tc.dim, vectorKind(tc.dim, false)))
 		})
 	}
 }
@@ -108,7 +108,7 @@ func openedWide(t *testing.T) (*Store, *sql.DB) {
 
 // Above 2,000 dimensions the index is built over `halfvec` at the width — the column made a unit vector before its
 // cast — the statement of the vector search and the near pass's order by the expression the index holds, the query
-// cast the same way, so the index serves the order, and both answer.
+// cast the same way, so the index serves the order inside its window of candidates, and both answer.
 func TestAboveTwoThousandTheIndexIsHalfvecsAndTheSearchAndTheNearPassAnswer(t *testing.T) {
 	s, db := openedWide(t)
 	ctx := t.Context()
@@ -152,8 +152,11 @@ func TestAboveTwoThousandTheIndexIsHalfvecsAndTheSearchAndTheNearPassAnswer(t *t
 	require.NoError(t, err)
 	plan, err := explain(ctx, tx, s.vectorStatement(halfAxis(0), &store.Filter{EmbeddingModel: nearModel}, nil, 10))
 	require.NoError(t, err)
-	require.Contains(t, plan, "Index Scan using "+vectorIndex+" on chunks k")
-	require.Contains(t, plan, "Presorted Key: (((l2_normalize(k.embedding))::halfvec(2048) <=> '[1,0,0,",
+	// The statement reads its candidates under `k` inside the window, and the page's re-rank reads the chunks under `k`
+	// again outside it: the planner prints the window's table with a suffix (`k_1`), and there the order's first key is
+	// the index's own expression.
+	require.Regexp(t, "Index Scan using "+vectorIndex+" on chunks k(_\\d+)? ", plan)
+	require.Regexp(t, `Presorted Key: \(\(\(l2_normalize\(k(_\d+)?\.embedding\)\)::halfvec\(2048\) <=> '\[1,0,0,`, plan,
 		"the order's first key is the index's own expression")
 	require.Contains(t, plan, "::halfvec(2048)))")
 	require.NoError(t, tx.Rollback())

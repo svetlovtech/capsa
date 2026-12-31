@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"maps"
+	"slices"
 )
 
 // The input schemas of the tools, JSON Schema 2020-12 as the clients see them. Each tool's arguments are
@@ -87,8 +88,8 @@ func asSearch(property json.RawMessage) json.RawMessage {
 
 // contextSchema is memory_context's input: the search's choosing arguments as memory_search's schema
 // spells them — read from that schema, so a filter added there is the pack's too: never a second
-// spelling — without the listing's limit and fields, and with the pack's own four. The properties are
-// written in the name's order, so the bytes never depend on a map's.
+// spelling — without the listing's limit, its fields the pack's own, and with the pack's own four. The
+// properties are written in the name's order, so the bytes never depend on a map's.
 func contextSchema() json.RawMessage {
 	var search struct {
 		Properties map[string]json.RawMessage `json:"properties"`
@@ -101,7 +102,7 @@ func contextSchema() json.RawMessage {
 		search.Properties[name] = asSearch(property)
 	}
 	delete(search.Properties, "limit")
-	delete(search.Properties, "fields")
+	search.Properties["fields"] = packFields
 	// The listing's own two: facets and several queries in one call are memory_search's, not the pack's.
 	delete(search.Properties, "facets")
 	delete(search.Properties, "queries")
@@ -120,11 +121,44 @@ func contextSchema() json.RawMessage {
 	return raw
 }
 
+// packFields is the pack's `fields`: the search's keys of a hit but its passage — the listing's, the
+// same fifteen names, read from the search's constant — and the search's default set when absent. The
+// passage is the pack's own (passage_bytes), and a hit's size is no document's. The property is encoded
+// from its parts, never written as a text: a name is never spliced into a literal.
+var packFields = func() json.RawMessage {
+	var search struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(searchSchema), &search); err != nil {
+		panic("memory_search's input schema: " + err.Error()) // a constant of this package
+	}
+	var fields struct {
+		Type  string `json:"type"`
+		Items struct {
+			Type string   `json:"type"`
+			Enum []string `json:"enum"`
+		} `json:"items"`
+		UniqueItems bool   `json:"uniqueItems"`
+		MinItems    int    `json:"minItems"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(search.Properties["fields"], &fields); err != nil {
+		panic("memory_search's input schema: fields: " + err.Error()) // a constant of this package
+	}
+	fields.Items.Enum = slices.Clone(listingKeys)
+	fields.Description = "Keys of each document of a hit's but the passage, which the pack always carries; absent: path, title, heading, score, snippet, and bundle when none is given"
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		panic("memory_context's fields: " + err.Error()) // the parts encode, as the search's did
+	}
+	return raw
+}()
+
 // packProperties are the pack's own four arguments, each a bound the schema names.
 var packProperties = map[string]json.RawMessage{
 	"limit":         json.RawMessage(`{"type":"integer","minimum":1,"maximum":20,"description":"Hits, 1 to 20; default 5"}`),
 	"passage_bytes": json.RawMessage(`{"type":"integer","minimum":0,"maximum":4000,"description":"Bytes of each hit's passage; default 800; 0: no passage"}`),
-	"hops":          json.RawMessage(`{"type":"integer","minimum":0,"maximum":2,"description":"Links walked from each hit; default 1; 0: none; at most 20 neighbours a hop"}`),
+	"hops":          json.RawMessage(`{"type":"integer","minimum":0,"maximum":2,"description":"Links walked from each hit; default 0: no neighbour; at most 20 neighbours a hop"}`),
 	"inspect":       json.RawMessage(`{"type":"boolean","description":"` + descInspect + `"}`),
 }
 

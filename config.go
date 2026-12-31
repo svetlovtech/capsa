@@ -222,6 +222,10 @@ type Config struct {
 	// chunk's words are normalised at the write into `text_norm`, under an index of their
 	// own. Off is the word search over a chunk's text as it was written.
 	FTSNorm bool
+	// VectorHalf says the index of the vector search is built over halfvec at the model's width (CAPSA_VECTOR_HALF),
+	// off by default: half the bytes a vector in the index, and the search's page is ordered again by the full
+	// vectors. The stored vectors are not touched. Above 2,000 dimensions the index is halfvec's whatever it says.
+	VectorHalf bool
 	// FileMaxMB is the bound of a file's write, in megabytes (CAPSA_FILE_MAX_MB; 50 by default, 1 to 1024): a blob
 	// over it is refused whole by its count, before a byte is written, and never cut.
 	FileMaxMB int
@@ -718,7 +722,8 @@ func indexBuildMem(v string) (value string, ok bool) {
 	return v[:digits] + unit, true
 }
 
-// readSearch reads the word search's normalisation: on until CAPSA_FTS_NORM turns it off.
+// readSearch reads the word search's normalisation — on until CAPSA_FTS_NORM turns it off — and the form of the
+// vector search's index: over halfvec when CAPSA_VECTOR_HALF is on, over vector until then.
 func (c *Config) readSearch() error {
 	c.FTSNorm = true
 	if v := os.Getenv("CAPSA_FTS_NORM"); v != "" {
@@ -727,6 +732,14 @@ func (c *Config) readSearch() error {
 			return fmt.Errorf("CAPSA_FTS_NORM must be a boolean, got %q", v)
 		}
 		c.FTSNorm = b
+	}
+	c.VectorHalf = false
+	if v := os.Getenv("CAPSA_VECTOR_HALF"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("CAPSA_VECTOR_HALF must be a boolean, got %q", v)
+		}
+		c.VectorHalf = b
 	}
 	return nil
 }

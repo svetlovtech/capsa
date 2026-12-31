@@ -1,11 +1,11 @@
 package mcp
 
 // memory_context: a context pack for a query. One call answers what an agent otherwise assembles from
-// a search and a read of each hit — the hits in the search's order, each with the passage the search
-// matched and its neighbours along the links — within the byte budget asked for, bounded by the
-// server's. The pack adds no model and no re-ranking of its own — a configured reranker orders the
-// search's hits as it does for memory_search — and nothing in it is ranked again: a neighbour is
-// listed, never searched.
+// a search and a read of each hit — the hits in the search's order, each as the search's listing
+// answers it with the passage the search matched, its keys chosen by fields — and, when hops asks,
+// its neighbours along the links — within the byte budget asked for, bounded by the server's. The pack
+// adds no model and no re-ranking of its own — a configured reranker orders the search's hits as it
+// does for memory_search — and nothing in it is ranked again: a neighbour is listed, never searched.
 
 import (
 	"context"
@@ -22,11 +22,15 @@ import (
 
 // The pack's own arguments and their bounds: the hits it holds, the bytes of a passage and the hops
 // of the links. A hop holds at most maxPackNeighbors neighbours.
+//
+// The neighbours are asked for: five documents of a pack weighed more than twice a search of twenty
+// listing hits, and the neighbours with the metadata were its weight, not the passages — so the
+// default walks no link (2026-12-31; the kept answers of the pack, context_kept_test.go).
 const (
 	defaultContextLimit = 5
 	maxContextLimit     = 20
 	defaultPassageBytes = 800
-	defaultContextHops  = 1
+	defaultContextHops  = 0
 	maxContextHops      = 2
 	maxPackNeighbors    = 20
 )
@@ -34,15 +38,17 @@ const (
 var contextTool = &gomcp.Tool{
 	Name: "memory_context",
 	Description: "When a search's hits must be read at once, answer a context pack: " +
-		"each with its passage and neighbours, in the search's order. The pack adds no model and no re-ranking of its own: a configured reranker orders the hits as for memory_search; a neighbour is listed, never searched.",
+		"each with its passage; fields picks the keys; hops the neighbours (none by default). " +
+		"No model and no re-ranking of its own: a configured reranker orders the hits as for memory_search; a neighbour is listed, never searched.",
 	Annotations: &readOnly,
 	InputSchema: contextSchema(),
 }
 
 // contextInput is memory_context's input: the search's choosing arguments, embedded as memory_search
 // takes them, and the pack's own. The pack's limit is its own — the hits it holds — and it shadows the
-// search's; fields, the listing's, is not the pack's: the schema refuses it. passage_bytes and hops
-// are pointers: 0 is asked of each, and absent is the default.
+// search's. fields is the search's argument as the pack carries it: the listing's keys of each document,
+// its default the search's own. passage_bytes and hops are pointers: 0 is asked of each, and absent is
+// the default.
 type contextInput struct {
 	searchInput
 	Limit        int  `json:"limit"`
@@ -53,14 +59,17 @@ type contextInput struct {
 	Inspect bool `json:"inspect"`
 }
 
-// packOptions is what a call asks of the pack: its limit, the bytes of a passage and the hops — each
-// the default when absent.
-type packOptions struct{ limit, passageBytes, hops int }
+// packOptions is what a call asks of the pack: its limit, the bytes of a passage, the hops — each the
+// default when absent — and the keys a document keeps.
+type packOptions struct {
+	limit, passageBytes, hops int
+	keep                      map[string]bool
+}
 
-// options reads the call's three: a limit of 0 is the default (the schema refuses the others), and a
+// options reads the call's four: a limit of 0 is the default (the schema refuses the others), and a
 // passage of 0 bytes and 0 hops are asked, not defaulted.
 func (in *contextInput) options() packOptions {
-	o := packOptions{limit: in.Limit, passageBytes: defaultPassageBytes, hops: defaultContextHops}
+	o := packOptions{limit: in.Limit, passageBytes: defaultPassageBytes, hops: defaultContextHops, keep: packKeep(in.Fields, in.Bundle)}
 	if o.limit <= 0 {
 		o.limit = defaultContextLimit
 	}
@@ -73,9 +82,34 @@ func (in *contextInput) options() packOptions {
 	return o
 }
 
+// fieldBundle is a hit's base, as the search's answer carries it where the search named none.
+const fieldBundle = "bundle"
+
+// The pack's own two keys beside a document's listing's: fields names neither — the passage is by
+// passage_bytes, the neighbours by hops — and a document keeps them always.
+const (
+	fieldPassage   = "passage"
+	fieldNeighbors = "neighbors"
+)
+
+// packKeep is what a document keeps of a hit's keys: the listing's keys fields names, and none asked
+// for, the search's default set — as a search's answer without fields, its bundle where the search
+// named none — and beside them always the pack's own two.
+func packKeep(fields []string, bundle string) map[string]bool {
+	keep := projection(defaultKeys)
+	if len(fields) > 0 {
+		keep = projection(fields)
+	} else if bundle == "" {
+		keep[fieldBundle] = true
+	}
+	keep[fieldPassage], keep[fieldNeighbors] = true, true
+	return keep
+}
+
 // documentView is one entry of a pack: a hit as the search's listing answers it — every key of the
-// search's hit but the passage, in its order — beside the passage and the neighbours. The fields are
-// declared here and not embedded: a document carries two keys of its own after the listing's.
+// search's hit but the passage, in its order, those fields keeps written — beside the passage and the
+// neighbours. The fields are declared here and not embedded: a document carries two keys of its own
+// after the listing's.
 type documentView struct {
 	Bundle      string   `json:"bundle"`
 	Path        string   `json:"path"`
@@ -99,7 +133,23 @@ type documentView struct {
 	// Neighbors are the concept's along the links, to the hops asked: the nearest first, as memory_links
 	// orders them. Absent when 0 was asked; an empty list when the concept has none.
 	Neighbors []packNeighbor `json:"neighbors,omitzero"`
+	// keep is the projection of the listing's keys the document was asked for; nil keeps every key.
+	keep map[string]bool
 }
+
+// packDocumentKeys is a document's keys as it is written: the listing's, then the pack's own two, in that
+// order.
+var packDocumentKeys = append(slices.Clone(listingKeys), fieldPassage, fieldNeighbors)
+
+// MarshalJSON is the document whole — when no projection was asked — or only the listing's keys fields
+// named, the passage and the neighbours always beside.
+func (d documentView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
+	return project(documentJSON(d), packDocumentKeys, d.keep)
+}
+
+// documentJSON is a documentView as encoding/json reads its fields: the same type without the
+// MarshalJSON above, which would answer again.
+type documentJSON documentView
 
 // packNeighbor is a neighbour of a pack's document, as memory_get names one — its path, title and type,
 // the link's kind and whether it leaves the document — with the hop it was reached by and, on the
@@ -183,6 +233,7 @@ func (s *Server) contextPack(ctx context.Context, tok *store.Token, r *service.R
 	hits := hitViews(r.Hits, projection(listingKeys))
 	for i := range hits {
 		d := documentOf(&hits[i])
+		d.keep = o.keep
 		if o.passageBytes > 0 {
 			d.Passage = packPassage(hits[i].Text, o.passageBytes)
 		}

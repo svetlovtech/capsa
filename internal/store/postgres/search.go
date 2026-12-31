@@ -140,24 +140,50 @@ func (s *Store) vectorExactStatement(query []float32, f *store.Filter, allowed [
 
 // vectorQuery is the statement of the vector search, on the store's width: by the index (exact false), or as an
 // exact scan (exact true). The index is over the expression the order names — the column cast to the index's type
-// and width, `vector` to 2,000 dimensions and `halfvec` above, a unit vector first (unitCast) — under the predicate
-// the WHERE repeats: a vector stands, is as wide, and was made by the configured model — or, at the first width, by
-// no recorded model. The query is cast the same way, so the operator is the index's own. The filter stands before
-// the order, and the score is 1 − the cosine distance.
+// and width, `vector` to 2,000 dimensions and `halfvec` above and wherever the option is on, a unit vector first
+// (vectorCast) — under the predicate the WHERE repeats: a vector stands, is as wide, and was made by the configured
+// model — or, at the first width, by no recorded model. The query is cast the same way, so the operator is the
+// index's own. The filter stands before the order, and the score is 1 − the cosine distance. Over halfvec the page
+// is ordered again by the full vectors (vectorRerankQuery): the index's order is the candidates' alone.
 func (s *Store) vectorQuery(exact bool, query []float32, f *store.Filter, allowed []string, limit int) *stmt {
 	q := &stmt{}
 	vector := q.param(pgvector.NewVector(query).String())
+	kind := s.kind()
 	asked := vector + fmt.Sprintf(`::vector(%d)`, s.dim)
-	if s.dim > store.FullVectorDim {
-		asked = unitCast(asked, s.dim)
+	if kind == vectorHalf {
+		asked = vectorCast(vector+"::vector", s.dim, kind)
 	}
-	distance := `(` + unitCast("k.embedding", s.dim) + ` <=> ` + asked + `)`
+	distance := `(` + vectorCast("k.embedding", s.dim, kind) + ` <=> ` + asked + `)`
 	if exact {
 		distance = `(k.embedding <=> ` + vector + fmt.Sprintf(`::vector(%d))`, s.dim)
+	} else if kind == vectorHalf {
+		return s.vectorRerankQuery(q, vector, distance, f, allowed, limit)
 	}
 	q.sql = hitColumns + `1 - ` + distance + rankedFrom
 	s.vectorPredicate(q, f, allowed, true)
 	q.add(` ORDER BY ` + distance + `, ` + theRowKey + ` LIMIT ` + q.param(limit))
+	return q
+}
+
+// vectorRerankWindow is how many candidates at the least the half-precision order gives the page that is ordered
+// again by the full vectors; a page wider than a tenth of it asks ten times itself.
+const vectorRerankWindow = 100
+
+// vectorRerankQuery is the statement of the vector search over halfvec: the index's statement — the same order and
+// the same predicate as over vector, the query cast the index's way — stands as the candidates, read in the index's
+// own order up to the window, and the outer statement joins the candidates' chunks to their concepts and bundles,
+// orders them by the distance of the column as it stands against the query of the store's width — the exact
+// statement's distance — and answers the limit. The re-rank reads the full vector of the candidates alone, never of
+// every chunk; the window is a hundred at the least, ten pages at the most — the count the half-precision order was
+// measured with (docs/benchmark.md). The query's placeholder is named again, so no parameter is added for it.
+func (s *Store) vectorRerankQuery(q *stmt, vector, indexed string, f *store.Filter, allowed []string, limit int) *stmt {
+	full := `(k.embedding <=> ` + vector + fmt.Sprintf(`::vector(%d))`, s.dim)
+	q.sql = `WITH candidates AS MATERIALIZED (SELECT k.concept_id, k.ord` + rankedFrom
+	s.vectorPredicate(q, f, allowed, true)
+	q.add(` ORDER BY ` + indexed + `, ` + theRowKey + ` LIMIT ` + q.param(max(vectorRerankWindow, 10*limit)) + `) `)
+	q.add(hitColumns + `1 - ` + full)
+	q.add(` FROM candidates n JOIN chunks k ON k.concept_id = n.concept_id AND k.ord = n.ord` + rankedJoins)
+	q.add(` ORDER BY ` + full + `, ` + theRowKey + ` LIMIT ` + q.param(limit))
 	return q
 }
 
@@ -370,9 +396,12 @@ const (
 	hitHeader  = `(c.data - ARRAY['content','body','frontmatter','tags','link_paths','created_by','superseded_by']::text[])`
 	hitColumns = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(k.embedding_model, ''),
 	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, ` + hitHeader + `, ` + bodyHead + `, ` + contentBytes + `,`
-	hitFrom    = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id AND c.deleted_at IS NULL`
-	rankedFrom = ` FROM chunks k JOIN LATERAL (SELECT ` + conceptColumns + ` FROM concepts c
+	hitFrom = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id AND c.deleted_at IS NULL`
+	// rankedJoins is a chunk's concept and bundle read by its key behind it — the halfvec page's re-rank joins them
+	// to the candidates' chunks the same way.
+	rankedJoins = ` JOIN LATERAL (SELECT ` + conceptColumns + ` FROM concepts c
 		WHERE c.id = k.concept_id AND c.deleted_at IS NULL OFFSET 0) c ON true JOIN bundles b ON b.id = c.bundle_id`
+	rankedFrom = ` FROM chunks k` + rankedJoins
 )
 
 // hits runs the statement, whose last column is the score, and reads one hit a row.
