@@ -28,11 +28,12 @@ const ellipsis = "…"
 // every hit of its page. A variable: a test counts its calls.
 var queryTermsOf = termsOf
 
-// Snippet is one or two lines of a chunk's text about a query: the first line that holds a term of the query — a term
-// as the word search's tokeniser reads it, a run of letters and digits in either's case —; when no line holds one (a
+// Snippet is the snippet of a chunk about a query: the first line that holds a term of the query — a term as the
+// word search's tokeniser reads it, a run of letters and digits in either's case —; when no line holds one (a
 // vector hit, a question in another language), the first line and, while that is short, the second. Blank lines are
 // not lines; runs of spaces are one; the line is cut at a word boundary before SnippetMaxRunes characters and ends
-// with an ellipsis when it was cut. An empty text answers an empty snippet.
+// with an ellipsis when it was cut. An empty text answers an empty snippet. It is the head a hit keeps that the words
+// did not match: a hit they matched answers windowOf.
 func snippet(text, query string) string { return snippetOf(text, termsOf(query)) }
 
 // snippetOf is snippet under the query's terms, read once for a search's page.
@@ -54,6 +55,73 @@ func snippetOf(text string, terms map[string]struct{}) string {
 	return clipLine(lines[0])
 }
 
+// windowOf is the snippet of a hit the word leg matched: the window of SnippetMaxRunes characters centred on the
+// text's densest run of the query's terms — the terms as the word search's tokeniser reads them, no language named
+// —, a word left whole at each edge and an ellipsis at each cut, the ellipses in the bound. The run that holds the
+// most terms answers, the closest of equals first. A text that holds no term keeps the head (snippetOf); one that
+// fits the bound is answered whole.
+func windowOf(text string, terms map[string]struct{}) string {
+	rs := []rune(strings.Join(snippetLines(text), "\n"))
+	marks := termMarks(rs, terms)
+	if len(marks) == 0 {
+		return snippetOf(text, terms)
+	}
+	if len(rs) <= SnippetMaxRunes {
+		return string(rs)
+	}
+	// The content's bound leaves a character to each ellipsis: a run is judged within what a cut window holds.
+	const room = SnippetMaxRunes - 2
+	best, bestEnd, bestCount, bestSpan := 0, 0, -1, 0
+	j := 0
+	for i := range marks {
+		if j < i {
+			j = i
+		}
+		for j+1 < len(marks) && marks[j+1].end-marks[i].start <= room {
+			j++
+		}
+		if count, span := j-i+1, marks[j].end-marks[i].start; count > bestCount || (count == bestCount && span < bestSpan) {
+			best, bestEnd, bestCount, bestSpan = i, j, count, span
+		}
+	}
+	centre := (marks[best].start + marks[bestEnd].end) / 2
+	a := max(0, min(centre-room/2, len(rs)-room))
+	// A word cut at the start is left out whole, never the first term of the run.
+	for a > 0 && a < marks[best].start && !notTermRune(rs[a-1]) {
+		a++
+	}
+	for a > 0 && a < marks[best].start && (rs[a] == ' ' || rs[a] == '\n') {
+		a++
+	}
+	b := min(len(rs), a+SnippetMaxRunes-1-btoi(a > 0))
+	if b < len(rs) {
+		// A word cut at the end is left out whole, never the last term of the run.
+		for b > marks[bestEnd].end && !notTermRune(rs[b-1]) {
+			b--
+		}
+		for b > marks[bestEnd].end && (rs[b-1] == ' ' || rs[b-1] == '\n') {
+			b--
+		}
+	}
+	var out strings.Builder
+	if a > 0 {
+		out.WriteString(ellipsis)
+	}
+	out.WriteString(string(rs[a:b]))
+	if b < len(rs) {
+		out.WriteString(ellipsis)
+	}
+	return out.String()
+}
+
+// btoi is one for true and zero for false.
+func btoi(ok bool) int {
+	if ok {
+		return 1
+	}
+	return 0
+}
+
 // snippetLines is a text as the snippet reads its lines: the ends of a line as a file writes them (LF, CRLF, a lone
 // CR), blank lines left out, the edges trimmed and every run of spaces one.
 func snippetLines(text string) []string {
@@ -72,12 +140,41 @@ func snippetLines(text string) []string {
 // mark with its letter, in the lower case.
 func termsOf(text string) map[string]struct{} {
 	out := map[string]struct{}{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
-	}) {
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), notTermRune) {
 		out[w] = struct{}{}
 	}
 	return out
+}
+
+// notTermRune says whether a character ends a term: everything but a letter, a digit and a combining mark — the
+// word search's tokeniser's own classes, no language named.
+func notTermRune(r rune) bool {
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
+}
+
+// termMarks is a text's terms that the query's terms hold, in the text's order: where each stands, in characters.
+func termMarks(rs []rune, terms map[string]struct{}) []termSpan {
+	var out []termSpan
+	for i := 0; i < len(rs); {
+		if notTermRune(rs[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(rs) && !notTermRune(rs[j]) {
+			j++
+		}
+		if _, is := terms[strings.ToLower(string(rs[i:j]))]; is {
+			out = append(out, termSpan{start: i, end: j})
+		}
+		i = j
+	}
+	return out
+}
+
+// termSpan is a term's place in a text, in characters: [start, end).
+type termSpan struct {
+	start, end int
 }
 
 // holdsTerm says whether a line holds a term of the query.
@@ -120,8 +217,12 @@ func ClipSnippet(line string, n int) string {
 // empty — a concept in the trash, taken between the search and the read.
 func (s *search) listing(ctx context.Context, st *searchState, res *Result, text string) error {
 	terms := queryTermsOf(text)
+	byWords := wordMatched(st)
 	for i := range res.Hits {
 		res.Hits[i].Snippet = snippetOf(res.Hits[i].Text, terms)
+		if _, is := byWords[keyOf(&st.hits[i])]; is {
+			res.Hits[i].Snippet = windowOf(res.Hits[i].Text, terms)
+		}
 		if res.Hits[i].Tags == nil {
 			res.Hits[i].Tags = []string{} // a hit's tags are an array, empty when the concept has none
 		}
@@ -176,6 +277,20 @@ func (s *search) listing(ctx context.Context, st *searchState, res *Result, text
 type rowHits struct {
 	row *store.BundleDatabase
 	at  map[string][]int
+}
+
+// wordMatched is the chunks the word leg answered, by their keys: a hit among them — every hit of the word mode,
+// those the words placed in the hybrid — answers the window around its terms (windowOf); one the vectors placed
+// alone, and one of the nearest words, keeps the head. No state's words: nil, and nobody is matched.
+func wordMatched(st *searchState) map[hitKey]struct{} {
+	if len(st.words) == 0 {
+		return nil
+	}
+	out := make(map[hitKey]struct{}, len(st.words))
+	for i := range st.words {
+		out[keyOf(&st.words[i])] = struct{}{}
+	}
+	return out
 }
 
 // readListing reads through one store the listing's keys of the concepts named by their keys, and sets them on each
