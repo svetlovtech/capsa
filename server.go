@@ -2,6 +2,7 @@ package capsa
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"math"
@@ -97,6 +98,9 @@ type server struct {
 	// near is where the worker's near pass resumes, one cursor a database: the key after its last full page. The
 	// worker's goroutine alone touches it.
 	near service.NearCursors
+	// warmed is the hash of the warm-up file as it last stood warmed; the worker's goroutine alone touches it
+	// (worker.go).
+	warmed [sha256.Size]byte
 	// requests and durations are the HTTP door's two series on the process's registry.
 	requests  *metrics.Counters
 	durations *metrics.Histograms
