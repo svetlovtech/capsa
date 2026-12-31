@@ -48,7 +48,7 @@ func TestToolCallsAreCountedByTheirName(t *testing.T) {
 	// a plugin's tool a test's server declared stays there after the test, as the count of its call does: a series
 	// that stood before this test's calls is not this test's to read.
 	whole := mustNames(t, f.served(t, New(f.svc, &Options{Version: testVersion, Groups: groupNames}), f.plain[tokenAdmin]))
-	assert.Len(t, whole, len(everyTool())+1, "every group on: the whole catalog, memory_grep beside the rest")
+	assert.Len(t, whole, len(everyTool())+2, "every group on: the whole catalog, memory_grep beside the rest, memory_start after memory_whoami")
 	admin.must(toolMemorySearch, `{"query":"`+text+`"}`)
 	admin.must(toolMemorySearch, `{"query":"`+text+`"}`)
 	// A call refused before its handler is no call of the tool: the reader has no write scope.
