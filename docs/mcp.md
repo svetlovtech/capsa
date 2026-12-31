@@ -387,7 +387,7 @@ and nothing changes.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required, never together; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source, errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], missing_targets?[{target, references, from[{path, line}]}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft runs one file's rules and cannot be fixed here ([lint.md](lint.md)). |
-| `memory_health` | read | `bundle`, `review`, `detail`, `limit` (1–100), `cursor` | With `bundle`, `{hygiene{…}}`: the counts of the bundle's hygiene alone — the five heavy parts come with `detail: true` and are left out without it, never written empty: the missing targets most wanted (`most_wanted[{target, references, from[{path, line}]}]` — where each one's links stand), the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)); a review's answer is slim the same way. With `review` beside it, `{review: {total, by_reason, candidates[{path, type, status, version, reasons[{rule, name, figures{age_days, findings?}}]}], next_cursor?}}` — a page of the bundle's review; `name` is the rule's name in the linter's registry (`broken-link`, `concept-island`: the word beside the id, which two rules share — `OKF-I015` and `CAPSA-I015` — absent for `source_changed`, which no rule makes) Without `bundle`, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. In every shape `embeddings{configured, breaker, failures, since, last_error}`: the embeddings provider's state — without one configured, `configured: false` alone; with one, `breaker` is `open` or `closed`, and open answers the failures in a row, the time of the last one (`since`, UTC; sixty seconds are counted from it) and its class (`last_error`: a status with its code, a transport error or a timeout — never a key, never an address) — a search asks nothing of an open breaker, and answers by the words. Counts and identifiers only. |
+| `memory_health` | read; write for `fix: apply` | `bundle`, `review`, `detail`, `limit` (1–100; with `fix`, 1–50), `cursor`, `fix`: `dry-run` \| `apply`, `confirm` | With `bundle`, `{hygiene{…}}`: the counts of the bundle's hygiene alone — the five heavy parts come with `detail: true` and are left out without it, never written empty: the missing targets most wanted (`most_wanted[{target, references, from[{path, line}]}]` — where each one's links stand), the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)); a review's answer is slim the same way. With `review` beside it, `{review: {total, by_reason, candidates[{path, type, status, version, reasons[{rule, name, figures{age_days, findings?}}]}], next_cursor?}}` — a page of the bundle's review; `name` is the rule's name in the linter's registry (`broken-link`, `concept-island`: the word beside the id, which two rules share — `OKF-I015` and `CAPSA-I015` — absent for `source_changed`, which no rule makes) Without `bundle`, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. In every shape `embeddings{configured, breaker, failures, since, last_error}`: the embeddings provider's state — without one configured, `configured: false` alone; with one, `breaker` is `open` or `closed`, and open answers the failures in a row, the time of the last one (`since`, UTC; sixty seconds are counted from it) and its class (`last_error`: a status with its code, a transport error or a timeout — never a key, never an address) — a search asks nothing of an open breaker, and answers by the words. Counts and identifiers only. |
 
 **A review.** The hygiene counts; a review ranks. With `review` — one reason
 below, or `all` — `memory_health` answers a page of the bundle's candidates:
@@ -417,6 +417,27 @@ no threshold behind it. A review is a list and never a verdict
 ([design.md](design.md) §7). A Task that depends on a deprecated concept
 (`CAPSA-W003`) is none of the reasons, and a deprecated concept is a candidate
 by `superseded_loop` alone.
+
+**A fix.** Two reasons are mechanical, and `fix` applies one of them — `review`
+names it, `all` is refused: `links_to_deprecated` — a link to a deprecated
+concept that names its replacement (`superseded_by`) becomes a link to the
+replacing path, written as a move's relink writes it; `dangling_link` — the
+link leaves and its text stands (a reference definition's line goes with it).
+`fix: dry-run` changes nothing and answers
+`{fix: {bundle, review, applied: false, total, rows[{path, version, edits[{find, replace_with}]}],
+skipped?[{path, reason}], more?}}` — a concept, the version its file was read
+at, and the edits as `memory_edit`'s substitute takes them: `find` is the link
+whole, `replace_with` what it becomes, empty for a removed line. `fix: apply`
+writes them under `confirm: true` and the `write` scope: each concept its own
+write through the one door — the version the plan read expected, a
+`concept.edit` row — and `applied: true`, each row `written: true` with its new
+`version`, or `refusal` naming the rule that refused it (`version` for a stale
+one), the others written. A Task and a concept under a `verified` badge are left
+out and named in `skipped` (`task`, `verified`); a link to a deprecated concept
+that names no replacement stays. `limit` is the page, in the review's order, and
+`more` says another call goes on: a fix takes no cursor — the next call reads
+what stands, the written ones no longer candidates. A reason with no fix behind
+it is refused. The hygiene and the review are another call's answer.
 
 ### Tasks
 

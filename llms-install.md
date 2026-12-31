@@ -87,7 +87,7 @@ It becomes bundle `kb`, stored in the database. `pending_chunks` reaches 0 once 
 - `memory_changes` (`read`): every write's feed.
 - `memory_digest` (`read`): changes sized.
 - `memory_diff` (`read`): two versions' difference.
-- `memory_health` (`read`): bundle hygiene.
+- `memory_health` (`read`): bundle hygiene; `fix: "apply"` writes.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.
 - `task_list` (`read`): lists a bundle's tasks.
 - `memory_grep` (`read`): literal search.
