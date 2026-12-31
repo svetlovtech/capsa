@@ -9,11 +9,16 @@ import "context"
 type Acronyms interface {
 	// PutAcronyms replaces the pairs the concept at path gave by the ones given now — a concept that no longer
 	// holds a pair loses its row — and answers how many stand for it. No pairs: its rows go and 0 is answered.
-	// A bundle that does not stand is refused by the table's own rule.
-	PutAcronyms(ctx context.Context, bundleID, path string, pairs []AcronymPair) (int, error)
+	// The write lands only while the concept stands live at version, the one the caller read off its text: a
+	// concept another write overtook, or took to the trash, since is passed by, its rows left as they stand, and
+	// the count answered is what stands — the pairs of a version never land after the version's own write. A
+	// concept that does not stand live at the path is ErrNotFound; a bundle that does not stand is refused by the
+	// table's own rule.
+	PutAcronyms(ctx context.Context, bundleID, path string, version int, pairs []AcronymPair) (int, error)
 	// LongForms answers the long forms of each acronym asked, the acronym as the table keys it: a pair of a bundle
 	// among bundleIDs alone, nil standing for no restriction — the token's, as on every read. An acronym nobody
-	// gave is absent. The forms are in the table's order: by path, then by the long form.
+	// gave is absent, and so is a pair of a concept in the trash: it answers again once the concept is restored.
+	// The forms are in the table's order: by path, then by the long form.
 	LongForms(ctx context.Context, bundleIDs, acronyms []string) (map[string][]string, error)
 }
 

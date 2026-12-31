@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,11 +19,13 @@ func Acronyms(t *testing.T, newStore factory) {
 		ctx := t.Context()
 		a := seedBundle(t, r, "alpha")
 		b := seedBundle(t, r, "beta")
+		mcp := seedConcept(t, r, a, &concept{path: "mcp.md", typ: "Concept", title: "MCP", content: "The Model Context Protocol (MCP)"})
+		who := seedConcept(t, r, b, &concept{path: "who.md", typ: "Concept", title: "WHO", content: "WHO (World Health Organization)"})
 
-		n, err := r.PutAcronyms(ctx, a.ID, "mcp.md", []store.AcronymPair{{Acronym: "mcp", LongForm: "Model Context Protocol"}})
+		n, err := r.PutAcronyms(ctx, a.ID, "mcp.md", mcp.Version, []store.AcronymPair{{Acronym: "mcp", LongForm: "Model Context Protocol"}})
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
-		n, err = r.PutAcronyms(ctx, b.ID, "who.md", []store.AcronymPair{{Acronym: "who", LongForm: "World Health Organization"}, {Acronym: "mcp", LongForm: "Master of Ceremonies, Poorly"}})
+		n, err = r.PutAcronyms(ctx, b.ID, "who.md", who.Version, []store.AcronymPair{{Acronym: "who", LongForm: "World Health Organization"}, {Acronym: "mcp", LongForm: "Master of Ceremonies, Poorly"}})
 		require.NoError(t, err)
 		assert.Equal(t, 2, n)
 
@@ -36,14 +39,29 @@ func Acronyms(t *testing.T, newStore factory) {
 		assert.Equal(t, map[string][]string{"mcp": {"Model Context Protocol"}}, forms, "a restricted read sees its bundle's alone")
 
 		// The concept's write replaces its rows: a pair it no longer holds goes.
-		n, err = r.PutAcronyms(ctx, a.ID, "mcp.md", []store.AcronymPair{{Acronym: "mcp", LongForm: "Media Control Panel"}})
+		n, err = r.PutAcronyms(ctx, a.ID, "mcp.md", mcp.Version, []store.AcronymPair{{Acronym: "mcp", LongForm: "Media Control Panel"}})
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
 		forms, err = r.LongForms(ctx, []string{a.ID}, []string{"mcp"})
 		require.NoError(t, err)
 		assert.Equal(t, map[string][]string{"mcp": {"Media Control Panel"}}, forms)
 
-		n, err = r.PutAcronyms(ctx, a.ID, "mcp.md", nil)
+		// A concept in the trash: its pairs are answered no more, and come back with it.
+		_, err = r.TrashConcept(ctx, a.ID, "mcp.md", store.WriteOptions{ExpectedVersion: mcp.Version},
+			store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+		require.NoError(t, err)
+		forms, err = r.LongForms(ctx, []string{a.ID}, []string{"mcp"})
+		require.NoError(t, err)
+		assert.Empty(t, forms, "a pair of a concept in the trash is not answered")
+		_, err = r.PutAcronyms(ctx, a.ID, "mcp.md", mcp.Version, nil)
+		require.ErrorIs(t, err, store.ErrNotFound, "a concept in the trash is as unknown, on this door as on every one")
+		restored, err := r.RestoreConcept(ctx, a.ID, "mcp.md", store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptRestore})
+		require.NoError(t, err)
+		forms, err = r.LongForms(ctx, []string{a.ID}, []string{"mcp"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"mcp": {"Media Control Panel"}}, forms)
+
+		n, err = r.PutAcronyms(ctx, a.ID, "mcp.md", restored.Version, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 0, n, "no pairs: its rows go")
 		forms, err = r.LongForms(ctx, []string{a.ID}, []string{"mcp"})
@@ -51,21 +69,33 @@ func Acronyms(t *testing.T, newStore factory) {
 		assert.Empty(t, forms)
 		head, err := r.AuditHead(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, int64(0), head, "a row is in no feed: the head stands")
-
+		assert.Greater(t, head, int64(0), "the trash and the restore wrote their rows")
 		forms, err = r.LongForms(ctx, nil, nil)
 		require.NoError(t, err)
 		assert.Empty(t, forms, "no acronym asked is no statement")
 	})
 
-	t.Run("a pair twice is one row, and a bundle that does not stand is refused", func(t *testing.T) {
+	t.Run("a pair twice is one row, a write overtaken is passed by, and a bundle that does not stand is refused", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
 		a := seedBundle(t, r, "alpha")
-		n, err := r.PutAcronyms(ctx, a.ID, "p.md", []store.AcronymPair{{Acronym: "api", LongForm: "Application Programming Interface"}, {Acronym: "api", LongForm: "Application Programming Interface"}})
+		p := seedConcept(t, r, a, &concept{path: "p.md", typ: "Concept", title: "P", content: "The API"})
+		n, err := r.PutAcronyms(ctx, a.ID, "p.md", p.Version, []store.AcronymPair{{Acronym: "api", LongForm: "Application Programming Interface"}, {Acronym: "api", LongForm: "Application Programming Interface"}})
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
-		_, err = r.PutAcronyms(ctx, "no-such-bundle", "p.md", []store.AcronymPair{{Acronym: "api", LongForm: "x"}})
-		require.Error(t, err, "the table's own rule: a foreign bundle is refused")
+
+		// The concept is written again — its version grows — and a write of the pairs of the text read before it
+		// is passed by: what the newer write left stands.
+		newer := seedConcept(t, r, a, &concept{path: "p.md", typ: "Concept", title: "P", content: "The API, again"})
+		require.Greater(t, newer.Version, p.Version)
+		n, err = r.PutAcronyms(ctx, a.ID, "p.md", p.Version, []store.AcronymPair{{Acronym: "api", LongForm: "Another Phrase Entirely"}})
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "passed by: the count is of what stands")
+		forms, err := r.LongForms(ctx, []string{a.ID}, []string{"api"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"api": {"Application Programming Interface"}}, forms, "the pairs of the version read before the write did not land over it")
+
+		_, err = r.PutAcronyms(ctx, "no-such-bundle", "p.md", p.Version, []store.AcronymPair{{Acronym: "api", LongForm: "x"}})
+		require.True(t, errors.Is(err, store.ErrNotFound), "a bundle that does not stand has no concept: unknown, as a missing row")
 	})
 }

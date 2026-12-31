@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -12,13 +14,35 @@ import (
 // go and the new ones land in one request — and read by the acronym, under the token's restriction by bundle as on
 // every read: the filter stands in the statement from its first bound. No audit row: nothing here is a change.
 
-// PutAcronyms replaces the pairs the concept at path gave by pairs, in one transaction, and answers how many stand.
-func (s *Store) PutAcronyms(ctx context.Context, bundleID, path string, pairs []store.AcronymPair) (int, error) {
+// liveConcept is the concept a write of its pairs takes first, as the write reads it: live, at the path, and held
+// for share until the transaction ends — a write of the concept waits for it, so the pairs of a version land
+// before the version's own write or not at all. A concept in the trash is not found, as on every door.
+const liveConcept = `SELECT version FROM concepts WHERE bundle_id = $1 AND path = $2 AND deleted_at IS NULL FOR SHARE`
+
+// PutAcronyms replaces the pairs the concept at path gave by pairs, in one transaction, and answers how many stand
+// for the concept — the write's, or what stood when the concept had been overtaken and the write was passed by.
+func (s *Store) PutAcronyms(ctx context.Context, bundleID, path string, version int, pairs []store.AcronymPair) (int, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, mapErr(err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	var standing sql.NullInt64
+	err = tx.QueryRowContext(ctx, liveConcept, bundleID, path).Scan(&standing)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, store.ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("the acronyms of a concept: %w", mapErr(err))
+	}
+	if standing.Int64 != int64(version) {
+		// Overtaken: the pairs of the text that was read would stand over the writer's; nothing is written.
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM acronyms WHERE bundle_id = $1 AND from_path = $2`, bundleID, path).Scan(&n); err != nil {
+			return 0, fmt.Errorf("the acronyms of a concept: %w", mapErr(err))
+		}
+		return n, nil
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM acronyms WHERE bundle_id = $1 AND from_path = $2`, bundleID, path); err != nil {
 		return 0, fmt.Errorf("the acronyms of a concept: %w", mapErr(err))
 	}
@@ -41,19 +65,22 @@ func (s *Store) PutAcronyms(ctx context.Context, bundleID, path string, pairs []
 	return n, nil
 }
 
-// LongForms answers the long forms of each acronym asked, a bundle's among bundleIDs alone, in the table's order.
+// LongForms answers the long forms of each acronym asked, a bundle's among bundleIDs alone, in the table's order —
+// the pairs of a concept in the trash alone left out: every read stands under the one predicate of a live concept.
 func (s *Store) LongForms(ctx context.Context, bundleIDs, acronyms []string) (map[string][]string, error) {
 	out := make(map[string][]string, len(acronyms))
 	if len(acronyms) == 0 {
 		return out, nil
 	}
-	q := `SELECT acronym, long_form FROM acronyms WHERE acronym = ANY($1)`
+	q := `SELECT a.acronym, a.long_form FROM acronyms a
+		JOIN concepts c ON c.bundle_id = a.bundle_id AND c.path = a.from_path
+		WHERE c.deleted_at IS NULL AND a.acronym = ANY($1)`
 	args := []any{acronyms}
 	if len(bundleIDs) > 0 {
-		q += ` AND bundle_id = ANY($2)`
+		q += ` AND a.bundle_id = ANY($2)`
 		args = append(args, bundleIDs)
 	}
-	q += ` ORDER BY from_path, long_form`
+	q += ` ORDER BY a.from_path, a.long_form`
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("the acronyms: %w", mapErr(err))
