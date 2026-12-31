@@ -69,8 +69,7 @@ func (h Hit) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiv
 	if err != nil || !h.Opened {
 		return raw, err
 	}
-	out := make([]byte, 0, len(raw)+len(`,"opened":true`))
-	out = append(out, raw[:len(raw)-1]...)
+	out := append([]byte(nil), raw[:len(raw)-1]...)
 	if len(raw) > 2 { // an object with a key: a comma before the new one
 		out = append(out, ',')
 	}

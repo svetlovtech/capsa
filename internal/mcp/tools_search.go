@@ -423,12 +423,12 @@ func (s *Server) fitDocuments(out *searchOutput) {
 		c.Documents = rows
 		return &c
 	})
-	out.Documents, out.docs = whole[:len(kept)], out.docs[:len(kept)]
-	for i, doc := range out.docs {
+	for i, doc := range out.docs { // over every read, before the list is cut: a hit that loses its document is not opened
 		if doc.d != nil && i >= len(kept) {
 			out.Hits[doc.hit].Opened = false
 		}
 	}
+	out.Documents, out.docs = whole[:len(kept)], out.docs[:len(kept)]
 	if len(kept) == 0 {
 		out.Documents, out.docs = nil, nil
 	}
@@ -443,7 +443,8 @@ func (s *Server) cutDocument(d *readDoc, n int) documentOutput {
 	return newDocument(&c)
 }
 
-// documentsWithin is the documents — with their reads, one for one — of the first hits hits alone.
+// documentsWithin is the documents — with their reads, one for one — that belong to a hit among the
+// first hits of the answer.
 func documentsWithin(documents []documentOutput, docs []openDoc, hits int) ([]documentOutput, []openDoc) {
 	kept := make([]documentOutput, 0, len(documents))
 	reads := make([]openDoc, 0, len(docs))
