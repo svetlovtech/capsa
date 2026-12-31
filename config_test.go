@@ -820,7 +820,11 @@ func TestRerankCacheSpanConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 60*time.Minute, cfg.RerankCacheTTL, "the default")
 
-	for value, want := range map[string]time.Duration{" 0 ": 0, "5": 5 * time.Minute, "43200": 30 * 24 * time.Hour} {
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{{" 0 ", 0}, {"5", 5 * time.Minute}, {"43200", 30 * 24 * time.Hour}} {
+		value, want := tc.value, tc.want
 		t.Setenv("CAPSA_RERANK_CACHE_MIN", value)
 		cfg, err = LoadConfig("")
 		require.NoError(t, err)

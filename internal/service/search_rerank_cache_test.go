@@ -25,9 +25,9 @@ func cachedFixture(t *testing.T, rr *fakeReranker) *rerankBreakerFixture {
 }
 
 func pathsAndScores(res *Result) (paths []string, scores []float32) {
-	for _, h := range res.Hits {
-		paths = append(paths, h.Path)
-		scores = append(scores, h.Score)
+	for i := range res.Hits {
+		paths = append(paths, res.Hits[i].Path)
+		scores = append(scores, res.Hits[i].Score)
 	}
 	return paths, scores
 }
@@ -85,7 +85,7 @@ func TestASearchAsksTheRerankerAgainWhenACandidateChanged(t *testing.T) {
 
 	// A concept written again stands at another version: the key is another, though the hits are the same.
 	rr.order = []int{0, 1, 2}
-	_, _, err := f.svc.PutConcept(t.Context(), f.token, "kb", "a", "---\ntype: Note\n---\nalpha alpha alpha\n")
+	_, _, err := f.svc.PutConcept(t.Context(), f.token, "kb", "a", "---\ntype: Note\n---\nalpha one beta two\n")
 	require.NoError(t, err)
 	res := f.search(t)
 	assert.Equal(t, 2, rr.calls, "a version change is asked")
