@@ -369,6 +369,45 @@ func TestMemoryReadKeepsRepeatedHeadingsApart(t *testing.T) {
 	assert.NotContains(t, docs[0]["passage"], "western shared line")
 }
 
+// A section longer than a chunk is cut, and the section after it lands with the cut's second piece —
+// packed into its chunk, or into one of its own when the cut piece fills a chunk whole. The read of
+// the section after is that section's text alone either way: the chunker heads a cut chunk with the
+// cut section's own breadcrumb, and the walk keeps such a chunk where the one before ended.
+func TestMemoryReadKeepsTheSectionAfterALongOneApart(t *testing.T) {
+	const betaBody = "beta carries the query's own words here."
+	for _, c := range []struct {
+		name string
+		body string
+	}{
+		{"the cut's second piece and beta share a chunk",
+			"---\ntype: Note\ntitle: Cutter\n---\n# Alpha\n\n" + strings.Repeat("alpha filler line. ", 100) +
+				"\n\n# Beta\n\n" + strings.Repeat(betaBody+" ", 3) + "\n"},
+		{"the cut's second piece is a chunk of its own",
+			"---\ntype: Note\ntitle: Cutter\n---\n# Alpha\n\n" + strings.Repeat("alpha filler line. ", 150) +
+				"\n\n# Beta\n\n" + strings.Repeat(betaBody+" ", 3) + "\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixtureWithoutProvider(t)
+			e := f.endpoint(t, f.plain[tokenReader])
+			f.put(t, opsBundle, "notes/cutter", c.body)
+
+			byBeta := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/cutter"],"query":"beta","section":"Beta"}`)
+			docs := packObjects(t, byBeta, "documents")
+			require.Len(t, docs, 1)
+			assert.Equal(t, "Beta", docs[0]["heading"])
+			assert.Contains(t, docs[0]["passage"], betaBody, "the section after the cut answers its own text")
+			assert.NotContains(t, docs[0]["passage"], "alpha filler", "the long section's cut stays out")
+
+			byAlpha := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/cutter"],"query":"beta","section":"Alpha"}`)
+			docs = packObjects(t, byAlpha, "documents")
+			require.Len(t, docs, 1)
+			assert.Equal(t, "Alpha", docs[0]["heading"])
+			assert.Contains(t, docs[0]["passage"], "alpha filler")
+			assert.NotContains(t, docs[0]["passage"], betaBody)
+		})
+	}
+}
+
 // A named task is read as the document it is: its chunks are ranked like any document's — the words answer
 // the chunk the query's terms are in, and the vectors say pending only when no vector of the configured
 // identity stands. The ordinary searches keep the tasks out; a read of one named document admits it.
