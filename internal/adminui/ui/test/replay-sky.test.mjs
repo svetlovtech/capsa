@@ -43,17 +43,26 @@ test('star sizes adapt to density without erasing sparse maps or dense stars', (
 })
 
 test('a replay strip preserves every miss even when many events share one bar', () => {
-  assert.deepEqual(eventStrip([]), { bars: [], misses: [] })
+  assert.deepEqual(eventStrip([]), { bars: [], misses: [], labels: [] })
   const empty = { kind: 'search', results: 0 }
   const write = { kind: 'write' }
   const short = eventStrip([empty, write, { kind: 'row' }, { kind: 'search', results: 2 }])
   assert.deepEqual(short.bars, ['empty', 'write', 'other', 'search'])
+  // Each column names its steps: the events it stands for and what they are.
+  assert.deepEqual(short.labels, ['Events 1–1 · 1 search', 'Events 2–2 · 1 write', 'Events 3–3 · 1 other row', 'Events 4–4 · 1 search'])
+  const mixed = eventStrip([{ kind: 'write' }, { kind: 'write' }, { kind: 'delete' }, { kind: 'read' }, { kind: 'read' }, { kind: 'read' }, { kind: 'search', results: 2 }, { kind: 'task.claim' }])
+  assert.equal(mixed.bars.length, 8, 'a column an event while the log is short')
+  assert.deepEqual(mixed.labels.slice(4, 8), ['Events 5–5 · 1 read', 'Events 6–6 · 1 read', 'Events 7–7 · 1 search', 'Events 8–8 · 1 other row'])
+  const paired = eventStrip(Array(320).fill(write).concat([{ kind: 'read' }, { kind: 'search', results: 2 }, { kind: 'task.claim' }, { kind: 'read' }]))
+  assert.deepEqual(paired.labels.slice(-2), ['Events 320–321 · 1 write, 1 read', 'Events 322–324 · 1 search, 1 read, 1 other row'])
   const events = Array(40000).fill(write)
   for (const k of [0, 7, 20000, 39999]) events[k] = empty
   const strip = eventStrip(events)
   assert.equal(strip.bars.length, 160)
   assert.equal(strip.bars.filter((b) => b === 'empty').length, 3)
   assert.deepEqual(strip.misses, [0, 7, 20000, 39999])
+  assert.deepEqual(strip.labels.slice(0, 2), ['Events 1–250 · 248 writes, 2 searches', 'Events 251–500 · 250 writes'], 'the two misses of the first column in its name, the next none')
+  assert.equal(strip.labels[159], 'Events 39751–40000 · 249 writes, 1 search')
 })
 
 test('seeking behind a deletion restores the pre-window star', () => {

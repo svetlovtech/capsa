@@ -2,7 +2,8 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyEvent, ASKED, askOf, buildReplay, CONSOLE, endedOf, fetchedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, nextMiss, NO_ACTOR, readJournal, resetFrame, searchLanded, searchOnStage, WALK_GAP, walksOf, agentChoices, agentModel, NO_AGENT } from '../src/replay-data.js'
+import { applyEvent, ASKED, askOf, buildReplay, CONSOLE, endedOf, fetchedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, linesByStar, loadReplay, newFrame, nextMiss, NO_ACTOR, readJournal, resetFrame, searchLanded, searchOnStage, WALK_GAP, walksOf, agentChoices, agentModel, NO_AGENT } from '../src/replay-data.js'
+import { lineOnStage } from '../src/replay-field.js'
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -843,4 +844,71 @@ test('the next empty search is the first search that found nothing after the eve
   assert.equal(nextMiss(misses, 3), 17)
   assert.equal(nextMiss(misses, 18), 40)
   assert.equal(nextMiss(misses, 40), 3, 'after the last the shortcut wraps to the first')
+})
+
+test('a line is on the stage exactly when both its ends are: the lines among the stars that stood before the window from the first frame, a star’s lines from the event that writes it in, and a line to a star not yet born nothing until then', () => {
+  const m = buildReplay({ ...rows, journal: { rows: [], cut: false }, now: NOW })
+  // The fixture: run is born at event 1, print at 3; the graph's two lines run between them.
+  assert.deepEqual(
+    m.events.map((e, i) => [i, e.kind, e.path || '']),
+    [
+      [0, 'row', ''],
+      [1, 'write', 'run'],
+      [2, 'write', 'gone-now'],
+      [3, 'write', 'print'],
+      [4, 'search', ''],
+      [5, 'delete', 'gone-now'],
+      [6, 'search', ''],
+      [7, 'row', 'tasks/one'],
+      [8, 'search', ''],
+    ],
+  )
+  assert.deepEqual([...m.born], [1, 3, -1, 2], 'tasks/one stood before the window; gone-now, a ghost, is born at its write')
+  assert.deepEqual([...linesByStar(m.ends, m.nodes.length).idx], [0, 1, 0, 1], 'a line under each of its ends, in the order of the ends')
+  // The rule, by the frame alone: a line is on when both ends are drawn.
+  const byRule = (frame) => [...m.ends].map(([a, b]) => lineOnStage(frame.visible, a, b))
+  const open = frameAt(m, -1)
+  assert.deepEqual([...open.lines], [0, 0], 'at the open no line stands: neither end is drawn')
+  assert.deepEqual([...frameAt(m, 1).lines], [0, 0], 'run is born and its line waits for print')
+  assert.deepEqual([...frameAt(m, 2).lines], [0, 0], 'gone-now’s write lights nothing: no line reaches it')
+  assert.deepEqual([...frameAt(m, 3).lines], [1, 1], 'print’s write puts both lines on the stage, the frame of its birth')
+  assert.deepEqual([...frameAt(m, 8).lines], [1, 1], 'and they stay to the end of the window')
+  for (let k = -1; k < m.events.length; k++) {
+    const frame = frameAt(m, k)
+    assert.deepEqual([...frame.lines], byRule(frame), `at step ${k}`)
+    // None of a star born after k: the lines of every star not drawn are nothing.
+    m.ends.forEach(([a, b], j) => {
+      if (!frame.visible[a] || !frame.visible[b]) assert.equal(frame.lines[j], 0, `line ${j} at step ${k} reaches a star not yet born`)
+    })
+  }
+  // Stepped one event at a time, as the clock plays, the frame answers the same as a reset.
+  const frame = newFrame(m)
+  assert.deepEqual([...frame.lines], [0, 0])
+  for (let k = 0; k < m.events.length; k++) {
+    applyEvent(m, frame, m.events[k])
+    assert.deepEqual([...frame.lines], [...frameAt(m, k).lines], `stepped to ${k}`)
+    assert.deepEqual([...frame.lines], byRule(frame), `stepped to ${k}, by the rule`)
+  }
+  // A model of one agent keeps the graph's lines and lights them by its own writes alone.
+  const one = agentModel(m, 'agent')
+  assert.equal(one.lineIndex, m.lineIndex)
+  // run is the agent’s birth; print, another agent’s write, is drawn from the first frame of this model.
+  assert.deepEqual([...frameAt(one, -1).lines], [0, 0], 'run is not born: its line waits')
+  assert.deepEqual([...frameAt(one, 0).lines], [1, 1], 'born, it lights the line to the star that stood')
+  // A landing a later event outran still draws its star, and its lines with it.
+  const r = newFrame(m)
+  const landed = new Int32Array(m.nodes.length).fill(-1)
+  landEvent(m, r, m.events[3], 3, landed)
+  landEvent(m, r, m.events[1], 1, landed)
+  assert.deepEqual([...r.lines], [1, 1])
+})
+
+test('lineOnStage is the one answer both stages read: a line with an end the frame has not seen is nothing, and without a frame every line is on', () => {
+  const seen = new Float32Array([1, 0, 1])
+  assert.equal(lineOnStage(seen, 0, 2), 1)
+  assert.equal(lineOnStage(seen, 0, 1), 0)
+  assert.equal(lineOnStage(seen, 1, 2), 0)
+  assert.equal(lineOnStage(null, 1, 2), 1, 'a graph at rest')
+  assert.equal(lineOnStage(undefined, 1, 2), 1)
+  assert.equal(lineOnStage(new Uint8Array(0), 0, 1), 0)
 })

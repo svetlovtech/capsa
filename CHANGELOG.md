@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Added
+
+- **adminui** — the Replay says where the playhead stands and what the stage draws: the caption at the open reads «Nothing replayed yet — the memory as the window opens. Play, or step to the first event.» (and «Nothing to replay in this window.» where the window holds no event); a legend under the stage names the marks — a link, a search's hit, a document an agent asked for, a read on along a link — each with its swatch; the actor of the event the frame stands after keeps a ring on its mark above the stage; the last row of the frame's list is its current row; and a pointer resting on a column of the scrubber reads the events it stands for and what they are. Space and the arrow keys were the player's already.
+
+### Fixed
+
+- **adminui** — a line of the Replay's stage is on the stage from the step that draws both of its ends, never before: the engine drew every line of the link graph from its first frame, one end in empty space where a star was to be born — the edges stood ahead of the playhead. The frame of the data layer now says which lines are on (`lines`, one exactly when both ends are drawn: the lines among the stars that stood before the window from the first frame, a star's lines from the event that writes it in), and the engine's wires and the still's strokes read that one answer; a read's glow and a hop's thread follow it — a star not drawn glows nothing, a link not on the stage lights nothing. The 3D graph's arrival had the same defect through the same wires and is mended by the same line; the still, the 2D scene, already left a line with an unseen end out. [internal/adminui/DESIGN.md](internal/adminui/DESIGN.md), the Replay.
+
 ### Changed
 
 - **mcp** — `memory_search` answers ten hits by default, twenty before: the default is the tool's own, and the HTTP doors' search is answered the service's eight and `memory_context` holds five documents, as they were; `limit`, 1 to 50, is honoured as before. The default moves by its measure (2026-12-30): on the stand the page cut at its elbow moved no question at R@1 or at R@5 in any of the three modes while its answer fell to a quarter of the fifty's, and live twenty listing hits weigh 10 455 bytes and ten 5 364 — five 2 872, with the same top five; ten is the cautious half, and the way to five stays open by measure ([docs/mcp.md](docs/mcp.md) §4). The byte budget's rule is unchanged: a listing is cut from the end, counted in `hits_dropped`, only when the listing alone is over it. The catalog's bytes do not move: the schema's `limit` says the new default.

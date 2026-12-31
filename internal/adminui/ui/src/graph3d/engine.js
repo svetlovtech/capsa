@@ -50,6 +50,7 @@ import { hazeOf, lightAt } from './explore.js'
 import { SKY_SIZE, skyOf, skyOffset, skyTurn } from './sky.js'
 import { ARRIVAL_MS, arrivalStep, breath, FIELD_INK, FIELD_PARALLAX, FIELD_POINTS, FIELD_RADIUS, FIELD_SIZE, fieldCount, fieldPlaces, lineShare, planArrival } from './arrival.js'
 import { mountEffects, newEffects, stepEffects } from './effects.js'
+import { lineOnStage } from '../replay-field.js'
 import { galaxyPaint, starScale } from './galaxy.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
@@ -774,7 +775,10 @@ export function createGraph(canvas, layer, options) {
   // the selection or the lines without a relight, so what this reads of them
   // stands. A post of the layout moves the lines and nothing else, and each
   // is followed by this alone — a line is dimmed as it is seen to lengthen,
-  // not when the graph comes to rest.
+  // not when the graph comes to rest. A page's frame decides whether a line
+  // is on the stage at all (lineOnStage): one with an end the frame has not
+  // seen — a Replay's star not yet born — is drawn at nothing, whatever the
+  // neighbourhood; the still leaves the same line out.
   const inkLines = () => {
     const focus = focusOf()
     const over = quiet() ? -1 : hovered // a quiet hover dims no line
@@ -782,6 +786,7 @@ export function createGraph(canvas, layer, options) {
     const base = near ? tokens.ice : tokens.ink
     const alpha = near ? NEAR_ALPHA : INK_ALPHA
     const spread = extent(positions) // the graph's spread, a line's length read against it
+    const seen = frameState && draw ? draw.seen : null
     for (const [e, [a, b]] of pairs.entries()) {
       const toRing = opened() && hops === 2 && ((ring[a] && nbr[b]) || (nbr[a] && ring[b]))
       const joined = picked() ? chosen[a] && chosen[b] : hood() ? (nbr[a] && nbr[b]) || toRing : (a === focus && nbr[b]) || (b === focus && nbr[a])
@@ -789,7 +794,7 @@ export function createGraph(canvas, layer, options) {
       const o = a * 3
       const p = b * 3
       const fade = joined ? 1 : lineFade(Math.hypot(positions[o] - positions[p], positions[o + 1] - positions[p + 1], positions[o + 2] - positions[p + 2]), spread)
-      const k = joined ? toRing ? LIT_ALPHA / 2 : LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (over >= 0 || hood() || picked() ? 0.1 : 1)
+      const k = (joined ? toRing ? LIT_ALPHA / 2 : LIT_ALPHA : alpha * fade * (match ? (both ? 1 : 0.1) : 1) * (over >= 0 || hood() || picked() ? 0.1 : 1)) * lineOnStage(seen, a, b)
       const col = joined ? tokens.accent : base
       c[e * 8] = c[e * 8 + 4] = col.r
       c[e * 8 + 1] = c[e * 8 + 5] = col.g

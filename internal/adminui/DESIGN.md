@@ -1696,7 +1696,7 @@ caption alongside its actor.
 
 | what | where it comes from | what is drawn |
 |---|---|---|
-| a star, its lines | the bundle's link graph | the field at rest, seen from the rest view |
+| a star, its lines | the bundle's link graph | the field at rest, seen from the rest view; a line from the step that draws both of its ends, never before |
 | a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | a comet from the actor's mark to the star: a head in the actor's colour, a tail fading behind it; the star flares as the comet lands — it swells and a ring leaves it — and is born at its first write, growing from nothing |
 | a delete | the change feed: `concept.delete` | a comet, then the star shrinks to nothing and leaves its hollow ring |
 | a search | the query log: `created_at`, `hits`, `results` | a comet from the asking token's mark to the centre — where the rest view's camera looks; a pulse leaves it, and there the concepts its row kept light up in their order, the first brightest and the longest, each with its ray and its ring |
@@ -1716,7 +1716,31 @@ caption alongside its actor.
   lately reads warm. The glow is the frame's, not the clock's: a step back or a
   jump shows what the frame says.
 - The screen opens on the frame before the first event: the counters at zero and
-  the scrubber at its left end. Play plays from the first event.
+  the scrubber at its left end, and the caption says so — «Nothing replayed yet —
+  the memory as the window opens. Play, or step to the first event.»; a window
+  with no event says «Nothing to replay in this window.». Play plays from the first
+  event.
+- **A line is on the stage from the step that draws both of its ends, never
+  before.** The lines among the stars that stood before the window stand from the
+  first frame; a star's lines come with the event that writes it into the frame —
+  the frame of its birth — and a line to a star not yet born is nothing until then,
+  on the engine and on the still alike. The frame of the data layer says which
+  lines are on (`lines`, a line of the graph each: one exactly when both ends are
+  drawn), and no stage decides on its own: the engine's wires and the still's
+  strokes read the one answer, and a read's glow and a hop's thread follow it — a
+  star not drawn glows nothing, a link not on the stage lights nothing. The
+  graph's Map, at rest, draws every line: it is a page's frame alone that holds
+  one back.
+- The current step is marked three ways: the actor of the event the frame stands
+  after keeps a ring on its mark above the stage until the next event lands; the
+  last row of the frame's list under the stage — that event — is the list's
+  current row; and the scrubber's columns ahead of the playhead are dimmed. A
+  pointer resting on a column reads its steps: which events it stands for and
+  what they are.
+- A legend under the stage, inside the player, names the marks a person tells
+  apart — a link between two documents, a search's hit, a document an agent asked
+  for, a read on along a link — each with its swatch, and says of the link that
+  it is on the stage from the step that draws both of its ends.
 - While the page stands and nothing moves, the field turns about the linked
   stars' centre, one turn in four minutes, until the first input — the pointer
   over the canvas, a key of it or a control — and then it stays still; «Turn»
