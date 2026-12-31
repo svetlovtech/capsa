@@ -19,12 +19,12 @@ import (
 // the bytes of a passage. A section looks inside one heading alone. Unlogged counts no read: a look, not a
 // use.
 type ReadRequest struct {
-	Bundle       string
-	Paths        []string
-	Query        string
-	PassageBytes int
-	Section      string
-	Unlogged     bool
+	Bundle       string   `json:"bundle"`
+	Paths        []string `json:"paths"`
+	Query        string   `json:"query"`
+	PassageBytes int      `json:"passage_bytes"`
+	Section      string   `json:"section,omitempty"`
+	Unlogged     bool     `json:"unlogged,omitempty"`
 }
 
 // ReadDocument is one named document's answer, in the order asked: its title and version, the heading of
@@ -188,7 +188,7 @@ func headingMeets(breadcrumb, section string) bool {
 	if strings.EqualFold(breadcrumb, section) {
 		return true
 	}
-	if i := strings.LastIndex(breadcrumb, " > "); i >= 0 && strings.EqualFold(breadcrumb[i+3:], section) {
+	if _, last, ok := strings.CutLast(breadcrumb, " > "); ok && strings.EqualFold(last, section) {
 		return true
 	}
 	return false
