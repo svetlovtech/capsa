@@ -38,8 +38,9 @@ type mapOutput struct {
 	Bundle  string      `json:"bundle"`
 	Depth   int         `json:"depth"`
 	Folders []mapFolder `json:"folders"`
-	// Truncated says the byte budget left folders out, the deepest first; RestIn names the tool that lists
-	// what is under one of them.
+	// Truncated says folders were left out — by the byte budget, the deepest first, or by the store's bound on
+	// a bundle with more folders than one page holds — and RestIn names the tool that lists what is under
+	// one of them.
 	Truncated bool   `json:"truncated,omitempty"`
 	RestIn    string `json:"rest_in,omitempty"`
 }
@@ -63,15 +64,19 @@ func (s *Server) mapBundle(ctx context.Context, _ *gomcp.CallToolRequest, in map
 		rows = append(rows, mapFolder{Folder: r.Folder, Concepts: r.Concepts, Types: r.Types, LastWrite: r.LastWrite})
 	}
 	// The rows come by depth, then in path order: the longest prefix that fits keeps every folder of a level
-	// while it can, and loses the deepest first.
+	// while it can, and loses the deepest first. The fields of the truncation are a part of the answer they
+	// are measured with: once they stand — the budget took a folder, or the store's bound had taken the map's
+	// — the rows are fitted again under them, as memory_health's lines are.
 	out = mapOutput{Bundle: in.Bundle, Depth: store.MapDepth}
-	out.Folders = fitRows(s, rows, func(kept []mapFolder) any {
+	under := func(kept []mapFolder) any {
 		c := out
 		c.Folders = kept
 		return &c
-	})
-	if len(out.Folders) < len(rows) {
+	}
+	out.Folders = fitRows(s, rows, under)
+	if len(out.Folders) < len(rows) || m.Truncated {
 		out.Truncated, out.RestIn = true, restInList
+		out.Folders = fitRows(s, rows, under)
 	}
 	return nil, out, nil
 }
