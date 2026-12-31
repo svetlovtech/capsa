@@ -118,10 +118,14 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
 - `task_list` answers the board's counts in every page — `counts`: by status, by the
   first folder of the path, and the ready ones — over the listing's scope (its
   prefix and addressee) and every status, whatever the page's filter says;
-  `fields` picks the keys a row answers, and `view: "board"` answers the
+  `by_folder` carries at most 64 folders, the highest counts first and ties by
+  name, `by_folder_omitted` naming how many stood outside the cap or the byte
+  budget; `fields` picks the keys a row answers, and `view: "board"` answers the
   board's ready tasks alone, the first of them in path order — the scope's
   readiness: a ready task addressed to another account stands there, and
-  `task_claim next` passes it.
+  `task_claim next` passes it. The page's cursor is bound to the listing's
+  addressee, status, prefix, view and scope: one sent with another of them is
+  refused, never continued.
 - `task_claim` with `context: true` answers, on a fresh claim, the concepts
   nearest to the task's title — each with the passage the search matched, the
   chunk's text as `memory_search` answers it — and its dependencies: one
