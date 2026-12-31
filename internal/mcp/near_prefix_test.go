@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +28,16 @@ func nearPrefixesOf(t *testing.T, out map[string]any) []store.NearPrefix {
 	return near
 }
 
+// mustWithText calls a tool that must succeed and returns its object and the text it was read from — the
+// text a client is handed. An absence is asserted on the text: a check on the decoded object sees its
+// top-level values alone, and never a row's or a hint's.
+func mustWithText(t *testing.T, e *endpoint, tool, args string) (out map[string]any, text string) {
+	t.Helper()
+	env, text := e.call(tool, args)
+	require.False(t, env.Result.IsError, "%s failed: %s", tool, text)
+	return mustJSON(t, text), text
+}
+
 // TestAWrongPrefixNamesTheNearestPrefixes: memory_search and memory_list, asked for a path prefix no path starts
 // with, answer near_prefixes — the folder nearest to it with the concepts under it, at most three — and the answer
 // holds nothing of the bundle's content. A prefix a path starts with is read as it was: no hint, on an answer
@@ -43,10 +54,10 @@ func TestAWrongPrefixNamesTheNearestPrefixes(t *testing.T) {
 		{toolMemoryList, `{"bundle":"ops","prefix":"nots/"}`},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
-			out := reader.must(tc.tool, tc.args)
+			out, text := mustWithText(t, reader, tc.tool, tc.args)
 			assert.Equal(t, []store.NearPrefix{{Prefix: "notes/", Count: 2}}, nearPrefixesOf(t, out))
 			for _, absent := range []string{"A private sentence", "Another private sentence", "Restore.", "runbooks/"} {
-				assert.NotContains(t, out, absent, "prefixes and counts alone, and none of a folder unlike the one asked")
+				assert.NotContains(t, text, absent, "prefixes and counts alone, and none of a folder unlike the one asked")
 			}
 		})
 	}
@@ -57,9 +68,58 @@ func TestAWrongPrefixNamesTheNearestPrefixes(t *testing.T) {
 	// A search that finds nothing under a prefix that exists is an empty answer, not a wrong prefix.
 	assert.Nil(t, nearPrefixesOf(t, reader.must(toolMemorySearch, `{"bundle":"ops","query":"zzzzzzzz","mode":"word","path_prefix":"notes/"}`)))
 	// Without a prefix there is no hint; a search over every bundle names none: no one trie is theirs.
-	assert.Nil(t, nearPrefixesOf(t, reader.must(toolMemoryList, `{"bundle":"ops","prefix":"zzzzzzzz/wwwwwwww"}`)), "a prefix unlike any folder")
-	assert.Nil(t, nearPrefixesOf(t, reader.must(toolMemorySearch, `{"query":"zzzzzzzz","mode":"word","path_prefix":"nots/"}`)))
-	assert.NotContains(t, reader.must(toolMemoryList, `{"bundle":"ops","prefix":"zzzzzzzz/wwwwwwww"}`), "near_prefixes")
+	_, text := mustWithText(t, reader, toolMemoryList, `{"bundle":"ops","prefix":"zzzzzzzz/wwwwwwww"}`)
+	assert.NotContains(t, text, "near_prefixes", "a prefix unlike any folder")
+	_, text = mustWithText(t, reader, toolMemorySearch, `{"query":"zzzzzzzz","mode":"word","path_prefix":"nots/"}`)
+	assert.NotContains(t, text, "near_prefixes", "a search over every bundle")
+}
+
+// TestAWrongPrefixIsAskedForAsTheReadTookIt: a search reads its path_prefix as it was given, and the hint is asked
+// for that one — `op/` leaves a search empty, and the folder `ops/` is named; normalized to `op` it is a prefix a
+// path starts with, and the hint would be lost. A listing normalizes its prefix before it reads, as the hint.
+func TestAWrongPrefixIsAskedForAsTheReadTookIt(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, opsBundle, "ops/beacon", "---\ntype: Note\ntitle: Beacon\n---\nA note.\n")
+	reader := f.endpoint(t, f.plain[tokenReader])
+
+	out, text := mustWithText(t, reader, toolMemorySearch, `{"bundle":"ops","query":"beacon","mode":"word","path_prefix":"op/"}`)
+	assert.Empty(t, out["hits"], "no path starts with op/")
+	assert.Equal(t, []store.NearPrefix{{Prefix: "ops/", Count: 1}}, nearPrefixesOf(t, out))
+	assert.NotContains(t, text, "A note.")
+	// To the listing `op/` is `op`, a prefix the path starts with: the row, and no hint.
+	out = reader.must(toolMemoryList, `{"bundle":"ops","prefix":"op/"}`)
+	assert.Nil(t, nearPrefixesOf(t, out))
+	assert.Len(t, out["concepts"], 1, "a listing's prefix is normalized, as its hint is")
+}
+
+// TestAWrongPrefixHintsAreFittedToTheBudget: a hint is the answer's last part, and the byte budget holds it as it
+// holds rows — whole, from the end, the least similar first; a folder's name is never cut. Under the least budget
+// a configuration permits, a folder whose name is six bytes a character as JSON is left out where it does not fit,
+// the nearer folder before it stays, and the answer is within the budget — on both tools.
+func TestAWrongPrefixHintsAreFittedToTheBudget(t *testing.T) {
+	f := newFixture(t)
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1024, Wake: f.wake})
+	// `<` is six bytes a character as JSON, and the name is under the 500 a path allows.
+	long := "notesx" + strings.Repeat("<", 200) + "/"
+	f.put(t, opsBundle, long+"beacon", "---\ntype: Note\ntitle: Beacon\n---\nA private sentence.\n")
+	f.put(t, opsBundle, "notes/beacon", "---\ntype: Note\ntitle: Beacon\n---\nAnother private sentence.\n")
+	reader := f.endpoint(t, f.plain[tokenReader])
+
+	for _, tc := range []struct{ tool, args string }{
+		{toolMemorySearch, `{"bundle":"ops","query":"beacon","mode":"word","path_prefix":"nots/"}`},
+		{toolMemoryList, `{"bundle":"ops","prefix":"nots/"}`},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			out, text := mustWithText(t, reader, tc.tool, tc.args)
+			assert.LessOrEqual(t, len(text), 1024, "no answer is over the budget")
+			assert.Equal(t, []store.NearPrefix{{Prefix: "notes/", Count: 1}}, nearPrefixesOf(t, out), "the hint that does not fit goes, whole")
+			assert.NotContains(t, text, "notesx", "a folder's name is never cut to fit")
+			assert.NotContains(t, text, "private sentence")
+		})
+	}
+	// The search says it cut; a listing has no flag of its own.
+	_, text := mustWithText(t, reader, toolMemorySearch, `{"bundle":"ops","query":"beacon","mode":"word","path_prefix":"nots/"}`)
+	assert.Contains(t, text, `"truncated":true`)
 }
 
 // TestAWrongPrefixNamesNoForeignBundle: a token restricted to one bundle, asked for a wrong prefix of another, is
@@ -75,5 +135,41 @@ func TestAWrongPrefixNamesNoForeignBundle(t *testing.T) {
 	assert.Contains(t, r.fails(toolMemoryList, `{"bundle":"beta","prefix":"nots/"}`), "bundle not found: beta")
 	assert.Contains(t, r.fails(toolMemorySearch, `{"bundle":"beta","query":"beacon","mode":"word","path_prefix":"nots/"}`), "bundle not found: beta")
 	assert.Equal(t, []store.NearPrefix{{Prefix: "notes/", Count: 1}}, nearPrefixesOf(t, r.must(toolMemoryList, `{"bundle":"ops","prefix":"nots/"}`)))
-	assert.NotContains(t, r.must(toolMemoryList, `{"bundle":"ops","prefix":"nots/"}`), "runbooks/", "a folder of the bundle the token may not read is never named")
+	_, text := mustWithText(t, r, toolMemoryList, `{"bundle":"ops","prefix":"nots/"}`)
+	assert.NotContains(t, text, "runbooks/", "a folder of the bundle the token may not read is never named")
+	assert.NotContains(t, text, "Another note.")
+}
+
+// TestFitSearchFitsTheNearPrefixes: the fitter's hints go whole from the end, the first to go the last of the
+// answer's order, and with no hit to shorten or drop the answer is within the budget once they have: two long
+// folders stay where three do not, none where the first alone is over, and `truncated` says it in both.
+func TestFitSearchFitsTheNearPrefixes(t *testing.T) {
+	hints := func(n int) []store.NearPrefix {
+		near := make([]store.NearPrefix, 0, n)
+		for _, folder := range []string{"notes/", "runbooks/", "facts/"}[:n] {
+			near = append(near, store.NearPrefix{Prefix: folder + strings.Repeat("<", 65), Count: 1})
+		}
+		return near
+	}
+	s := New(nil, &Options{MaxResultBytes: 1024})
+
+	three := &searchOutput{NearPrefixes: hints(3)}
+	assert.False(t, s.fits(three), "three long folders are over the budget")
+	s.fitSearch(three)
+	assert.True(t, three.Truncated)
+	assert.Equal(t, hints(2), three.NearPrefixes, "the longest row of hints that fits: the nearest stay")
+	assert.Zero(t, three.HitsDropped, "no hit went: there was none")
+
+	// The least budget a configuration permits cannot hold a folder of 200 characters six bytes each.
+	over := &searchOutput{NearPrefixes: []store.NearPrefix{{Prefix: "notes" + strings.Repeat("<", 200) + "/", Count: 1}}}
+	s.fitSearch(over)
+	assert.True(t, s.fits(over))
+	assert.Empty(t, over.NearPrefixes)
+	assert.True(t, over.Truncated)
+
+	// Within the budget, nothing is touched.
+	whole := &searchOutput{NearPrefixes: []store.NearPrefix{{Prefix: "notes/", Count: 2}}}
+	s.fitSearch(whole)
+	assert.False(t, whole.Truncated)
+	assert.Len(t, whole.NearPrefixes, 1)
 }
