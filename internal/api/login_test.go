@@ -184,6 +184,12 @@ func TestLoginRefused(t *testing.T) {
 		{headerSecFetchSite, "", headerOrigin, "https://evil.example"},
 		{headerSecFetchSite, "", headerOrigin, "null"},
 		{headerSecFetchSite, ""},
+		// The fetch header and the Origin come together: a site that is named and is not the console's is refused
+		// whatever the Origin beside it says — the console's own host included, over the other scheme.
+		{headerSecFetchSite, "same-site", headerOrigin, "http://127.0.0.1:8116", "X-Forwarded-Proto", "https"},
+		{headerSecFetchSite, "cross-site", headerOrigin, "http://127.0.0.1:8116"},
+		// Without the fetch header the Origin's scheme is the request's: https is not a plain request's.
+		{headerSecFetchSite, "", headerOrigin, "https://127.0.0.1:8116"},
 	}
 	for _, headers := range origins {
 		req := from(t, http.MethodPost, "/api/admin/login", aliceGood, headers...)
@@ -376,6 +382,12 @@ func TestASessionIsNotSpentByAnotherSite(t *testing.T) {
 		{headerSecFetchSite, "same-site"},
 		{headerSecFetchSite, "", headerOrigin, "https://evil.example"},
 		{headerSecFetchSite, ""},
+		// The fetch header and the Origin come together: a site that is named and is not the console's is refused
+		// whatever the Origin beside it says — the console's own host included, over the other scheme.
+		{headerSecFetchSite, "same-site", headerOrigin, "http://127.0.0.1:8116", "X-Forwarded-Proto", "https"},
+		{headerSecFetchSite, "cross-site", headerOrigin, "http://127.0.0.1:8116"},
+		// Without the fetch header the Origin's scheme is the request's: https is not a plain request's.
+		{headerSecFetchSite, "", headerOrigin, "https://127.0.0.1:8116"},
 	}
 	for _, headers := range sites {
 		for _, w := range []struct{ path, body string }{
