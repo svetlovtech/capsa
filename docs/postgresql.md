@@ -1581,7 +1581,10 @@ a tool's name, or the method and the route's pattern with a space between;
 (`0024_journal_target.sql`), the key of a concept a call reads, NULL when it
 reads none; `targets` (`0031_journal_targets.sql`), the keys of the documents a
 read of several answers, in their order, `{}` when there are none; `status` —
-a tool's `answered`, `is_error` or `refused`, a route's three digits; and `ms`. It records use, not knowledge: no counter
+a tool's `answered`, `is_error` or `refused`, a route's three digits; `ms`; and `bytes`
+(`0039_answer_ledger.sql`), the encoded size of the answer the call read — the JSON of
+a tool's result as it went out, a refusal's text for a refused call — 0 for a row of a
+route and for a row written before the column: a count, never a text. It records use, not knowledge: no counter
 grows, no audit row is written and no feed carries it. No column can hold what
 a call carried — a query, a body or an argument's free text — and no
 credential: the journal takes none from a call, not the bearer, not an
@@ -1623,7 +1626,9 @@ of a page: the page makes the list of the one key, and writes nothing.
 | `Journal` | `INSERT INTO journal …` | none |
 | `JournalPage` | `WHERE seq > $1`, the kind, the token and the bundle when named, `ORDER BY seq LIMIT $n`, and the head's `seq`, in one statement | `journal_pkey`; `journal_of_token`, `journal_of_bundle` under a filter |
 | `JournalPageIn` | `JournalPage`'s statement under a `JournalFilter`: the three filters, and a session's — a row is kept by the account's own calls (`token_id` in its sessions and in its tokens) or by the base it names among the bases it owns | the same indexes |
-| `PruneJournal` | `DELETE … WHERE seq IN (SELECT seq … WHERE at < $1 ORDER BY at LIMIT $2)` | `journal_by_at` |
+| `FoldJournal` | one transaction: the page — the rows a tool wrote after the watermark, the oldest first, at most `$1`, none younger than the grace of a minute; the counter `journal:` moved by a compare-and-set; the ledger grown | `journal_pkey`; `counters_pkey` |
+| `AnswerLedger` | the ledger's rows of the days from `$1` and the journal's rows a tool wrote after the watermark, summed as a fold sums a page, in one statement; a token and a bundle narrow both | `answer_ledger_pkey`; `journal_pkey` |
+| `PruneJournal` | `DELETE … WHERE seq IN (SELECT seq … WHERE at < $1 AND seq <= $2 ORDER BY at LIMIT $3)` — `$2` the fold's watermark: the folded rows alone, and a journal never folded deletes none | `journal_by_at` |
 
 The row is written after the call's work is done, outside the call's own
 transaction, on a wait of two seconds: a store that is slow or refuses takes
@@ -1635,6 +1640,27 @@ oldest first. The worker deletes the rows older than
 log — ten pages a pass, and a pass that stops at that cap with a page still
 full runs again on the worker's next pass; the hour between two passes begins
 once no expired row stands.
+
+#### The ledger of the answers' bytes
+
+The journal's `bytes` are summed into `answer_ledger`
+(`0039_answer_ledger.sql`): one row a day in UTC, a tool, a token's id and the
+slug the call named — empty when it named none — with the calls and the bytes
+of their answers. Counts alone: no text is kept, the table is in no feed and
+grows no counter. The worker's `fold-journal` pass folds the journal as it
+folds the query log: `FoldJournal` takes a page — at most a thousand rows a
+tool wrote after the watermark, the oldest first, none younger than the grace
+of a minute — grows the ledger and moves the watermark, the counter
+`journal:`, by a compare-and-set, in one transaction; a page sent again lands
+once. A route's row carries no bytes and is never a fold's. The pass runs
+before `prune-journal`, and the retention deletes the folded rows alone — a
+row at or under the watermark — so none is deleted before a fold has counted
+it. `AnswerLedger` reads the ledger's rows of the days asked and the journal's
+unfolded rows in one statement, so the two are one snapshot. It answers
+`memory_health` with no bundle (`bytes`, `more_tools`) and the `answer_bytes`
+of `GET /api/admin/status`: the calls and the bytes by tool over to-day and
+over the seven days it ends — what the agents are answered, counted while no
+row of the journal stands to be counted.
 
 ## 8. The users
 
