@@ -143,7 +143,7 @@ func (t *tokens) mintInstalled(ctx context.Context, actor string, asked *MintReq
 			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: req.auditDetail(prefix)})
 	})
 	if err != nil {
-		return "", nil, mintRefused(req.name, err)
+		return "", nil, mintRefused(req.name, err, nil)
 	}
 	tok, err = t.attachWebhook(ctx, actor, tok, req.webhook)
 	if err != nil {
@@ -265,10 +265,16 @@ func (t *tokens) mintUnderName(ctx context.Context, name string, mint func() (*s
 }
 
 // mintRefused words a mint that was refused. A name that a live token has is ErrExists — the conflict the
-// admin API answers 409 — with the name in the reason; nothing is minted. Any other refusal passes as it
-// was, under the operation: the validation before the write never comes here.
-func mintRefused(name string, err error) error {
+// admin API answers 409 — with the name in the reason; to a session that is not an administrator's the
+// reason is neutral, for the listing that names every live token is an administrator's alone to read, and
+// a reason that echoes the name would tell a member which names are live across the installation. Nothing
+// is minted. Any other refusal passes as it was, under the operation: the validation before the write
+// never comes here.
+func mintRefused(name string, err error, minter *store.Session) error {
 	if errors.Is(err, store.ErrTokenNameTaken) {
+		if minter != nil && minter.Role != store.RoleAdmin {
+			return fmt.Errorf("%w: that name cannot be used", ErrExists)
+		}
 		return fmt.Errorf("%w: token name %q is taken by a live token: revoke it or choose another name", ErrExists, name)
 	}
 	return wrap("create token", err)

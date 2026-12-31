@@ -111,6 +111,42 @@ func TestWhoMakesATokenForWhom(t *testing.T) {
 	}
 }
 
+// A member's mint under a name another account's token holds is a conflict with a neutral reason: the name
+// is in no text, for the listing that names every live token is an administrator's alone to read, and a
+// reason that echoes the name would tell a member which names are live across the installation. A free
+// name mints. An administrator's session keeps the exact reason.
+func TestAMemberLearnsNoOtherAccountsTokenNames(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	ops, err := svc.CreateBundle(ctx, "admin", "ops", "", "")
+	require.NoError(t, err)
+	oli, err := repo.CreateUserAs(ctx, "oli", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelOwner}}, nil)
+	require.NoError(t, err)
+	sess := &store.Session{UserID: oli.ID, UserLogin: oli.Login, Role: oli.Role, Grants: oli.Bundles}
+	// The installation's token holds a name the member's own listing does not show.
+	_, _, err = svc.tokens.CreateToken(ctx, "cli:test", "agent", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+
+	_, _, err = svc.tokens.MintToken(ctx, sess, "test", &MintRequest{Name: "agent"})
+	require.ErrorIs(t, err, ErrExists, "a live holder keeps the name")
+	assert.NotContains(t, err.Error(), "taken", "the reason is neutral")
+	assert.NotContains(t, err.Error(), "agent", "and the name is in no text")
+
+	plain, tok, err := svc.tokens.MintToken(ctx, sess, "test", &MintRequest{Name: "solo"})
+	require.NoError(t, err, "a free name mints")
+	assert.Equal(t, oli.ID, tok.UserID)
+	_, err = svc.tokens.Authenticate(ctx, plain)
+	require.NoError(t, err)
+
+	root, err := repo.CreateUserAs(ctx, "root", "held", store.RoleAdmin, nil, nil)
+	require.NoError(t, err)
+	admin := &store.Session{UserID: root.ID, UserLogin: root.Login, Role: root.Role}
+	_, _, err = svc.tokens.MintToken(ctx, admin, "test", &MintRequest{Name: "agent"})
+	require.ErrorIs(t, err, ErrExists)
+	assert.Contains(t, err.Error(), `token name "agent" is taken by a live token: revoke it or choose another name`,
+		"an administrator keeps the exact reason")
+}
+
 // An owner's token for a member names no group the owner lacks, named or not. With no group named, its list
 // is what the owner holds on the bases named met with what the member holds there: a member who holds a
 // group the owner lacks is given what both hold, never that one.
