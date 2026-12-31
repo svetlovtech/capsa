@@ -138,6 +138,10 @@ type Hit struct {
 	Text        string  `json:"text"`
 	Score       float32 `json:"score"`
 	Version     int     `json:"version"`
+	// Bytes is the content's size — the file's, as memory_get answers it as content_bytes. Never in an answer
+	// as the service's hit is marshalled: the HTTP doors' answers are as they were, and a tool that answers it
+	// — memory_search, memory_list — writes it from its own shape, when `fields` names `bytes`.
+	Bytes int `json:"-"`
 	// Snippet is the chunk about the match, made of the chunk's text by no model: a hit the word leg matched answers
 	// the window around the densest run of the query's terms, a hit of the vectors alone the head; at most
 	// SnippetMaxRunes characters, empty when the chunk is. The key is always in a hit, as links, tags and updated are.

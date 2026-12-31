@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The index of the vector search.
@@ -21,10 +23,43 @@ const vectorIndex = "chunks_by_vector"
 // settingIndexBuildMem names the setting that gives a build its memory, in the line of a notice.
 const settingIndexBuildMem = "CAPSA_INDEX_BUILD_MEM"
 
+// vectorIndexType is the type of the index's expression at the width given: `vector` to 2,000 dimensions, where
+// the full vectors are indexed, and `halfvec` above — the index takes up to 4,000 dimensions over it (pgvector's
+// README at v0.8.7, read 2026-12-30) — where the candidates are ordered at half precision.
+func vectorIndexType(dim int) string {
+	if dim > store.FullVectorDim {
+		return "halfvec"
+	}
+	return "vector"
+}
+
+// vectorIndexExpression is the expression the index holds at the width given: the column cast to the index's type
+// and width, a unit vector first above 2,000 (unitCast). The search's and the near pass's order name it as it
+// stands, so the index serves them.
+func vectorIndexExpression(dim int) string {
+	return unitCast("embedding", dim)
+}
+
+// halfvecUnit is what the halfvec index holds before its cast: the column made a unit vector.
+const halfvecUnit = "l2_normalize(embedding)"
+
+// unitCast is the expression given — a column's, a query's — cast to the index's type and width at the width given.
+// As it stands to 2,000 dimensions; above them a unit vector first: half precision takes no component above 65,504,
+// and the cast of a vector as it stands refuses the row — the write of such a vector and a build over it (pgvector
+// 0.8.7, 2026-12-31: `"70000" is out of range for type halfvec`) — while the store takes the vector, being finite and
+// not zero. The cosine distance is the same for a vector and its unit vector, so the order is unchanged, and the
+// stored vectors stay as the model made them.
+func unitCast(expr string, dim int) string {
+	if dim > store.FullVectorDim {
+		return fmt.Sprintf("l2_normalize(%s)::halfvec(%d)", expr, dim)
+	}
+	return fmt.Sprintf("%s::vector(%d)", expr, dim)
+}
+
 // vectorIndexDefinition is the index at the width given: built where a vector stands and is as wide.
 func vectorIndexDefinition(dim int) string {
-	return fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON chunks USING hnsw ((embedding::vector(%d)) vector_cosine_ops)
-		WHERE embedding IS NOT NULL AND vector_dims(embedding) = %d`, vectorIndex, dim, dim)
+	return fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON chunks USING hnsw ((%s) %s_cosine_ops)
+		WHERE embedding IS NOT NULL AND vector_dims(embedding) = %d`, vectorIndex, vectorIndexExpression(dim), vectorIndexType(dim), dim)
 }
 
 // ensureVectorIndex builds the index of the vector search when the database has none at the store's width: every
@@ -104,5 +139,19 @@ func (s *Store) indexedAt(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("the index of the vector search: %w", mapErr(err))
 	}
-	return strings.Contains(def.String, fmt.Sprintf("vector(%d)", s.dim)), nil
+	return indexIsAtWidth(def.String, s.dim), nil
+}
+
+// indexIsAtWidth says whether a definition the catalogue gives is the index's at the width given: it carries the
+// cast to the width's own type and width and the operator class of that type — `vector` to 2,000 dimensions,
+// `halfvec` above — and above 2,000 the unit vector before the cast. The catalogue prints the cast with the
+// expression in brackets — `((l2_normalize(embedding))::halfvec(2048)) halfvec_cosine_ops` — so the two are read
+// apart, and the one's cast is never read as the other's. One of another form or width is not the one asked for,
+// and is built again — as one of another width was.
+func indexIsAtWidth(definition string, dim int) bool {
+	kind := vectorIndexType(dim)
+	if !strings.Contains(definition, fmt.Sprintf("::%s(%d)", kind, dim)) || !strings.Contains(definition, kind+"_cosine_ops") {
+		return false
+	}
+	return kind != "halfvec" || strings.Contains(definition, halfvecUnit)
 }

@@ -44,7 +44,7 @@ import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
 import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, lightsHeld, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
-import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, eventStrip, nextMiss, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
+import { ASKED, HIT, askOf, columnAt, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, listedEvents, loadReplay, newFrame, eventStrip, nextMiss, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -192,7 +192,7 @@ function drawRing(canvas, r) {
   if (w < 1 || h < 1) return
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  const { ring, actors, under, ink, muted, body, paint } = r
+  const { ring, actors, under, ink, muted, body, paint, current } = r
   const cx = w / 2
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
@@ -215,7 +215,9 @@ function drawRing(canvas, r) {
     ctx.beginPath()
     ctx.arc(Xj, Yj, 4.5, 0, TAU)
     ctx.fill()
-    if (here) {
+    // The actor of the event the frame stands after keeps a ring until the
+    // next event lands: the ring says whose step is on the stage.
+    if (here || j === current) {
       ctx.strokeStyle = ink
       ctx.lineWidth = 1.5
       ctx.beginPath()
@@ -370,7 +372,7 @@ function drawEvents(canvas, r) {
   ctx.lineWidth = 1.5
   const halo = ev.halo.at
   for (let i = 0; i < visible.length; i++) {
-    if (!(halo[i] > NEVER) || !before(i)) continue
+    if (!(halo[i] > NEVER) || !before(i) || !visible[i]) continue
     const a = haloAlpha(now - halo[i], k >= ev.halo.until[i], reduced)
     if (!(a > 0)) continue
     const colour = paint.colour(paint.light.stable, paint.chroma, actors[ev.halo.actor[i]].hue)
@@ -499,7 +501,7 @@ function Clock({ at }) {
 // A row is its event's: the list moves by an event at a step and a row that
 // stays is not rendered again — its event, its base and its model are the
 // same objects.
-const EventRow = memo(function EventRow({ slug, e, model }) {
+const EventRow = memo(function EventRow({ slug, e, model, current }) {
   const who = e.actor >= 0 ? model.actors[e.actor].name : null
   let what
   if (e.kind === 'write') {
@@ -529,8 +531,9 @@ const EventRow = memo(function EventRow({ slug, e, model }) {
       </>
     )
   } else what = e.path ? <span className="mono">{e.path}</span> : '—'
+  // The current row — the event the frame stands after, the last of the frame — is marked.
   return (
-    <tr>
+    <tr className={current ? 'is-current' : undefined} aria-current={current ? 'step' : undefined}>
       <td className="nowrap">
         <When at={e.at} />
       </td>
@@ -614,10 +617,13 @@ const ReplayHelp = memo(function ReplayHelp({ reduced, engineOn, flat, tasks }) 
 // event. At the end of the window it says the end: how many events were
 // played and what the frame counts. A search says what was asked: the first
 // words of its query, a text node — the card under the stage carries the whole.
+// Before the first event the caption says so — «nothing replayed yet», the
+// memory as the window opens — and a window with no event says that alone:
+// the stage is never without a word of where the playhead stands.
 export function Caption({ model, k, ended, counts }) {
   if (ended) return <p className="replay-caption is-end">{endOf(model.events.length, counts)}</p>
   const e = k >= 0 ? model.events[k] : null
-  if (!e) return null
+  if (!e) return <p className="replay-caption is-start">{model.events.length ? 'Nothing replayed yet — the memory as the window opens. Play, or step to the first event.' : 'Nothing to replay in this window.'}</p>
   const { verb, what, who, ask } = captionOf(model, e, k)
   return (
     <p className="replay-caption">
@@ -838,15 +844,17 @@ function useClock(model, reduced, paintRef, places) {
   // between the two stars — a thread, fading over the four events after. The
   // clock may have moved past the read while its beam flew, so both count
   // from the later of the read and its landing. A thread whose fade is over
-  // gives its slot; none, the first does.
+  // gives its slot; none, the first does. A star the frame does not draw —
+  // born later in the window — glows nothing, and a hop lights its link only
+  // when the link is on the stage (the frame's lines).
   const asked = (e, who, now, i) => {
     const at = Math.max(i, C.k)
-    if (e.star >= 0) {
+    if (e.star >= 0 && C.frame.visible[e.star]) {
       E.halo.at[e.star] = now
       E.halo.actor[e.star] = who
       E.halo.until[e.star] = Math.max(e.glowUntil ?? events.length, at + 1)
     }
-    if (e.hop === undefined) return
+    if (e.hop === undefined || !C.frame.lines[e.hop.link]) return
     const t = E.thread
     let j = 0
     while (j < THREADS && t.live[j] && C.k - t.event[j] < HOP_FADE) j++
@@ -1237,6 +1245,34 @@ function useClock(model, reduced, paintRef, places) {
   }
 }
 
+// ReplayLegend names the marks a person tells apart on the stage — a link, a
+// search's hit, a document asked for, a read on along a link — each with its
+// swatch, and says when a line comes on the stage: from the step that draws
+// both its ends, never before. The swatches are the CSS's: no inline style.
+// A hit's is a ring in the foreground's ink — on the stage the ring is the
+// document's own colour, which the text says — never the search's blue.
+export function ReplayLegend() {
+  return (
+    <ul className="replay-legend" aria-label="What the stage draws">
+      <li>
+        <i className="is-link" aria-hidden="true" />
+        A link between two documents — on the stage from the step that draws both of its ends
+      </li>
+      <li>
+        <i className="is-hit" aria-hidden="true" />
+        A search’s hit — ringed in its document’s colour
+      </li>
+      <li>
+        <i className="is-read" aria-hidden="true" />
+        A document an agent asked for, in the agent’s colour
+      </li>
+      <li>
+        <i className="is-hop" aria-hidden="true" />A read on along a link
+      </li>
+    </ul>
+  )
+}
+
 // Controls is the clock's: Play or Pause, the speed — half the pace, the
 // pace and four times it, each named by its events a second, and under them
 // the window's length at the speed chosen —, the scrubber across the events,
@@ -1250,8 +1286,23 @@ export function Controls({ slug, clock, events, at, reduced, engine, pressed, ca
   const speeds = speedsOf(n)
   // The strip under the scrubber is by event: a column a share of the log,
   // green for the writes, blue for the searches, orange where a search found
-  // nothing — the misses «Next empty search» visits in turn.
+  // nothing — the misses «Next empty search» visits in turn — and a pointer
+  // resting on a column reads its steps: which events, and what they are.
   const strip = useMemo(() => eventStrip(events), [events])
+  // The column's name is the input's title: the input covers the strip —
+  // both stand in the one grid area, and the input is the taller —, so a
+  // title on the bars was never under the pointer. It is set by where the
+  // pointer rests on the input, read against the strip's own box, and
+  // cleared when the pointer leaves; the input's click and drag are its own.
+  const stripBox = useRef(null)
+  const overColumn = (e) => {
+    const box = stripBox.current ? stripBox.current.getBoundingClientRect() : null
+    const j = box ? columnAt(e.clientX - box.left, box.width, strip.bars.length) : -1
+    e.currentTarget.title = j < 0 ? '' : strip.labels[j]
+  }
+  const leaveColumn = (e) => {
+    e.currentTarget.title = ''
+  }
   // Full screen is the player's: the element `player` names holds the stage,
   // the reader of a star and these controls, so none of them is left outside
   // the browser's top layer. The button stands where the browser has the
@@ -1312,13 +1363,13 @@ export function Controls({ slug, clock, events, at, reduced, engine, pressed, ca
       <label className="replay-scrub">
         <span>Event</span>
         {strip.bars.length > 0 && (
-          <span className="replay-strip" aria-hidden="true">
+          <span className="replay-strip" aria-hidden="true" ref={stripBox}>
             {strip.bars.map((kind, i) => (
               <i key={i} className={kind} data-ahead={(i + 0.5) * n > (clock.k + 1) * strip.bars.length} />
             ))}
           </span>
         )}
-        <input type="range" min={-1} max={Math.max(n - 1, 0)} step={1} value={Math.min(clock.k, Math.max(n - 1, 0))} aria-valuetext={at ? new Date(at).toLocaleString() : 'the start'} onChange={(e) => clock.goTo(Number(e.target.value))} />
+        <input type="range" min={-1} max={Math.max(n - 1, 0)} step={1} value={Math.min(clock.k, Math.max(n - 1, 0))} aria-valuetext={at ? new Date(at).toLocaleString() : 'the start'} onChange={(e) => clock.goTo(Number(e.target.value))} onPointerMove={overColumn} onPointerLeave={leaveColumn} />
       </label>
       {player && document.fullscreenEnabled && (
         <button type="button" className="replay-expand" onClick={expand} aria-label={expanded ? 'Exit full screen' : 'Full screen'} title={expanded ? 'Exit full screen' : 'Full screen'}>
@@ -1498,7 +1549,7 @@ function Replay({ slug, admin }) {
       F.ground = makeGround(width, height, slug, poster, parseFloat(tokenOf(canvas, '--sky-light-l')) || 0)
     }
     stillOf(positions, F.islands, F.radii, width, height, clock0.angle(now), F.screen)
-    paintStill(ctx, { nodes, ends, screen: F.screen, fit: F.fit, width, height, dpr, ground: F.ground, seen: S.seen, hollow: S.hollow, grow: S.grow, glow: S.glow })
+    paintStill(ctx, { nodes, ends, screen: F.screen, fit: F.fit, width, height, dpr, ground: F.ground, seen: S.seen, lines: clock0.frame.lines, hollow: S.hollow, grow: S.grow, glow: S.glow })
     if (!paintOf.current) paintOf.current = starPaint(ctx)
     drawEvents(canvas, {
       screen: F.screen,
@@ -1589,8 +1640,8 @@ function Replay({ slug, admin }) {
     if (canvas.width !== w) canvas.width = w
     if (canvas.height !== h) canvas.height = h
     if (!ringPaint.current) ringPaint.current = starPaint(canvas.getContext('2d'))
-    drawRing(canvas, { ring, actors, under, ink: tokenOf(canvas, '--poster-ink'), muted: tokenOf(canvas, '--poster-muted'), body: tokenOf(canvas, '--font-body'), paint: ringPaint.current })
-  }, [ring, actors, under, box, model, schemeTick])
+    drawRing(canvas, { ring, actors, under, current: clock0.frame.event >= 0 && model.events[clock0.frame.event] ? model.events[clock0.frame.event].actor : -1, ink: tokenOf(canvas, '--poster-ink'), muted: tokenOf(canvas, '--poster-muted'), body: tokenOf(canvas, '--font-body'), paint: ringPaint.current })
+  }, [ring, actors, under, box, model, schemeTick, clock0.frame.event])
 
   // The still's layout: the house's own, in the module worker — the
   // positions at rest alone, posted once. Nothing is laid out in the page's
@@ -1770,11 +1821,18 @@ function Replay({ slug, admin }) {
   }
   const fit = () => engineRef.current?.fit()
 
+  // The event the frame stands after is the one that landed last — the
+  // frame's own record, never its count (replay-data.js: listedEvents): while
+  // comets fly, a row that lands at once steps the count past a write still in
+  // flight, and by the count the time, the canvas's name and the list would
+  // name the write while the actors' ring names the row. The list ends at
+  // that event and its last row is the current one.
   const frame = clock ? clock.frame : null
-  const at = clock && clock.applied >= 0 ? events[clock.applied].at : null
-  const listed = clock ? events.slice(Math.max(0, clock.applied - LISTED + 1), clock.applied + 1) : []
+  const landed = frame ? frame.event : -1
+  const at = landed >= 0 ? events[landed].at : null
+  const listed = listedEvents(events, landed, LISTED)
   const figures = figuresOf(frame)
-  const label = `Replay of ${slug}, after event ${clock ? clock.applied + 1 : 0} of ${events.length}${at ? `, at ${new Date(at).toLocaleString()}` : ''}: ${frame ? drawnCount(frame) : 0} stars drawn, ${figures.writes} writes, ${figures.reads} requests, ${figures.searches} searches.`
+  const label = `Replay of ${slug}, after event ${landed + 1} of ${events.length}${at ? `, at ${new Date(at).toLocaleString()}` : ''}: ${frame ? drawnCount(frame) : 0} stars drawn, ${figures.writes} writes, ${figures.reads} requests, ${figures.searches} searches.`
   // The walks of the window, oldest first: the newest LISTED at most — the
   // same array for the same model, so the table under the stage is held.
   const walks = useMemo(() => (model ? (model.walks || []).slice(-LISTED) : []), [model])
@@ -1791,7 +1849,6 @@ function Replay({ slug, admin }) {
   // card renders at its events alone, never per frame.
   const ended = Boolean(clock && clock.ended)
   const landings = frame ? frame.landings : -1
-  const landed = frame ? frame.event : -1
   const search = useMemo(() => (model ? searchLanded(model, landed, ended) : -1), [model, landed, ended])
   const ask = useMemo(() => (search >= 0 && model ? askOf(model, search) : null), [model, search])
   // The same array stands while no mark moved: the rows are a memo component.
@@ -1922,12 +1979,13 @@ function Replay({ slug, admin }) {
                   </div>
                   {star && <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />}
                 </div>
+                <ReplayLegend />
               </div>
               <Hover model={model} frame={frame} under={under} />
               {ask && <ReplayAsk key={ask.search} slug={slug} model={model} ask={ask} fetched={fetched} />}
               <ReplayHelp reduced={reduced} engineOn={engineOn} flat={flat} tasks={model.tasks} />
               <div className="table-wrap">
-                <table className="table">
+                <table className="table replay-events">
                   <caption>The last {listed.length} events of the frame, oldest first — the whole window holds {events.length}</caption>
                   <thead>
                     <tr>
@@ -1939,7 +1997,7 @@ function Replay({ slug, admin }) {
                   </thead>
                   <tbody>
                     {listed.map((e, i) => (
-                      <EventRow key={clock.applied - listed.length + 1 + i} slug={slug} e={e} model={model} />
+                      <EventRow key={landed - listed.length + 1 + i} slug={slug} e={e} model={model} current={i === listed.length - 1} />
                     ))}
                   </tbody>
                 </table>

@@ -574,7 +574,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(words[0], /^<p class="replay-caption"><strong>Asked for<\/strong><span class="mono">Getting started<\/span> · alpha · <time /)
   assert.match(words[1], /<strong>Read<\/strong><span class="mono">notes\/print — linked to Getting started<\/span> · alpha · <time /)
   assert.match(words[2], /^<p class="replay-caption"><strong>Searched again, refined<\/strong><span class="replay-ask-said">«not kept»<\/span><span class="mono">word and vector · 2 answered<\/span> · alpha · <time /)
-  assert.equal(bundle.caption({ model: rpWalk, k: -1, ended: false, counts: stepped.counts }), '')
+  assert.match(bundle.caption({ model: rpWalk, k: -1, ended: false, counts: stepped.counts }), /^<p class="replay-caption is-start">Nothing replayed yet — the memory as the window opens\. Play, or step to the first event\.<\/p>$/, 'before the first event the caption says that nothing is replayed yet')
   // The line says where the event stands in the window: the third of the window's events is 3 / n.
   assert.ok(words.every((w, k) => w.endsWith(` · ${k + 1} / ${rpWalk.events.length}</p>`)), `the event's place in the window: ${words[0].slice(-40)}`)
   assert.doesNotMatch(words.slice(0, 2).join(' '), /not kept/, 'a read says no ask')
@@ -697,8 +697,28 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(replay, /const walks = useMemo\(/)
   assert.match(replay, /const lines = useMemo\(/)
   // The actors' ring is painted when one of its own inputs changes — its box, its actors, the mark under the pointer,
-  // the scheme — and never because a render stood: each paint after a commit read the page's style again.
-  assert.match(replay, /\}, \[ring, actors, under, box, model, schemeTick\]\)/)
+  // the scheme, and the event the frame stands after, whose actor it rings — and never because a render stood: each
+  // paint after a commit read the page's style again.
+  assert.match(replay, /\}, \[ring, actors, under, box, model, schemeTick, clock0\.frame\.event\]\)/)
+  assert.match(replay, /current: clock0\.frame\.event >= 0 && model\.events\[clock0\.frame\.event\] \? model\.events\[clock0\.frame\.event\]\.actor : -1/)
+  // The stage's legend and the list's current row; the lines and the ring's current actor are the frame's own answer.
+  assert.match(replay, /<ul className="replay-legend" aria-label="What the stage draws">/)
+  // A hit's swatch is a ring in the page's foreground — the theme's ink, never the player's blue, which on the page's ground in light
+  // mode is too faint for a thin line and reads as the scrubber's searches — and the text says that on the stage the ring is the
+  // document's own colour.
+  assert.match(replay, /<i className="is-hit" aria-hidden="true" \/>\s+A search\u2019s hit \u2014 ringed in its document\u2019s colour/)
+  const legendCss = askCss.slice(askCss.indexOf('.replay-legend {'))
+  assert.match(legendCss, /\.replay-legend \.is-hit \{ width: 9px; height: 9px; margin-right: calc\(var\(--space-2\) \+ 9px\); border: 2px solid var\(--color-fg\); border-radius: 50% \}/)
+  assert.doesNotMatch(legendCss, /replay-blue/, 'the legend spends the page\u2019s inks alone')
+  assert.match(replay, /<tr className=\{current \? 'is-current' : undefined\} aria-current=\{current \? 'step' : undefined\}>/)
+  assert.match(replay, /current=\{i === listed\.length - 1\}/)
+  // The list ends at the event that landed last — the frame's own record, as the ring's actor and the search's card do — and never at the
+  // count of the events the frame took: a row that lands at once steps the count while a write's comet is in flight, and by the count
+  // the list marked the write. The time beside the scrubber and the canvas's name are that event's; the count keys the centre's marks alone.
+  assert.match(replay, /const landed = frame \? frame\.event : -1\n\s+const at = landed >= 0 \? events\[landed\]\.at : null\n\s+const listed = listedEvents\(events, landed, LISTED\)/)
+  assert.match(replay, /<EventRow key=\{landed - listed\.length \+ 1 \+ i\} /)
+  assert.match(replay, /after event \$\{landed \+ 1\} of /)
+  assert.equal((replay.match(/clock\.applied/g) || []).length, 2, 'the count of the events taken keys the centre\u2019s marks alone')
   assert.match(replay, /ringPaint\.current = null\n\s+if \(field\.current\) field\.current\.poster = null\n\s+setSchemeTick\(\(t\) => t \+ 1\)/)
   // The clock's play is written into its record at every change, in one place: the engine reads it there — it makes
   // its effects' programs in a frame at rest alone (graph3d/engine.js: warmDue) — and reads it again in the frame
@@ -734,6 +754,14 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(withMisses, /<button type="button" class="replay-miss">Next empty search<\/button>/)
   const strip = withMisses.match(/<span class="replay-strip" aria-hidden="true">(.*?)<\/span>/)?.[1] ?? ''
   assert.deepEqual([...strip.matchAll(/<i class="([a-z]+)" data-ahead="(true|false)"><\/i>/g)].map((m) => [m[1], m[2]]), [['write', 'false'], ['other', 'false'], ['write', 'false'], ['empty', 'true'], ['search', 'true']], `a column an event, the events not yet played dimmed: ${strip}`)
+  // Each column names its steps to a pointer resting on it — on the input, whose title is set by where the pointer rests: the input
+  // covers the strip, so a title on the bars was never under the pointer — and cleared when the pointer leaves.
+  assert.doesNotMatch(strip, /title=/, 'no title on the bars: the input covers them')
+  assert.match(withMisses, /<input type="range" min="-1" max="4" step="1" aria-valuetext="the start" value="2"\/>/, 'the click and the drag are the input\u2019s own')
+  assert.match(replay, /<span className="replay-strip" aria-hidden="true" ref=\{stripBox\}>/)
+  assert.match(replay, /onChange=\{\(e\) => clock\.goTo\(Number\(e\.target\.value\)\)\} onPointerMove=\{overColumn\} onPointerLeave=\{leaveColumn\} \/>/)
+  assert.match(replay, /const j = box \? columnAt\(e\.clientX - box\.left, box\.width, strip\.bars\.length\) : -1\n\s+e\.currentTarget\.title = j < 0 \? '' : strip\.labels\[j\]/)
+  assert.match(replay, /const leaveColumn = \(e\) => \{\s+e\.currentTarget\.title = ''\s+\}/)
   assert.doesNotMatch(rpControls, /Next empty search/, 'no empty search, no shortcut')
   // Full screen is the player's: the button stands only where a player is named and the browser
   // has the Fullscreen API, and it asks for the element that holds the stage, the reader of a star
@@ -785,7 +813,8 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(rpBorn, / · alpha · <time /)
   const rpNoAnswer = bundle.caption({ model: rpModel, k: 1, ended: false, counts: stepped.counts })
   assert.match(rpNoAnswer, /<strong>No answer<\/strong><span class="mono">word and vector · 0 answered<\/span> · cli · <time /)
-  assert.equal(bundle.caption({ model: rpModel, k: -1, ended: false, counts: stepped.counts }), '')
+  assert.equal(bundle.caption({ model: rpModel, k: -1, ended: false, counts: stepped.counts }), '<p class="replay-caption is-start">Nothing replayed yet — the memory as the window opens. Play, or step to the first event.</p>')
+  assert.equal(bundle.caption({ model: { ...rpModel, events: [] }, k: -1, ended: false, counts: { writes: 0, searches: 0, reads: 0, empty: 0 } }), '<p class="replay-caption is-start">Nothing to replay in this window.</p>', 'a window with no event')
   assert.equal(bundle.caption({ model: rpModel, k: 1, ended: true, counts: { writes: 1, searches: 2 } }), '<p class="replay-caption is-end">The end of the window · 2 events · 1 writes · 2 searches</p>')
   // A search's event keeps its query's text — the log's `query`, read there alone — for the card under the stage and
   // the caption: a text node of the page, and its whole text in the title attribute of the card alone.
@@ -794,8 +823,9 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(modelText, /q\.text\b/)
   assert.doesNotMatch(replay, /e\.query|e\.text|q\.query/, 'the query\u2019s text reaches the page through the card and the caption alone')
   // The card is a memo component with the search's card and, per row, whether its read has landed as its props, under the stage: the
-  // frame's own record of the reads that landed and of the event that landed last, never the counts.
-  assert.match(replay, /const landed = frame \? frame\.event : -1\n\s+const search = useMemo\(\(\) => \(model \? searchLanded\(model, landed, ended\) : -1\), \[model, landed, ended\]\)/)
+  // frame's own record of the reads that landed and of the event that landed last, never the counts — the event declared where the list
+  // reads it too.
+  assert.match(replay, /const landings = frame \? frame\.landings : -1\n\s+const search = useMemo\(\(\) => \(model \? searchLanded\(model, landed, ended\) : -1\), \[model, landed, ended\]\)/)
   assert.doesNotMatch(replay, /searchLanded\(model, applied/)
   assert.match(replay, /const fetched = useMemo\(\(\) => \{[\s\S]*?fetchedOf\(ask, frame\)[\s\S]*?\}, \[ask, frame, landings\]\)/)
   // The same array stands while no mark moved, so the rows — a memo component — render when a mark moves alone.

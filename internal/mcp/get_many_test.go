@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +27,16 @@ func listed(t *testing.T, answer map[string]any) []map[string]any {
 		out = append(out, m)
 	}
 	return out
+}
+
+// asEntry is one call's answer as the entry of a list stands beside it: without the keys a batch answers
+// only when keys names them.
+func asEntry(one map[string]any) map[string]any {
+	entry := maps.Clone(one)
+	for _, key := range batchKeys {
+		delete(entry, key)
+	}
+	return entry
 }
 
 // quoted is a list of names as JSON writes them, comma-separated.
@@ -63,7 +74,10 @@ func TestMemoryGetReadsSeveralPaths(t *testing.T) {
 	rows := listed(t, got)
 	require.Len(t, rows, 3)
 	for i, p := range []string{"notes/b", "notes/a", "notes/c"} {
-		assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"`+p+`","inspect":true}`), rows[i], "the entry of %s is what one call with path answers", p)
+		assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"`+p+`","inspect":true}`)), rows[i], "the entry of %s is what one call with path answers, under the batch's envelope", p)
+		for _, key := range batchKeys {
+			assert.NotContains(t, rows[i], key, "a batch answers %s only when keys names it", key)
+		}
 	}
 	assert.Equal(t, false, got["truncated"], "a list under the budget is whole")
 	assert.NotContains(t, got, "dropped", "nothing was dropped")
@@ -78,7 +92,7 @@ func TestMemoryGetReadsSeveralPaths(t *testing.T) {
 
 	// Two spellings of one path are one document: one entry, at its first place, and one opening.
 	before := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b","inspect":true}`)["reads"].(map[string]any)["opened"].(float64)
-	one := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/b.md","notes/b","/notes/b/"]}`))
+	one := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/b.md","notes/b","/notes/b/"],"keys":["reads"]}`))
 	require.Len(t, one, 1, "the spellings of one path are one entry")
 	assert.Equal(t, "notes/b", one[0]["path"])
 	assert.Equal(t, before+1, one[0]["reads"].(map[string]any)["opened"], "one opening, not one a spelling")
@@ -86,7 +100,7 @@ func TestMemoryGetReadsSeveralPaths(t *testing.T) {
 	// One path is a list of one.
 	single := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a"],"inspect":true}`))
 	require.Len(t, single, 1)
-	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`), single[0])
+	assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)), single[0])
 
 	// The arguments that make no list. A call that names no document — neither path nor paths — is
 	// refused before any read, and counts no opening.
@@ -110,9 +124,9 @@ func TestMemoryGetReadsSeveralPaths(t *testing.T) {
 		`{"bundle":"ops","path":"notes/a","sections":["A",""]}`:                            "minLength",
 		`{"bundle":"ops","paths":[` + quoted(many("notes/%d", 21)...) + `]}`:               "maxItems",
 		`{"bundle":"ops","path":"notes/a","sections":[` + quoted(many("%d", 21)...) + `]}`: "maxItems",
-		`{"bundle":"ops"}`:               "path or paths names the document",
-		`{"bundle":"ops","path":""}`:     "path or paths names the document",
-		`{"bundle":"ops","section":"A"}`: "path or paths names the document",
+		`{"bundle":"ops"}`:               "names the document",
+		`{"bundle":"ops","path":""}`:     "names the document",
+		`{"bundle":"ops","section":"A"}`: "names the document",
 	} {
 		assert.Contains(t, e.fails(toolMemoryGet, args), want, args)
 	}
@@ -147,7 +161,7 @@ func TestMemoryGetReadsSeveralSections(t *testing.T) {
 	rows := listed(t, e.must(toolMemoryGet, ask))
 	require.Len(t, rows, 3)
 	for i, h := range []string{"Start", "Deep", "Stop"} {
-		assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","section":"`+h+`","inspect":true}`), rows[i], "the entry of %s is what one call with section answers", h)
+		assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","section":"`+h+`","inspect":true}`)), rows[i], "the entry of %s is what one call with section answers", h)
 		assert.Equal(t, h, rows[i]["section"])
 	}
 	// A heading named twice is one entry, at its first place; a name as a section edit writes it —
@@ -166,8 +180,8 @@ func TestMemoryGetListEntryThatCannotBeRead(t *testing.T) {
 	f, e := threeNotes(t)
 	rows := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/ghost","notes/c"],"inspect":true}`))
 	require.Len(t, rows, 3, "three entries, the middle one with an error")
-	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`), rows[0], "the others are whole")
-	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/c","inspect":true}`), rows[2], "the others are whole")
+	assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)), rows[0], "the others are whole")
+	assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/c","inspect":true}`)), rows[2], "the others are whole")
 	assert.Equal(t, "notes/ghost", rows[1]["path"])
 	assert.Equal(t, "Error: memory_get: not found: ops/notes/ghost; memory_search or memory_list shows the paths of ops", rows[1]["error"])
 	assert.Equal(t, map[string]any{"bundle": "ops", "path": "notes/ghost", "error": rows[1]["error"]}, rows[1], "an entry with an error carries no document: the path and the error")
@@ -297,7 +311,7 @@ func TestMemoryGetListComposesPerEntry(t *testing.T) {
 		before = append(before, reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"`+p+`","inspect":true}`)))
 	}
 	had := len(rows())
-	list := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c","notes/ghost"],"inspect":true}`))
+	list := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c","notes/ghost"],"keys":["reads"],"inspect":true}`))
 	assert.Len(t, list, 4)
 	for i := range 3 {
 		assert.Equal(t, before[i], reads(list[i]), "an inspected list moves no count")
@@ -306,7 +320,7 @@ func TestMemoryGetListComposesPerEntry(t *testing.T) {
 
 	// Without inspect: each answered entry counts one opening, an entry with an error counts none; one
 	// row for the call.
-	list = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c","notes/ghost"]}`))
+	list = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c","notes/ghost"],"keys":["reads"]}`))
 	for i := range 3 {
 		after := reads(list[i])
 		assert.Equal(t, before[i]["opened"].(float64)+1, after["opened"], "each answered entry counts its opening once")
@@ -323,8 +337,8 @@ func TestMemoryGetListComposesPerEntry(t *testing.T) {
 	// outline: the headings of every entry, and no body.
 	f.put(t, opsBundle, "notes/runbook", outlined(strings.Repeat("Row. ", 3)))
 	list = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/runbook","notes/a"],"outline":true,"inspect":true}`))
-	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","outline":true,"inspect":true}`), list[0], "outline is asked of every entry")
-	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","outline":true,"inspect":true}`), list[1])
+	assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","outline":true,"inspect":true}`)), list[0], "outline is asked of every entry")
+	assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","outline":true,"inspect":true}`)), list[1])
 	assert.Len(t, entries(t, list[0]), 6)
 
 	// version: that version of every entry, under the concept's fields as they stand.
@@ -332,7 +346,7 @@ func TestMemoryGetListComposesPerEntry(t *testing.T) {
 		f.put(t, opsBundle, "notes/v", "---\ntype: Note\n---\n# One\n\n"+text)
 	}
 	list = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/v","notes/a"],"version":1,"inspect":true}`))
-	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/v","version":1,"inspect":true}`), list[0], "version is asked of every entry")
+	assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/v","version":1,"inspect":true}`)), list[0], "version is asked of every entry")
 	assert.Equal(t, float64(2), list[0]["latest_version"])
 	assert.Equal(t, false, list[0]["current"])
 
@@ -371,7 +385,7 @@ func TestMemoryGetListCountsTheEntriesItReturns(t *testing.T) {
 	// the second is cut, the third is dropped.
 	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: jsonBytes(whole) - len(compact(t, rows[2])) - 1 - len(compact(t, rows[1]))/2})
 	e := f.endpoint(t, f.plain[tokenReader])
-	got := e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"]}`)
+	got := e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"keys":["reads"]}`)
 	assert.LessOrEqual(t, jsonBytes(got), f.srv.opts.MaxResultBytes, "the answer is within the budget")
 	cut := listed(t, got)
 	require.Len(t, cut, 2, "the first whole, the second cut, the third dropped")

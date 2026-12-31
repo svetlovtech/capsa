@@ -284,6 +284,14 @@ export function beamOf(p, x0, y0, x1, y1, out) {
 // born later in the window, or gone, is asked for all the same.
 export const beamStar = (star, drawn) => (star >= 0 && drawn ? star : -1)
 
+// lineOnStage is whether a line of the graph is on the stage when a frame
+// says which stars are drawn: one — both ends drawn; nothing — an end not
+// drawn, a star not yet born. Without a frame (seen null or absent) every
+// line is on: a graph at rest, a gallery's cover. The engine's wires and the
+// still's lines read the same answer, so no stage draws an edge ahead of the
+// step that made it.
+export const lineOnStage = (seen, a, b) => (seen ? (seen[a] > 0.5 && seen[b] > 0.5 ? 1 : 0) : 1)
+
 // haloAlpha is the glow of a star a read asked for, t milliseconds after the
 // beam landed: it holds, fades over its last stretch and is gone by GLOW_MS —
 // and nothing once `past`, the walk's next event begun, whatever the clock.

@@ -28,8 +28,9 @@ func TestSearchAnswersListing(t *testing.T) {
 		Snippet: "a line", Links: 2, Tags: []string{"t"}, Updated: "2026-12-17T10:00:00Z"}, hitKeys, projection(defaultKeys))
 	require.NoError(t, err)
 	assert.Equal(t, `{"path":"x","title":"T","heading":"H","score":0.5,"snippet":"a line"}`, string(raw))
-	// The fifteen that are not the passage are one fields away, as they were.
-	assert.Equal(t, slices.DeleteFunc(slices.Clone(hitKeys), func(key string) bool { return key == fieldText }), listingKeys)
+	// The fifteen that are not the passage are one fields away, as they were; the size stands apart too —
+	// asked for by name.
+	assert.Equal(t, slices.DeleteFunc(slices.Clone(hitKeys), func(key string) bool { return key == fieldText || key == fieldBytes }), listingKeys)
 
 	listing := e.must(toolMemorySearch, `{"query":"where the backups are kept","bundle":"ops"}`)
 	require.NotEmpty(t, listing["hits"].([]any))
@@ -218,8 +219,9 @@ func TestSearchAnswerIsTheToolsShaping(t *testing.T) {
 	assert.Equal(t, "the passage", hit(0, []string{fieldText}, opsBundle)[fieldText], "the passage comes when fields names text")
 	assert.Equal(t, map[string]any{fieldTitle: "A title of its own", fieldPath: "titled", fieldText: "its passage"},
 		hit(1, []string{fieldTitle, fieldPath, fieldText}, ""), "exactly the keys named — a bundle not named adds none")
-	// Every key named: the hit whole, and its empty description left out as the type's omitempty does.
-	assert.Len(t, hit(1, slices.Clone(hitKeys), opsBundle), len(hitKeys)-1)
+	// Every key named: the hit whole, and its empty description left out as the type's omitempty does — and its
+	// size, zero in this hit, the same way.
+	assert.Len(t, hit(1, slices.Clone(hitKeys), opsBundle), len(hitKeys)-2)
 	// The snippet is in every hit of the default, whatever the concept has: a string, empty when there is nothing to
 	// say. The keys the default leaves out answer as they did when fields names them: no tags is an empty array,
 	// no links zero, the stamp a string.

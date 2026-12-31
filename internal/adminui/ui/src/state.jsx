@@ -228,7 +228,8 @@ export default function StateScreen({ release }) {
     <View title="State">
       <p className="lede">
         {health?.data?.status === 'ok' ? 'capsa is answering' : 'capsa is not answering'}. Version <span className="num">{health?.data?.version || '—'}</span>. Updated{' '}
-        {fresh(s ? status : health)}.
+        {/* The age and its stop stay on one line: «now.» alone under a figure reads as a stray word. */}
+        <span className="nowrap">{fresh(s ? status : health)}.</span>
       </p>
       <ScreenSwitch screens={SYSTEM_SCREENS} />
       <div className="state-actions">

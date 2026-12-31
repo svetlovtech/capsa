@@ -31,6 +31,8 @@ const (
 
 	fieldText = searchshape.FieldText // a hit's passage: the chunk the search matched
 
+	fieldBytes = searchshape.FieldBytes // the content's size: asked for alone, never in a default answer
+
 	fieldSnippet = searchshape.FieldSnippet
 	fieldLinks   = searchshape.FieldLinks
 	fieldTags    = searchshape.FieldTags
@@ -43,6 +45,7 @@ var (
 	defaultKeys = searchshape.DefaultKeys
 	projection  = searchshape.Projection
 	project     = searchshape.Project
+	named       = searchshape.Named
 	titleOf     = searchshape.TitleOf
 	hitViews    = searchshape.Hits
 	newHitView  = searchshape.NewHit
@@ -102,8 +105,8 @@ var (
 	}
 	getTool = &gomcp.Tool{
 		Name: "memory_get",
-		Description: "Read one concept when a search names its path: its file, status, trust tier, version and linked concepts; near: true adds its three nearest; section reads one by its heading; version reads an earlier one; outline: headings alone. " +
-			"Over the byte budget, content is trimmed — call again with offset=next_offset.",
+		Description: "Read one concept when a search names its path: its file, status, trust tier, version and linked concepts; near: true adds its three nearest; section reads a heading; version reads an earlier one; outline: headings alone; items: batches. " +
+			"Over the byte budget, content is trimmed: call again with offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
