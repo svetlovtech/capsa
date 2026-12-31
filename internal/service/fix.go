@@ -217,9 +217,10 @@ func (plan *fixPlan) report(applied bool) *FixReport {
 
 // planFix is what the fix of the reason does to one concept's file: the edits, each a link whole and what it becomes,
 // and the file as it stands after them. A file the reason leaves alone answers no edits and its own content.
-func planFix(c *okf.Concept, review string, successors map[string]string, exists func(string) bool) ([]FixEdit, string) {
+func planFix(c *okf.Concept, review string, successors map[string]string, exists func(string) bool) (edits []FixEdit, content string) {
 	var redirect okf.TargetFunc
-	out, n := c.Content, 0
+	var out string
+	var n int
 	switch review {
 	case string(ReviewLinksToDeprecated):
 		redirect = func(asWritten, resolved string, inBundle bool) string {
@@ -240,7 +241,7 @@ func planFix(c *okf.Concept, review string, successors map[string]string, exists
 	}
 	// One target at a time: each pass takes the k-th of the file's targets — counted as the file is read — and leaves the
 	// others, so the two files differ in one span and the edit is read off it exactly.
-	edits := make([]FixEdit, 0, n)
+	edits = make([]FixEdit, 0, n)
 	for k := range n {
 		seen := 0
 		only := func(asWritten, resolved string, inBundle bool) string {
@@ -338,35 +339,6 @@ func diffEdit(before, after string, widen bool) FixEdit {
 	return FixEdit{Find: find, ReplaceWith: repl}
 }
 
-// spanEdit is the one difference between two files as an edit: the text that changed, widened to the target it stands
-// in — the run of bytes around it that is neither whitespace nor a parenthesis — and what it became; a target written in
-// a plain inline link is widened again, to the link whole.
-func spanEdit(before, after string) FixEdit {
-	i := 0
-	for i < len(before) && i < len(after) && before[i] == after[i] {
-		i++
-	}
-	j, k := len(before), len(after)
-	for j > i && k > i && before[j-1] == after[k-1] {
-		j, k = j-1, k-1
-	}
-	for i > 0 && !targetEdge(before[i-1]) {
-		i--
-	}
-	for j < len(before) && !targetEdge(before[j]) {
-		j++
-	}
-	for k < len(after) && !targetEdge(after[k]) {
-		k++
-	}
-	find, repl := before[i:j], after[i:k]
-	if s, e, ok := linkSpan(before, i, j); ok {
-		find = before[s:e]
-		repl = before[s:i] + repl + before[j:e] // what stood around the target inside the link stands
-	}
-	return FixEdit{Find: find, ReplaceWith: repl}
-}
-
 // targetEdge says whether a byte ends a link's target: whitespace or a parenthesis — a target is neither.
 func targetEdge(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '(' || c == ')'
@@ -376,7 +348,7 @@ func targetEdge(c byte) bool {
 // plain: the text before the target is "text](" with no bracket of its own, and the target is followed by ")" and
 // nothing more. A reference definition, a link with a title and a text that holds a bracket answer false, and the
 // target stands as the edit alone.
-func linkSpan(content string, start, end int) (int, int, bool) {
+func linkSpan(content string, start, end int) (from, to int, ok bool) {
 	s := start
 	for s > 0 && (content[s-1] == ' ' || content[s-1] == '\t') {
 		s--

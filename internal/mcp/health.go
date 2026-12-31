@@ -137,7 +137,7 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 	embeddings := s.svc.Embeddings()
 	out.Embeddings = &embeddings
 	if in.Fix != "" {
-		return s.healthFix(ctx, tok, &in, out)
+		return s.healthFix(ctx, tok, &in, &out)
 	}
 	if in.Review == "" && (in.Cursor != "" || in.Limit != 0) {
 		return invalid("memory_health", "cursor and limit are a review's page; name a reason in review, or all"), out, nil
@@ -217,21 +217,21 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 // under confirm, by a token that may write). The answer is the fix alone beside the provider's state — the hygiene and
 // the review are another call's. The rows are fitted to the byte budget from the end; the cursor is none: a page is
 // the first limit concepts, and the next call goes on from what stands, the written ones no longer candidates.
-func (s *Server) healthFix(ctx context.Context, tok *store.Token, in *healthInput, out healthOutput) (*gomcp.CallToolResult, healthOutput, error) {
+func (s *Server) healthFix(ctx context.Context, tok *store.Token, in *healthInput, out *healthOutput) (*gomcp.CallToolResult, healthOutput, error) {
 	switch {
 	case in.Fix != healthFixDryRun && in.Fix != fixApply:
-		return invalid("memory_health", "fix is %s or %s", healthFixDryRun, fixApply), out, nil
+		return invalid("memory_health", "fix is %s or %s", healthFixDryRun, fixApply), *out, nil
 	case in.Review == "" || in.Review == service.ReviewAll:
-		return invalid("memory_health", "a fix is of one mechanical reason: name %s or %s in review", service.ReviewLinksToDeprecated, service.ReviewDanglingLink), out, nil
+		return invalid("memory_health", "a fix is of one mechanical reason: name %s or %s in review", service.ReviewLinksToDeprecated, service.ReviewDanglingLink), *out, nil
 	case in.Cursor != "":
-		return invalid("memory_health", "a fix takes no cursor: its page is the first limit concepts, and the next call goes on from what stands"), out, nil
+		return invalid("memory_health", "a fix takes no cursor: its page is the first limit concepts, and the next call goes on from what stands"), *out, nil
 	}
 	if in.Fix == fixApply {
 		if !in.Confirm {
-			return invalid("memory_health", "fix: apply writes; confirm: true is needed — fix: dry-run answers the edits first"), out, nil
+			return invalid("memory_health", "fix: apply writes; confirm: true is needed — fix: dry-run answers the edits first"), *out, nil
 		}
 		if _, res := s.require(ctx, store.ScopeWrite); res != nil {
-			return res, out, nil
+			return res, *out, nil
 		}
 	}
 	limit := in.Limit
@@ -240,11 +240,11 @@ func (s *Server) healthFix(ctx context.Context, tok *store.Token, in *healthInpu
 	}
 	rep, err := s.svc.FixReview(ctx, tok, in.Bundle, in.Review, in.Fix == fixApply, limit)
 	if err != nil {
-		return fail("memory_health", err), out, nil
+		return fail("memory_health", err), *out, nil
 	}
 	out.Fix = rep
 	rows := fitRows(s, rep.Rows, func(kept []service.FixRow) any {
-		c := out
+		c := *out
 		fixed := *rep
 		fixed.Rows, fixed.More = kept, rep.More || len(kept) < len(rep.Rows)
 		c.Fix = &fixed
@@ -255,7 +255,7 @@ func (s *Server) healthFix(ctx context.Context, tok *store.Token, in *healthInpu
 		fixed.Rows, fixed.More = rows, true
 		out.Fix = &fixed
 	}
-	return nil, out, nil
+	return nil, *out, nil
 }
 
 // reviewAfter is where a review's page starts: the position its cursor names,

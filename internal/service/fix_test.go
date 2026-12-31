@@ -144,7 +144,7 @@ func TestFixReviewRefusals(t *testing.T) {
 }
 
 func candidatePaths(rev *Review) []string {
-	out := []string{}
+	out := make([]string, 0, len(rev.Candidates))
 	for _, c := range rev.Candidates {
 		out = append(out, c.Path)
 	}
@@ -152,7 +152,7 @@ func candidatePaths(rev *Review) []string {
 }
 
 func rowPaths(rep *FixReport) []string {
-	out := []string{}
+	out := make([]string, 0, len(rep.Rows))
 	for _, r := range rep.Rows {
 		out = append(out, r.Path)
 	}
