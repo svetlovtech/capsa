@@ -1,9 +1,16 @@
 package eval
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The price of a session: the bytes of the answers a fixed sequence of calls makes — the start, a search,
@@ -224,4 +231,202 @@ func writeDelta(b *strings.Builder, name string, d SessionDelta) {
 		return
 	}
 	fmt.Fprintf(b, "%d -> %d (%+d)\n", d.Before, d.After, d.Delta)
+}
+
+// SessionCaller makes one call of the profile as a client of the door does, and answers the text of the
+// tool's answer — the first content's text, the JSON a model reads — and whether the tool answered in
+// error. err is a call that did not answer.
+type SessionCaller interface {
+	Call(ctx context.Context, tool string, args map[string]any) (text string, failed bool, err error)
+}
+
+// The profile's calls, in their order: the start — who the token is, the bundle's listing —, one search
+// (the default page), three reads in one batch; a curator then claims a task, notes it and completes it.
+// The text and the page are fixed, that two builds answer the same calls.
+const (
+	// SessionQuery is the search's text: a word of each document of testdata/smoke.
+	SessionQuery = "lighthouse telemetry rollout"
+	// SessionListLimit is the listing's page.
+	SessionListLimit = 20
+	// SessionReads is how many documents the batch reads.
+	SessionReads = 3
+	// SessionTaskPath is where the curator's task stands in the bundle.
+	SessionTaskPath = "tasks/eval-session-price"
+	// SessionTaskNote is the curator's note.
+	SessionTaskNote = "Measured: the claim, this note and the completion are three calls of the curator's session."
+)
+
+// SessionTask is the curator's task as the run writes it before its calls: open, addressed to nobody,
+// depending on nothing.
+const SessionTask = `---
+type: Task
+title: The price of a session
+description: The task the curator's session claims, notes and completes; written open before every run.
+status: open
+---
+
+The task stands for the measurement alone. Its content never changes: what is measured is what the
+task tools answer to a claim, a note and a completion.
+`
+
+// SessionOptions is what a run measures and what its document says of itself.
+type SessionOptions struct {
+	Profile       string
+	Slug          string
+	Query         string
+	Version       string
+	Commit        string
+	Configuration map[string]string
+}
+
+// SessionOK is the status of a call that answered; a call in error carries the error's text in its place,
+// cut to statusMaxRunes.
+const (
+	SessionOK      = "ok"
+	statusMaxRunes = 200
+)
+
+// cutRunes is s cut to its first n runes.
+func cutRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+// ErrSessionCallFailed says a call of the profile answered in error; the document names each.
+var ErrSessionCallFailed = errors.New("a call of the session answered in error")
+
+// ResetSessionTask writes the curator's task open at SessionTaskPath: made where the bundle has none, and
+// written over what an earlier run left — claimed, noted, completed — so that every run claims the same
+// task. A task a live lease sits on is its holder's: the write is refused and the error says so.
+func ResetSessionTask(ctx context.Context, svc *service.Service, tok *store.Token, slug string) error {
+	var opts []service.WriteOption
+	if v, err := svc.GetConcept(ctx, tok, slug, SessionTaskPath); err == nil {
+		opts = append(opts, service.ExpectVersion(v.Version))
+	} else if !errors.Is(err, service.ErrNotFound) {
+		return fmt.Errorf("eval session: %w", err)
+	}
+	if _, _, err := svc.PutConcept(ctx, tok, slug, SessionTaskPath, SessionTask, opts...); err != nil {
+		return fmt.Errorf("eval session: the curator's task at %s was not written open — a lease of an earlier run stands on it until it runs out; then run again: %w", SessionTaskPath, err)
+	}
+	return nil
+}
+
+// RunSession makes the profile's calls in their order and answers the document. The batch reads the search's
+// first hits, then the listing's first paths, as many as SessionReads. A call that answered in error is a line
+// with its status, and the run ends in ErrSessionCallFailed once the calls are made — the document is the
+// caller's to write first.
+func RunSession(ctx context.Context, c SessionCaller, o SessionOptions, at time.Time) (*SessionProfile, error) {
+	if _, err := ParseProfile(o.Profile); err != nil {
+		return nil, fmt.Errorf("eval session: %w", err)
+	}
+	if o.Query == "" {
+		o.Query = SessionQuery
+	}
+	p := &SessionProfile{Profile: o.Profile, Slug: o.Slug, At: at.UTC().Format(time.RFC3339), Version: o.Version, Commit: o.Commit, Configuration: o.Configuration}
+	if err := p.call(ctx, c, "memory_whoami", map[string]any{}, nil); err != nil {
+		return nil, err
+	}
+	var listing struct {
+		Concepts []struct {
+			Path string `json:"path"`
+		} `json:"concepts"`
+	}
+	if err := p.call(ctx, c, "memory_list", map[string]any{"bundle": o.Slug, "limit": SessionListLimit}, &listing); err != nil {
+		return nil, err
+	}
+	var found struct {
+		Mode     string `json:"mode"`
+		Fallback string `json:"fallback_reason"`
+		Hits     []struct {
+			Path string `json:"path"`
+		} `json:"hits"`
+	}
+	if err := p.call(ctx, c, "memory_search", map[string]any{"bundle": o.Slug, "query": o.Query}, &found); err != nil {
+		return nil, err
+	}
+	p.Search = SessionSearch{Mode: found.Mode, FallbackReason: found.Fallback}
+	var paths []string
+	var hits, listed []string
+	for _, h := range found.Hits {
+		hits = append(hits, h.Path)
+	}
+	for _, c := range listing.Concepts {
+		listed = append(listed, c.Path)
+	}
+	for _, list := range [][]string{hits, listed} {
+		for _, path := range list {
+			if path != "" && !slices.Contains(paths, path) {
+				paths = append(paths, path)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("eval session: the bundle %s has no concept to read", o.Slug)
+	}
+	paths = paths[:min(len(paths), SessionReads)]
+	items := make([]map[string]string, len(paths))
+	for i, path := range paths {
+		items[i] = map[string]string{"path": path}
+	}
+	if err := p.call(ctx, c, "memory_get", map[string]any{"bundle": o.Slug, "items": items}, nil); err != nil {
+		return nil, err
+	}
+	if o.Profile == ProfileCurator {
+		task := map[string]any{"bundle": o.Slug, "path": SessionTaskPath}
+		if err := p.call(ctx, c, "task_claim", task, nil); err != nil {
+			return nil, err
+		}
+		if err := p.call(ctx, c, "task_note", map[string]any{"bundle": o.Slug, "path": SessionTaskPath, "text": SessionTaskNote}, nil); err != nil {
+			return nil, err
+		}
+		if err := p.call(ctx, c, "task_update", map[string]any{"bundle": o.Slug, "path": SessionTaskPath, "action": "complete"}, nil); err != nil {
+			return nil, err
+		}
+	}
+	p.Sum()
+	for _, call := range p.Calls {
+		if call.Status != SessionOK {
+			return p, fmt.Errorf("%w: %d of %d", ErrSessionCallFailed, failedCalls(p), len(p.Calls))
+		}
+	}
+	return p, nil
+}
+
+// failedCalls counts the lines in error.
+func failedCalls(p *SessionProfile) (n int) {
+	for _, call := range p.Calls {
+		if call.Status != SessionOK {
+			n++
+		}
+	}
+	return n
+}
+
+// call makes one call of the profile and keeps its line: the tool, its arguments as they were sent, the
+// status and the bytes of the answer. into is read from an answer that is not in error; a text that is not
+// the JSON asked of it leaves it as it was.
+func (p *SessionProfile) call(ctx context.Context, c SessionCaller, tool string, args map[string]any, into any) error {
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return fmt.Errorf("%s: the arguments: %w", tool, err)
+	}
+	text, failed, err := c.Call(ctx, tool, args)
+	if err != nil {
+		return fmt.Errorf("%s: %w", tool, err)
+	}
+	line := SessionCall{Tool: tool, Call: string(raw), Status: SessionOK, Bytes: len(text)}
+	if failed {
+		line.Status = cutRunes(strings.TrimSpace(text), statusMaxRunes)
+	}
+	p.Calls = append(p.Calls, line)
+	if !failed && into != nil {
+		_ = json.Unmarshal([]byte(text), into) //nolint:errchkjson // a shape the door did not answer leaves the field as it was
+	}
+	return nil
 }

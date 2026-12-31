@@ -37,7 +37,7 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 				unjournaledKey{}, unjournaled)
 			res, err := next(ctx, method, req)
 			s.svc.TokenUsed(ctx, tok)
-			if *unjournaled {
+			if *unjournaled || inspected(ctx) {
 				return res, err // an inspected call: the token's use is noted, and the journal keeps no row
 			}
 			name := unknownTool
