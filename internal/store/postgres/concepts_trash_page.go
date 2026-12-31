@@ -148,6 +148,12 @@ func (s *Store) PurgeTrash(ctx context.Context, before time.Time, limit int, aud
 		for i, c := range live {
 			ids[i] = c.id
 		}
+		// The acronyms hang under the bundle, not the concept: their rows go with the concept here, or a concept
+		// written at the path later would answer the pairs of the one purged.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM acronyms a USING concepts c
+			WHERE c.id = ANY($1) AND c.deleted_at IS NOT NULL AND c.bundle_id = a.bundle_id AND c.path = a.from_path`, ids); err != nil {
+			return fmt.Errorf("%s: %w", opPurge, mapErr(err))
+		}
 		deleted, err := tx.ExecContext(ctx, `DELETE FROM concepts WHERE id = ANY($1) AND deleted_at IS NOT NULL`, ids)
 		if err != nil {
 			return fmt.Errorf("%s: %w", opPurge, mapErr(err))

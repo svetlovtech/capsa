@@ -445,6 +445,40 @@ func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
 	assert.InDelta(t, pending-128, bundles[0].(map[string]any)["pending_chunks"], 1e-9, "the rest still waits")
 }
 
+// `capsa index` prints its document before the error of the acronyms' pass: the pairs the pass made stand, their
+// count is in the document, and the embedding is not begun.
+func TestIndexAnswersTheAcronymsBeforeThePassFails(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "off") // the bundle in the database the refusal is installed in
+	_, db, dsn := teststore.StoreOnDB(t, store.VectorDim)
+	t.Setenv(envDatabaseURL, dsn)
+	dir := t.TempDir()
+	for file, body := range map[string]string{
+		"a.md": "---\ntype: Note\ntitle: A\n---\n# A\n\nThe Model Context Protocol (MCP) is a standard.\n",
+		"b.md": "---\ntype: Note\ntitle: B\n---\n# B\n\nWHO (World Health Organization) is a body.\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600))
+	}
+	code, out := runArgs(t, cmdImport, flagDir, dir, flagSlug, slugSmoke, "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+
+	// The pass fails on the second concept's pairs: its rows are refused, after the first's were written.
+	_, err := db.ExecContext(t.Context(), `CREATE FUNCTION acronyms_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+		DECLARE p text; BEGIN IF TG_OP = 'INSERT' THEN p := NEW.from_path; ELSE p := OLD.from_path; END IF;
+		IF p = 'b' THEN RAISE EXCEPTION 'the acronyms are refused'; END IF;
+		IF TG_OP = 'INSERT' THEN RETURN NEW; END IF; RETURN OLD; END $$`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), `CREATE TRIGGER acronyms_refuse BEFORE INSERT OR DELETE ON acronyms FOR EACH ROW EXECUTE FUNCTION acronyms_refuse()`)
+	require.NoError(t, err)
+
+	code, out = runArgs(t, keyIndex)
+	assert.Equal(t, exitFail, code, "the pass failed: the command fails")
+	assert.Contains(t, out.stderr, "make the table of the acronyms")
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 1, got["acronyms"], "the pairs the pass made before the failure are counted")
+	assert.EqualValues(t, 0, got["embedded"], "the embedding is not begun")
+}
+
 // `capsa import` answers one document when its indexing step fails: the files are stored, the
 // chunks embedded that were are counted, and so are those that wait still.
 func TestImportAnswersOneDocumentWhenItsIndexingStepFails(t *testing.T) {

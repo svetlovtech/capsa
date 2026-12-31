@@ -353,7 +353,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.BoolVar(&in.noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
 	f.BoolVar(&in.restrict, "restrict", false, "ask every search as a token restricted to the bundle --slug names is asked over /mcp: what that bundle's agent sees while other bundles are stored beside it")
 	f.StringVar(&in.split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
-	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms, eval.PageArms, eval.WordArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process; the fusions ask the vectors and the words, the page's arms ride the mode's own answer")
+	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms, eval.PageArms, eval.WordArms, eval.AcronymArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process; the fusions ask the vectors and the words, the page's arms ride the mode's own answer")
 	f.StringVar(&in.gate, "gate", "", "the gate file the run is judged by (a JSON file written before the run, as docs/benchmark.md, \"The gate\", says): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
 	f.StringVar(&in.prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas; use and age are fed by the dev half of the questions")
 	f.BoolVarP(&in.wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
@@ -396,6 +396,8 @@ type evalRun struct {
 	literal eval.Literal
 	// words is how the arms of the words reach the store — the databases their search asks; nil when no arm needs it.
 	words eval.WordsOf
+	// longForms is how the arm of the acronyms reaches the table — the databases the search asks; nil when no arm needs it.
+	longForms eval.LongForms
 }
 
 // evalRunPrepared refuses what the usage rules out before anything is read or
@@ -429,6 +431,7 @@ func (c *cli) evalRunPrepared(cmd *cobra.Command, in *evalRunFlags) (*evalRun, f
 	if r.words, err = c.wordsResolver(r.fused, r.svc); err != nil {
 		return nil, nil, err
 	}
+	r.longForms = c.longFormsResolver(r.fused, r.svc)
 	var closeLiteral func()
 	if r.literal, closeLiteral, err = c.substringLiteral(cmd, r.fused, in.limit); err != nil {
 		return nil, nil, err
@@ -556,7 +559,7 @@ func wordsOnlyArms(fused []eval.Fusion) bool {
 	return len(fused) > 0 && !slices.ContainsFunc(fused, func(a eval.Fusion) bool {
 		one := []eval.Fusion{a}
 		return !eval.PPRWordsOnly(one) && !eval.SubstringWordsOnly(one) && !eval.ShapeWordsOnly(one) && !eval.PageArmsRideTheMode(one) &&
-			!eval.WordArmsWordsOnly(one)
+			!eval.WordArmsWordsOnly(one) && !eval.IsAcronym(a.Fusion)
 	})
 }
 
@@ -690,6 +693,42 @@ func (c *cli) wordsResolver(fused []eval.Fusion, svc *service.Service) (eval.Wor
 	}, nil
 }
 
+// longFormsResolver is how the arm of the acronyms reaches the table: the service's own selection of databases, walked as the
+// arms of the words walk it — a base's database of its own among them — and the long forms of every one made one. nil when
+// no arm needs it.
+func (c *cli) longFormsResolver(fused []eval.Fusion, svc *service.Service) eval.LongForms {
+	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsAcronym(a.Fusion) }) {
+		return nil
+	}
+	return func(ctx context.Context, bundleIDs, acronyms []string) (map[string][]string, error) {
+		one := map[string][]string{}
+		err := svc.WalkSearchStores(ctx, &store.Token{BundleIDs: bundleIDs}, "eval", func(st store.Store) error {
+			forms, err := st.LongForms(ctx, bundleIDs, acronyms)
+			if err != nil {
+				return fmt.Errorf("the acronyms: %w", err)
+			}
+			mergeLongForms(one, forms)
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("the databases of the search: %w", err)
+		}
+		return one, nil
+	}
+}
+
+// mergeLongForms grows one table of the long forms by another's, a form at a time and once each: two databases
+// may know one acronym by a first form both and by a second form one of them alone, and the second is kept.
+func mergeLongForms(one, forms map[string][]string) {
+	for a, l := range forms {
+		for _, f := range l {
+			if !slices.Contains(one[a], f) {
+				one[a] = append(one[a], f)
+			}
+		}
+	}
+}
+
 // write asks every arm in this one process; a list prints as a list.
 func (r *evalRun) write(cmd *cobra.Command) error {
 	reps := make([]*eval.Report, 0, max(len(r.fused), len(r.priors)))
@@ -765,7 +804,7 @@ func (r *evalRun) options(noImport bool, a *eval.Fusion, p *eval.Prior, g *eval.
 		Corpus: in.corpus, Questions: r.questions, Slug: r.slug, Mode: in.mode, Limit: in.limit, NoImport: noImport, Wrap: in.wrap,
 		AllowSecrets: in.allowSecrets, Restrict: in.restrict,
 		Actor: "cli:eval", Reranker: r.asked, Version: buildVersion(), Commit: buildCommit(), Configuration: r.recorded, Split: r.split, Gate: g, Arm: a,
-		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, WordsOf: r.words, Shape: shape, Cases: in.cases,
+		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, WordsOf: r.words, LongForms: r.longForms, Shape: shape, Cases: in.cases,
 		// The chunks the import left pending are embedded before a question is asked;
 		// the word search waits for no vector, so its note is not printed.
 		IndexStep: func(ctx context.Context) (eval.IndexStep, error) {

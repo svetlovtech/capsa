@@ -66,6 +66,7 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 		`INSERT INTO assets (id, concept_id, connection_id, external_id, kind, name, path, media_type, size, state, created_at, updated_at)
 			VALUES (41, 7, 31, 'ext-1', 'connection', 'one', 'folder-1/one', 'application/pdf', 12, 'pending', now(), now()),
 			(42, 9, 32, 'ext-9', 'connection', 'nine', 'folder-2/nine', 'application/pdf', 9, 'pending', now(), now())`,
+		`INSERT INTO acronyms (bundle_id, acronym, long_form, from_path) VALUES ('b1', 'mcp', 'Model Context Protocol', 'x')`,
 		`INSERT INTO audit_log (seq, action, bundle_id, path, data)
 			VALUES (900, 'concept.put', 'b1', 'one/x', '{}'::jsonb), (901, 'concept.put', 'b2', 'two/z', '{}'::jsonb)`,
 	} {
@@ -97,7 +98,7 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 	assert.Len(t, before, len(baseTables), "every table that holds a base's rows is counted")
 	assert.Equal(t, map[string]int64{"bundles": 1, "concepts": 2, "chunks": 1, "versions": 2, "tags": 1, "concept_tags": 1,
 		"links": 1, "near_edges": 1, "task_notes": 1, "concept_reads": 1, "concept_reads_weekly": 1, "blobs": 1, "review_marks": 1,
-		"connections": 1, "connection_secrets": 1, "assets": 1, "audit_log": 1}, before)
+		"connections": 1, "connection_secrets": 1, "assets": 1, "acronyms": 1, "audit_log": 1}, before)
 	assert.Equal(t, before, got, "the copy answers what it wrote")
 	assert.Equal(t, before, after, "the other database holds what the home holds")
 
@@ -583,6 +584,9 @@ func TestAWriteThatWaitedForABaseMoveAnswersMoved(t *testing.T) {
 
 	// A task's note is a write of the base's rows too: refused the same, before the lane is asked.
 	_, _, _, err = s.AddTaskNote(ctx, 7, "tok", "a note", time.Minute, store.AuditRow{Actor: "agent", Action: "task.note"}, b, "x")
+	assert.ErrorIs(t, err, store.ErrMoved)
+	// A concept's pairs are too: the base's row is held before the concept's.
+	_, err = s.PutAcronyms(ctx, "b1", "new", 1, []store.AcronymPair{{Acronym: "x1", LongForm: "a long form"}})
 	assert.ErrorIs(t, err, store.ErrMoved)
 
 	// A base whose row is gone is refused as unknown, before anything is written.

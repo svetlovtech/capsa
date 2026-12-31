@@ -245,6 +245,9 @@ type Options struct {
 	// Words, with an arm of the words (arms_words.go), is the store as the arm reads it, given ready: the dual index,
 	// the terms' document frequency and the index's normaliser. nil: none — the arm is refused without it or WordsOf.
 	Words Words
+	// LongForms, with the arm of the acronyms (arms_acronym.go), is where the arm reads the long forms from: the
+	// store's table, under the token's restriction. nil: none — the arm is refused without it.
+	LongForms LongForms
 	// WordsOf, with an arm of the words, is how the run reaches the store of every database its search asks — the
 	// service's own selection —, bound to the run's token after the import wrote the corpus. nil: none.
 	WordsOf WordsOf
@@ -357,6 +360,10 @@ func refuseArm(opts *Options) error {
 	// So is the substring arm without the engine's literal lookup.
 	if opts.Arm != nil && IsSubstring(opts.Arm.Fusion) && opts.Literal == nil {
 		return errNoLiteral
+	}
+	// So is the arm of the acronyms without the table.
+	if opts.Arm != nil && IsAcronym(opts.Arm.Fusion) && opts.LongForms == nil {
+		return errNoLongForms
 	}
 	// So is an arm of the words without the store's doors.
 	if opts.Arm != nil && IsWordArm(opts.Arm.Fusion) && opts.Words == nil && opts.WordsOf == nil {
@@ -585,6 +592,8 @@ func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q *Ques
 		return askShape(ctx, svc, tok, *q, limit, opts)
 	case opts.Arm != nil && IsPage(opts.Arm.Fusion):
 		return askPage(ctx, svc, tok, *q, limit, opts)
+	case opts.Arm != nil && IsAcronym(opts.Arm.Fusion):
+		return askAcronyms(ctx, svc, tok, q.Question, limit, mode, opts.LongForms)
 	case opts.Arm != nil && opts.Arm.Fusion == ArmDualToken:
 		return askDualToken(ctx, opts.Words, tok, q.Question, limit)
 	case opts.Arm != nil && opts.Arm.Fusion == ArmPRFWords:

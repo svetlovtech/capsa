@@ -1,0 +1,6 @@
+[
+  {"id": "acro-1", "question": "what customs document must crews hand over CM", "category": "exact",
+   "gold": ["acronyms/crate-policy.md"]},
+  {"id": "acro-2", "question": "who signs the gate ledger at the gate ZQ", "category": "exact",
+   "gold": ["acronyms/gate-ledger.md"]}
+]

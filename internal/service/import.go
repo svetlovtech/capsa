@@ -588,6 +588,9 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 	if err != nil {
 		return nil, nil, err
 	}
+	// stored is what the import wrote, a concept the store took and left live, with the version its write left it
+	// at: the table of the acronyms is made of them alone, after the last write.
+	var stored []writtenConcept
 	for i, row := range rows {
 		// A way that stores counts what it stored only once the write took it: a live lease
 		// may still refuse the file.
@@ -629,6 +632,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 			r.keptTrashed = append(r.keptTrashed, row.Path)
 			continue
 		}
+		stored = append(stored, writtenConcept{c: concepts[i], version: res.Version})
 		if !res.Changed {
 			r.st.Unchanged++
 			continue
@@ -646,6 +650,12 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		} else {
 			r.st.Updated++
 		}
+	}
+	if err := r.storeAcronyms(ctx, stored); err != nil {
+		// The table's part of the import is not made: the run stands incomplete, its document says so — and its row,
+		// when the run changed something; a run that changed nothing writes none.
+		r.st.Complete = false
+		return nil, nil, err
 	}
 	return paths, left, nil
 }
