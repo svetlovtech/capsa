@@ -48,7 +48,8 @@ const maxSearchOpen = 5
 const defaultOpenBytes = 4000
 
 // minOpenBytes is the least a document is cut to before one is left out: when even this cap stands
-// nowhere, the documents go from the end — the lowest-ranked opened hit's first.
+// nowhere, the documents go from the end — the lowest-ranked opened hit's first. It is a floor
+// under open_bytes alone: a call that asked for fewer bytes is never cut wider than it asked.
 const minOpenBytes = 256
 
 type searchInput struct {
@@ -382,10 +383,12 @@ func (s *Server) fitSearch(out *searchOutput) {
 
 // fitDocuments brings the opened documents within what the byte budget leaves, and nothing of a hit
 // is given for them. They are cut first, all to one cap of content bytes — the longest that fits and
-// never under minOpenBytes — so every opened hit keeps the start of its document with the way on
-// (truncated, next_offset). When even that cap stands nowhere, the documents go from the end: the
-// lowest-ranked opened hit's first, those that stay cut to that cap — and its hit is not opened. The
-// measurements are made on copies: opened leaves a hit only once the answer is final.
+// never under minOpenBytes where open_bytes asked for more — so every opened hit keeps the start of
+// its document with the way on (truncated, next_offset). The cap is never over open_bytes: a call
+// that asked for less than minOpenBytes is cut no wider than it asked. When even that cap stands
+// nowhere, the documents go from the end: the lowest-ranked opened hit's first, those that stay cut
+// to that cap — and its hit is not opened. The measurements are made on copies: opened leaves a hit
+// only once the answer is final.
 func (s *Server) fitDocuments(out *searchOutput) {
 	capped := func(n int) *searchOutput {
 		c := *out
@@ -404,12 +407,15 @@ func (s *Server) fitDocuments(out *searchOutput) {
 			ends = append(ends, len(doc.d.text)-doc.d.offset)
 		}
 	}
+	// The least cap: minOpenBytes, or open_bytes where the call asked for fewer bytes — every
+	// document was opened to one limit, hi. The fitting only ever cuts.
+	leastCap := min(minOpenBytes, hi)
 	fits := func(n int) bool { return s.fits(capped(n)) }
-	if best := longestCap(fits, minOpenBytes, hi, ends); best > 0 {
+	if best := longestCap(fits, leastCap, hi, ends); best > 0 {
 		*out = *capped(best)
 		return
 	}
-	least := capped(minOpenBytes)
+	least := capped(leastCap)
 	// A hit whose document went is measured without its mark, as it will be answered: the candidate's
 	// hits are a copy, and the marks are cleared for good once the list is final.
 	kept := fitRows(s, least.Documents, func(rows []documentOutput) any {

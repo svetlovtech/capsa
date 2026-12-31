@@ -134,3 +134,31 @@ func TestFitDocumentsMeasuresACandidateAsItIsAnswered(t *testing.T) {
 	assert.Equal(t, []bool{true, false}, openedMarks(out))
 	assert.True(t, s.fits(out))
 }
+
+// open_bytes under minOpenBytes is the cap's floor: the fitting only ever cuts, and a call that asked for
+// 100 bytes is answered with no window of 256. Four documents of 3,000 bytes opened to 100, under a budget
+// that holds three windows of 100 and four nowhere — three stand at 100, where the floor of minOpenBytes
+// stood under two alone, each wider than the call asked for.
+func TestFitDocumentsStaysWithinTheLimitAsked(t *testing.T) {
+	const asked = 100
+	answer := openedAnswer(strings.Repeat("a", 3000), strings.Repeat("b", 3000), strings.Repeat("c", 3000), strings.Repeat("d", 3000))
+	wide := &Server{opts: Options{MaxResultBytes: DefaultMaxResultBytes}}
+	for i := range answer.docs {
+		answer.docs[i].d.limit = asked // as openDocuments opens them: every document to open_bytes
+		answer.Documents[i] = wide.cutDocument(answer.docs[i].d, asked)
+	}
+	s := &Server{opts: Options{MaxResultBytes: jsonBytes(cutTo(wide, answer, asked, 3))}}
+	require.True(t, s.fits(cutTo(s, answer, asked, 3)), "the budget holds three windows of the limit asked")
+	require.False(t, s.fits(cutTo(s, answer, asked, 4)), "and four nowhere")
+	require.False(t, s.fits(cutTo(s, answer, minOpenBytes, 3)), "three at minOpenBytes stand over it")
+	out := copyOf(answer)
+	s.fitSearch(out)
+	require.Len(t, out.Documents, 3, "the most that stand at the limit asked, and none cut wider")
+	for i, doc := range out.Documents {
+		assert.Equal(t, asked, len(doc.Content), "document %d is cut to the limit asked", i)
+		assert.Equal(t, true, doc.Truncated, "document %d keeps the way on", i)
+	}
+	assert.Equal(t, []bool{true, true, true, false}, openedMarks(out), "a hit that lost its document is not opened")
+	assert.Len(t, out.Hits, 4, "no hit goes for a document")
+	assert.True(t, s.fits(out))
+}

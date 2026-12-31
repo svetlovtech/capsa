@@ -151,7 +151,7 @@ func TestSearchOpenHoldsTheBundleRestriction(t *testing.T) {
 }
 
 // Under the byte budget the passage texts go first, then the documents are cut to one cap — never under
-// 256 bytes — and when even that cap stands nowhere the documents go from the end: the lowest-ranked
+// 256 bytes nor over open_bytes — and when even that cap stands nowhere the documents go from the end: the lowest-ranked
 // opened hit's first, those that stay cut to that cap, and its hit is not opened. The hits stay: a hit
 // that went would take its document with it, and the documents are ever the first hits'.
 func TestSearchOpenUnderTheByteBudget(t *testing.T) {
@@ -193,6 +193,17 @@ func TestSearchOpenUnderTheByteBudget(t *testing.T) {
 		assert.Len(t, documents, 1, "fields %q: the documents that stay are those cut to the least cap", fields)
 		for _, doc := range packObjects(t, answer, "documents") {
 			assert.Equal(t, 256, len(doc["content"].(string)), "fields %q: cut to the least cap", fields)
+		}
+		// open_bytes under 256 is the floor itself: the fitting never opens more of a document than the call
+		// asked. Under a budget of 2,200 two windows of 100 stand, each at its limit, where one of 256 does
+		// — measured 2026-12-31.
+		roomy := openedFixture(t, 4, 3000, 2200)
+		asked := roomy.must(toolMemorySearch, `{"query":"beacon","bundle":"ops","open":4,"open_bytes":100`+fields+`}`)
+		check(t, asked, 4)
+		documents, _ = openedPaths(asked)
+		assert.Len(t, documents, 2, "fields %q: the windows that stand at open_bytes", fields)
+		for _, doc := range packObjects(t, asked, "documents") {
+			assert.Equal(t, 100, len(doc["content"].(string)), "fields %q: cut to the limit asked, no wider", fields)
 		}
 	}
 }
