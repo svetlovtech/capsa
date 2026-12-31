@@ -132,21 +132,27 @@ func TestCompareSessions(t *testing.T) {
 	require.ErrorIs(t, err, ErrSessionNotComparable)
 	assert.True(t, errors.Is(err, ErrSessionNotComparable))
 
-	// The journal's notes are the stand's, not the build's: two curator's documents whose claims carried
-	// another number of them are not set against each other — the notes would be read as growth; the same
-	// number, they are.
-	curator := func(notes int) *SessionProfile {
+	// The journal's notes are the stand's, not the build's: two curator's documents are not set against each
+	// other when a claim carried notes — another number, or the same: a claim reads the journal's head, its
+	// newest notes as many as fit, so two journals that fill it answer the same number of other notes, whose
+	// bytes differ. Two claims over an empty journal each are.
+	curator := func(notes, bytes int) *SessionProfile {
 		p := sessionFixture()
 		p.Profile = ProfileCurator
-		p.Calls = append(p.Calls, SessionCall{Tool: "task_claim", Call: `{"bundle":"smoke","path":"tasks/eval-session-price"}`, Status: SessionOK, Bytes: 900, Notes: notes})
+		p.Calls = append(p.Calls, SessionCall{Tool: "task_claim", Call: `{"bundle":"smoke","path":"tasks/eval-session-price"}`, Status: SessionOK, Bytes: bytes, Notes: notes})
 		p.Sum()
 		return p
 	}
-	_, err = CompareSessions(curator(0), curator(1))
+	_, err = CompareSessions(curator(0, 900), curator(1, 1000))
 	require.ErrorIs(t, err, ErrSessionNotComparable)
 	assert.Contains(t, err.Error(), "call 4 task_claim carried 0 notes of the task's journal and 1")
-	same, err := CompareSessions(curator(2), curator(2))
-	require.NoError(t, err)
+	for _, pair := range [][2]int{{1, 1}, {0, 10}, {10, 0}, {10, 10}} {
+		_, err = CompareSessions(curator(pair[0], 1540), curator(pair[1], 1560))
+		require.ErrorIs(t, err, ErrSessionNotComparable, "%d notes and %d: never a growth of the notes", pair[0], pair[1])
+		assert.Contains(t, err.Error(), "measured on a database each", "%d notes and %d", pair[0], pair[1])
+	}
+	same, err := CompareSessions(curator(0, 900), curator(0, 900))
+	require.NoError(t, err, "two claims over an empty journal each")
 	assert.False(t, same.Growth)
 }
 
