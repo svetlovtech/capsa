@@ -835,18 +835,20 @@ func TestInitUnitText(t *testing.T) {
 // The settings of init's environment reach the env file as they were; on a rerun the environment's value stands over the old file's.
 func TestInitEnvPassesTheEnvironment(t *testing.T) {
 	in := &initOptions{httpPort: "8116", databasePort: "5432", databasePassword: "generated-" + "one"}
-	environ := []string{"PATH=/bin", "CAPSA_EMBEDDINGS_MODEL=m", "CAPSA_EMBEDDINGS_BASE_URL=", initKeyImageTag + "=edge", "CAPSA_EMBEDDINGS_API_KEY=k"}
+	environ := []string{"PATH=/bin", "CAPSA_EMBEDDINGS_MODEL=m", "CAPSA_EMBEDDINGS_BASE_URL=", initKeyImageTag + "=edge", "CAPSA_EMBEDDINGS_API_KEY=k", "CAPSA_EMBEDDINGS_RECIPE=v3"}
 	docker := initEnv(in, initModeDocker, "postgres://capsa:generated-one@127.0.0.1:5432/capsa?sslmode=disable", environ, nil)
 	assert.Equal(t, []envLine{
 		{initKeyDatabaseURL, "postgres://capsa:generated-one@127.0.0.1:5432/capsa?sslmode=disable"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
 		{initKeyHTTPPort, "8116"}, {initKeyDatabasePort, "5432"}, {initKeyDatabasePassword, "generated-one"},
-		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", ""}, {"CAPSA_EMBEDDINGS_MODEL", "m"}, {initKeyImageTag, "edge"},
+		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", ""}, {"CAPSA_EMBEDDINGS_MODEL", "m"},
+		{"CAPSA_EMBEDDINGS_RECIPE", "v3"}, {initKeyImageTag, "edge"},
 	}, docker)
 	assert.Equal(t, "none", in.embeddings(docker), "no endpoint: search by words alone")
 	standalone := initEnv(in, initModeDatabase, "postgres://capsa:pw@db.example:5432/capsa", environ, nil)
 	assert.Equal(t, []envLine{
 		{initKeyDatabaseURL, "postgres://capsa:pw@db.example:5432/capsa"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
 		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", ""}, {"CAPSA_EMBEDDINGS_MODEL", "m"},
+		{"CAPSA_EMBEDDINGS_RECIPE", "v3"},
 	}, standalone, "the image tag and the database's password are the compose way's")
 
 	old := oldEnv([]byte("CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:9/v1\nCAPSA_EMBEDDINGS_MODEL=the-old-one\nCAPSA_DATABASE_PASSWORD=the-old-password\nCAPSA_IMAGE_TAG=0.3.0\nCAPSA_TOOLS=memory\n"))
@@ -855,6 +857,7 @@ func TestInitEnvPassesTheEnvironment(t *testing.T) {
 	assert.Equal(t, []envLine{
 		{initKeyDatabaseURL, "postgres://capsa:pw@db.example:5432/capsa"}, {initKeyHTTPAddr, "127.0.0.1:8116"},
 		{"CAPSA_EMBEDDINGS_API_KEY", "k"}, {"CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9/v1"}, {"CAPSA_EMBEDDINGS_MODEL", "m"},
+		{"CAPSA_EMBEDDINGS_RECIPE", "v3"},
 	}, again, "the endpoint of the file alone comes back — the environment holds its key empty; the key and the model are the environment's; the tag and the password are the compose way's; CAPSA_TOOLS is nobody's")
 	assert.Equal(t, "set", in.embeddings(again))
 	assert.Empty(t, oldEnv(nil), "no file: nothing to write again")

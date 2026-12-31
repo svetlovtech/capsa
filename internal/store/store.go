@@ -130,6 +130,7 @@ type Chunks interface {
 	CountPendingChunks(ctx context.Context, bundleID, model string) (int, error)
 	CountChunks(ctx context.Context) (int64, error)
 	CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error)
+	CountVectorIdentities(ctx context.Context, bundleID string) (map[string]int64, error)
 	ListConceptChunks(ctx context.Context, p *ChunkPage) (out []ConceptChunks, last string, more bool, err error)
 	ConceptFilesByKeys(ctx context.Context, keys []string) ([]ConceptContent, error)
 	StoreChunkVectors(ctx context.Context, identity string, in []ConceptVectorsIn, awaited bool) (int, error)

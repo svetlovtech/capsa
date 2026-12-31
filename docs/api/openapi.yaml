@@ -11567,6 +11567,8 @@ paths:
                     type: integer
                   stale_embeddings:
                     type: integer
+                  vector_identities:
+                    type: object
                   near_waiting:
                     type: integer
                   words_waiting:

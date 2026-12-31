@@ -216,7 +216,8 @@ type Config struct {
 	EmbeddingsTimeout time.Duration
 	// EmbeddingsRecipe is what text a chunk is embedded as: service.RecipeV2 (the
 	// default) the concept's title before the text, service.RecipeV1 the breadcrumb
-	// and the text. A switch makes every vector again.
+	// and the text, service.RecipeV3 the title, the description and the text. A
+	// switch makes every vector again.
 	EmbeddingsRecipe string
 	// FTSNorm is the word search's normalisation (CAPSA_FTS_NORM), on by default: a
 	// chunk's words are normalised at the write into `text_norm`, under an index of their
@@ -1359,10 +1360,10 @@ func (c *Config) validateEmbeddingsEndpoint() error {
 	return nil
 }
 
-// validateRecipe: the recipe a chunk is embedded as is one of the two.
+// validateRecipe: the recipe a chunk is embedded as is one of the three.
 func (c *Config) validateRecipe() error {
-	if c.EmbeddingsRecipe != "" && c.EmbeddingsRecipe != service.RecipeV1 && c.EmbeddingsRecipe != service.RecipeV2 {
-		return fmt.Errorf("CAPSA_EMBEDDINGS_RECIPE must be %q or %q, got %q", service.RecipeV1, service.RecipeV2, c.EmbeddingsRecipe)
+	if c.EmbeddingsRecipe != "" && c.EmbeddingsRecipe != service.RecipeV1 && c.EmbeddingsRecipe != service.RecipeV2 && c.EmbeddingsRecipe != service.RecipeV3 {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_RECIPE must be %q, %q or %q, got %q", service.RecipeV1, service.RecipeV2, service.RecipeV3, c.EmbeddingsRecipe)
 	}
 	return nil
 }
@@ -1488,7 +1489,7 @@ func (c *Config) VectorWidth() uint {
 // VectorIdentity is what a vector the configured provider makes is recorded
 // with and ranked by (service.VectorIdentity); "" without a provider.
 func (c *Config) VectorIdentity() string {
-	return service.VectorIdentity(c.EmbeddingsModel, c.EmbeddingsRecipe == service.RecipeV2, c.width())
+	return service.VectorIdentity(c.EmbeddingsModel, c.EmbeddingsRecipe, c.width())
 }
 
 // width is the width of the configured provider's vectors: CAPSA_EMBEDDINGS_DIM, or the shipped VectorDim.
