@@ -717,12 +717,13 @@ func TestSearchFields(t *testing.T) {
 	} {
 		assert.Contains(t, e.fails(toolMemorySearch, `{"query":"x","bundle":"ops",`+args+`}`), want, args)
 	}
-	// The output schema stays the full hit.
+	// The output schema stays the full hit — and opened, the mark of a document the answer holds.
 	_, env := e.rpc("tools/list", "")
 	for _, tool := range env.Result.Tools {
 		if tool.Name == toolMemorySearch {
 			items := tool.OutputSchema["properties"].(map[string]any)["hits"].(map[string]any)["items"].(map[string]any)
-			assert.Len(t, items["properties"], len(hitKeys), "every key of a hit")
+			assert.Len(t, items["properties"], len(hitKeys)+1, "every key of a hit, and opened")
+			assert.Contains(t, items["properties"], "opened")
 			assert.NotContains(t, items, "required")
 		}
 	}

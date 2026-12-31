@@ -233,6 +233,11 @@ func TestContextSchemaMirrorsTheSearch(t *testing.T) {
 	assert.NotEqual(t, search.Properties["limit"], pack.Properties["limit"], "the pack's limit is its own: the hits it holds")
 	delete(search.Properties, "limit")
 	delete(search.Properties, "fields")
+	// open and open_bytes shape the search's answer alone: the pack reads its hits itself.
+	for _, name := range openSchemaProperties {
+		assert.NotContains(t, pack.Properties, name, "not the pack's")
+		delete(search.Properties, name)
+	}
 	for _, name := range []string{"limit", "passage_bytes", "hops", "inspect"} {
 		assert.Contains(t, pack.Properties, name)
 		delete(pack.Properties, name)

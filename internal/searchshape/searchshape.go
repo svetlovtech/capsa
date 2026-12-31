@@ -46,6 +46,9 @@ const (
 type Hit struct {
 	service.Hit
 	keep map[string]bool
+	// Opened says the hit's document stands in the answer, under documents: an agent does not read
+	// the path again. Set by the door that opened it, whatever the projection keeps.
+	Opened bool `json:"opened,omitempty"`
 }
 
 // NewHit is the service's hit as the answer carries it — a copy —, projected
@@ -58,9 +61,20 @@ func (h Hit) Keeps(key string) bool { //nolint:gocritic // a value receiver, as 
 	return h.keep == nil || h.keep[key]
 }
 
-// MarshalJSON is the whole hit, or only the keys `fields` named.
+// MarshalJSON is the whole hit, or only the keys `fields` named — and opened last, when the hit's
+// document stands in the answer: said whatever the projection keeps, as a document is not asked
+// through fields.
 func (h Hit) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
-	return Project(h.Hit, HitKeys, h.keep)
+	raw, err := Project(h.Hit, HitKeys, h.keep)
+	if err != nil || !h.Opened {
+		return raw, err
+	}
+	out := make([]byte, 0, len(raw)+len(`,"opened":true`))
+	out = append(out, raw[:len(raw)-1]...)
+	if len(raw) > 2 { // an object with a key: a comma before the new one
+		out = append(out, ',')
+	}
+	return append(out, `"opened":true}`...), nil
 }
 
 // HitKeys are a hit's keys: the schema's enum and what a projection may name.

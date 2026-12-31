@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -13,10 +14,42 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-type (
-	searchOutput = searchshape.Output
-	hitView      = searchshape.Hit
-)
+type hitView = searchshape.Hit
+
+// searchOutput is memory_search's answer: the shaped search and, when open asked for them, the
+// documents of its first hits — each what one call of memory_get answers for the path.
+type searchOutput struct {
+	searchshape.Output
+	// Documents are the documents of the first hits, in the hits' order, as open asked for them: each
+	// what memory_get answers for the path — whole, or from its start to open_bytes, then truncated
+	// with next_offset — and one that could not be read with error, as an entry of memory_get's list
+	// does. A hit whose document stands here carries opened. Absent when nothing was opened and when
+	// the byte budget left no document.
+	Documents []documentOutput `json:"documents,omitzero"`
+	// docs are the reads behind Documents, one for one — a nil read behind an entry with an error —
+	// and mark is where the journal's keys stood before the first was read: for the budget's cut and
+	// the count of the openings. Never encoded.
+	docs  []openDoc
+	mark  int
+	count bool // the documents were read: their openings wait for the answer to be final
+}
+
+// openDoc is a hit's document as open read it: the hit's place among the hits, and its read — nil
+// when the document could not be read and the entry stands with error.
+type openDoc struct {
+	hit int
+	d   *readDoc
+}
+
+// maxSearchOpen is how many hits memory_search opens at the most.
+const maxSearchOpen = 5
+
+// defaultOpenBytes is the most content bytes an opened document carries when open_bytes is not given.
+const defaultOpenBytes = 4000
+
+// minOpenBytes is the least a document is cut to before one is left out: when even this cap stands
+// nowhere, the documents go from the end — the lowest-ranked opened hit's first.
+const minOpenBytes = 256
 
 type searchInput struct {
 	Query  string   `json:"query"`
@@ -58,6 +91,12 @@ type searchInput struct {
 	// Fields projects each hit to the named keys; empty is the listing — the five keys of searchshape.DefaultKeys,
 	// and the hit's bundle where the search named none.
 	Fields []string `json:"fields"`
+	// Open is how many of the first hits come with their documents, under documents: 0, the default,
+	// none — the answer is the search's alone.
+	Open int `json:"open"`
+	// OpenBytes is the most content bytes an opened document carries, from its start; 0 is
+	// defaultOpenBytes. A longer document is a window: truncated, with next_offset.
+	OpenBytes int `json:"open_bytes"`
 }
 
 func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in searchInput) (*gomcp.CallToolResult, searchOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
@@ -65,6 +104,9 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
 		return res, out, nil
+	}
+	if in.Open < 0 || in.Open > maxSearchOpen {
+		return invalid("memory_search", "open: 0 to %d", maxSearchOpen), out, nil
 	}
 	q, res := searchQuery("memory_search", &in, searchLimit(in.Limit))
 	if res != nil {
@@ -75,9 +117,17 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 		return fail("memory_search", err), out, nil
 	}
 	out = shapedSearch(r, in.Fields, in.Bundle)
+	// The documents are read before the budget is applied, whole to open_bytes: the budget cuts them
+	// after it has cut the passage and the snippets — a hit's own bytes go first, the best hits stay.
+	if in.Open > 0 && len(out.Hits) > 0 {
+		if res := s.openDocuments(ctx, tok, &out, &in); res != nil {
+			return res, out, nil
+		}
+	}
 	// The projection shrinks each hit before the budget is applied: more
 	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
 	s.fitSearch(&out)
+	s.countOpened(ctx, &out)
 	return nil, out, nil
 }
 
@@ -135,7 +185,82 @@ func searchLimit(given int) int {
 // where the search named none — and every other key, the passage among them,
 // comes when fields names it.
 func shapedSearch(r *service.Result, fields []string, bundle string) searchOutput {
-	return searchshape.Answer(r, fields, bundle)
+	return searchOutput{Output: searchshape.Answer(r, fields, bundle)}
+}
+
+// openDocuments reads the first open hits' documents through the one reader of a document —
+// memory_get's read, to the bytes open_bytes names — and stands them under documents, in the hits'
+// order, each hit marked opened: an agent does not read the path again. A document that could not be
+// read — gone between the search and the read — stands with error, as an entry of memory_get's list
+// does, and its hit is not opened; an error of the bundle's or the server's is the call's. The
+// openings are not counted here: countOpened counts them for the documents the budget leaves.
+func (s *Server) openDocuments(ctx context.Context, tok *store.Token, out *searchOutput, in *searchInput) *gomcp.CallToolResult {
+	n := min(in.Open, len(out.Hits))
+	openBytes := in.OpenBytes
+	if openBytes <= 0 {
+		openBytes = defaultOpenBytes
+	}
+	out.Documents = make([]documentOutput, 0, n)
+	out.docs = make([]openDoc, 0, n)
+	out.mark, out.count = readMark(ctx), true
+	for i := range n {
+		h := &out.Hits[i]
+		bundle := h.Bundle
+		if bundle == "" {
+			bundle = in.Bundle
+		}
+		mark := readMark(ctx)
+		one := getInput{Bundle: bundle, Path: h.Path, Limit: openBytes}
+		d, res, err := s.readDocument(ctx, tok, &one)
+		if err != nil && !refusedRead(err) {
+			return fail("memory_search", err)
+		}
+		if res != nil {
+			readSince(ctx, mark) // an entry with an error and no document
+			out.Documents = append(out.Documents, documentOutput{Bundle: bundle, Path: h.Path, Error: resText(res)})
+			out.docs = append(out.docs, openDoc{hit: i})
+			continue
+		}
+		s.measureRead(ctx, &one, d)
+		whole := answer(s, s.opts.MaxResultBytes, d)
+		out.Documents = append(out.Documents, newDocument(&whole))
+		out.docs = append(out.docs, openDoc{hit: i, d: d})
+		h.Opened = true
+	}
+	return nil
+}
+
+// countOpened counts the opening of every opened document the answer keeps, once the answer is
+// final — as memory_get's list counts its entries: a document the budget left out counts nothing,
+// and the journal's row names the documents the answer holds alone. Each document then answers its
+// reads as its opening left them; measured as it will stand, they are never wider — but for an
+// opening another call counted in between: then the reads are left out together, and the answer
+// stands within its budget.
+func (s *Server) countOpened(ctx context.Context, out *searchOutput) {
+	if !out.count {
+		return
+	}
+	standing := 0
+	for _, doc := range out.docs {
+		if doc.d != nil {
+			standing++
+		}
+	}
+	readSince(ctx, out.mark+standing)
+	for i, doc := range out.docs {
+		if doc.d != nil {
+			s.svc.Opened(ctx, doc.d.view)
+			out.Documents[i].Reads = doc.d.view.Reads
+		}
+	}
+	if standing > 0 && !s.fits(out) {
+		for i, doc := range out.docs {
+			if doc.d != nil {
+				out.Documents[i].Reads = nil
+			}
+		}
+	}
+	out.docs, out.mark, out.count = nil, 0, false
 }
 
 // createdRange reads a search's four bounds, created_after, created_before, updated_after and
@@ -236,13 +361,102 @@ func (s *Server) fitSearch(out *searchOutput) {
 			return
 		}
 	}
+	// The opened documents give way before a hit does: the best hits stay.
+	if len(out.Documents) > 0 {
+		s.fitDocuments(out)
+		if s.fits(out) {
+			return
+		}
+	}
 	kept := fitRows(s, out.Hits, func(rows []hitView) any {
 		c := *out
 		c.Hits = rows
+		c.Documents, c.docs = documentsWithin(out.Documents, out.docs, len(rows))
 		return &c
 	})
+	// A hit that went takes its document with it: opened is said of a document alone that stands in the answer.
+	out.Documents, out.docs = documentsWithin(out.Documents, out.docs, len(kept))
 	out.HitsDropped = len(out.Hits) - len(kept)
 	out.Hits = kept
+}
+
+// fitDocuments brings the opened documents within what the byte budget leaves, and nothing of a hit
+// is given for them. They are cut first, all to one cap of content bytes — the longest that fits and
+// never under minOpenBytes — so every opened hit keeps the start of its document with the way on
+// (truncated, next_offset). When even that cap stands nowhere, the documents go from the end: the
+// lowest-ranked opened hit's first, and its hit is not opened. The measurements are made on copies:
+// opened leaves a hit only once the answer is final.
+func (s *Server) fitDocuments(out *searchOutput) {
+	capped := func(n int) *searchOutput {
+		c := *out
+		c.Documents = slices.Clone(out.Documents)
+		for i := range c.docs {
+			if c.docs[i].d != nil {
+				c.Documents[i] = s.cutDocument(c.docs[i].d, n)
+			}
+		}
+		return &c
+	}
+	hi := 0
+	for _, doc := range out.docs {
+		if doc.d != nil {
+			hi = max(hi, doc.d.limit)
+		}
+	}
+	// The longest cap that fits: the answer only grows with it.
+	lo, best := minOpenBytes, 0
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		if s.fits(capped(mid)) {
+			best, lo = mid, mid+1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best > 0 {
+		*out = *capped(best)
+		return
+	}
+	whole := out.Documents
+	kept := fitRows(s, whole, func(rows []documentOutput) any {
+		c := *out
+		c.Documents = rows
+		return &c
+	})
+	out.Documents, out.docs = whole[:len(kept)], out.docs[:len(kept)]
+	for i, doc := range out.docs {
+		if doc.d != nil && i >= len(kept) {
+			out.Hits[doc.hit].Opened = false
+		}
+	}
+	if len(kept) == 0 {
+		out.Documents, out.docs = nil, nil
+	}
+}
+
+// cutDocument is a hit's document cut to n content bytes from its start, as one call of memory_get
+// with that limit answers it.
+func (s *Server) cutDocument(d *readDoc, n int) documentOutput {
+	one := *d
+	one.limit = n
+	c := answer(s, s.opts.MaxResultBytes, &one)
+	return newDocument(&c)
+}
+
+// documentsWithin is the documents — with their reads, one for one — of the first hits hits alone.
+func documentsWithin(documents []documentOutput, docs []openDoc, hits int) ([]documentOutput, []openDoc) {
+	kept := make([]documentOutput, 0, len(documents))
+	reads := make([]openDoc, 0, len(docs))
+	for i, doc := range docs {
+		if doc.hit < hits {
+			kept = append(kept, documents[i])
+			reads = append(reads, doc)
+		}
+	}
+	if len(kept) == 0 {
+		return nil, nil
+	}
+	return kept, reads
 }
 
 // carriesSnippet says whether the answer's hits carry a snippet: a projection
