@@ -1081,6 +1081,36 @@ stamp: a chart's days are a scale (`dayKey`, the server's UTC days), and Board's
 - A token's name already taken is a 409 in the form with its reason.
 - A task opened from the board finds its row in the catalogue.
 
+## The audit of 2027-01
+
+The walk of 2026-12-31, the first half: the nine screens of the rail, each at
+1440 and at 800 in the light theme, on a server of the walk's own — the branch's
+binary, the pinned image in a container, `testdata/smoke` as `smoke`, one
+administrator, no embeddings provider; Chrome over Playwright, a shot at once
+after the route changed and one 1.5 s later. **Not walked yet:** the views
+behind the switchers (Replay, Pulse, Journal, Tokens, Users, Plugins, the base
+at a glance, the reader, the lint, the files, the eval, the graph), the error
+and the partial states, the keyboard's way (Tab, Escape, the palette), the dark
+theme at 800. Their rows come with the second half. A row is closed by the
+commit that fixes it and by its issue when it is left for the owner's choice.
+
+**Held, and kept:** one `<dialog>` behind the fifteen named dialogs
+(`ui.jsx`); one focus ring (`:focus-visible`); every table in its `table-wrap`
+with a `thead`; one `h1` a screen; no button and no link without a name; no
+text under 11px; no sideways scroll at 800; the tokens — 309 `var(--)` in
+`styles.css`, twelve raw colours, all in the sky of the Replay.
+
+| # | rank | the screen | what was seen | where |
+|---|---|---|---|---|
+| 1 | slowed | State, the rail | the version three times on one screen: the lede, the first figure at 24px over three lines, the rail's footer — and the footer breaks inside the number (`4b28fd2ff541` on its own line at 1440 and at 800); a pseudo-version says nothing a person reads where «the latest» does | `state.jsx`, `shell.jsx` (`.rail-foot`) |
+| 2 | slowed — **fixed** | Activity, the feed | while the feed loads, its filter line said «The newest **0 of 0** changes read» over «Loading the change feed…» — a count that read as empty; the count stands from the read | `logs.jsx` |
+| 3 | slowed | Search | the lede promises «Compare word and vector results side by side» while Vector is refused («no embeddings provider»); the choice is a checked box styled as a button beside a disabled one — two controls for one choice; the primary «Search» stands washed out before a query | `search.jsx` |
+| 4 | slowed | API | 135 routes on one page — 137 KB of text and 139 buttons, sixteen groups down one scroll, no contents and no anchor; a field a line | `api.jsx` |
+| 5 | slowed | Activity, the figures | at 800 the timeline's last label (`12-31`) is cut by the panel's edge; «SEARCHES EMPTY» and «LATENCY, P50» answer «—» and then a sentence says it again | `logs.jsx`, the timeline |
+| 6 | polish | every screen | the loading copy in two voices: «Reading the boards / searches / near edges / hygiene / graph…» and «Loading the figures / change feed / query log / audit rows…» — forty `Loading` against six «Reading»; this page says «Reading …» | the screens |
+| 7 | polish | Today | the dark band is the one dark surface of the light theme, and its «0 of 3» with a bar at 0 % is said again by the card under it («0 / 3 indexed») | `home.jsx` |
+| 8 | polish | State | the figures are sentences in the mono — «words only», «as written» — beside counts («1», «3»): one row, two kinds of figure | `state.jsx` |
+
 ## How it is built
 
 The sources are under `ui/`: `main.jsx` (the entry), `api.js` (every request to the
@@ -1696,7 +1726,7 @@ caption alongside its actor.
 
 | what | where it comes from | what is drawn |
 |---|---|---|
-| a star, its lines | the bundle's link graph | the field at rest, seen from the rest view |
+| a star, its lines | the bundle's link graph | the field at rest, seen from the rest view; a line from the step that draws both of its ends, never before |
 | a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | a comet from the actor's mark to the star: a head in the actor's colour, a tail fading behind it; the star flares as the comet lands — it swells and a ring leaves it — and is born at its first write, growing from nothing |
 | a delete | the change feed: `concept.delete` | a comet, then the star shrinks to nothing and leaves its hollow ring |
 | a search | the query log: `created_at`, `hits`, `results` | a comet from the asking token's mark to the centre — where the rest view's camera looks; a pulse leaves it, and there the concepts its row kept light up in their order, the first brightest and the longest, each with its ray and its ring |
@@ -1716,7 +1746,38 @@ caption alongside its actor.
   lately reads warm. The glow is the frame's, not the clock's: a step back or a
   jump shows what the frame says.
 - The screen opens on the frame before the first event: the counters at zero and
-  the scrubber at its left end. Play plays from the first event.
+  the scrubber at its left end, and the caption says so — «Nothing replayed yet —
+  the memory as the window opens. Play, or step to the first event.»; a window
+  with no event says «Nothing to replay in this window.». Play plays from the first
+  event.
+- **A line is on the stage from the step that draws both of its ends, never
+  before.** The lines among the stars that stood before the window stand from the
+  first frame; a star's lines come with the event that writes it into the frame —
+  the frame of its birth — and a line to a star not yet born is nothing until then,
+  on the engine and on the still alike. The frame of the data layer says which
+  lines are on (`lines`, a line of the graph each: one exactly when both ends are
+  drawn), and no stage decides on its own: the engine's wires and the still's
+  strokes read the one answer, and a read's glow and a hop's thread follow it — a
+  star not drawn glows nothing, a link not on the stage lights nothing. The
+  graph's Map, at rest, draws every line: it is a page's frame alone that holds
+  one back.
+- The current step is marked three ways: the actor of the event the frame stands
+  after keeps a ring on its mark above the stage until the next event lands; the
+  last row of the frame's list under the stage — that event — is the list's
+  current row; and the scrubber's columns ahead of the playhead are dimmed. The
+  event the frame stands after is the one that landed last, never a count of
+  the landings: while comets fly, a row that lands at once steps the count past
+  a write still in flight, and the time beside the scrubber, the canvas's name,
+  the list's current row and the ring name the row, not the write. A pointer
+  resting on a column reads its steps: which events it stands for and what
+  they are — the scrubber's own title, since its input covers the columns.
+- A legend under the stage, inside the player, names the marks a person tells
+  apart — a link between two documents, a search's hit, a document an agent asked
+  for, a read on along a link — each with its swatch, and says of the link that
+  it is on the stage from the step that draws both of its ends, and of the hit
+  that its ring is in its document's own colour. The swatches are the page's
+  inks, the theme's own — the hit's a ring in the foreground, never the
+  player's blue, which the comets and the scrubber's searches keep.
 - While the page stands and nothing moves, the field turns about the linked
   stars' centre, one turn in four minutes, until the first input — the pointer
   over the canvas, a key of it or a control — and then it stays still; «Turn»

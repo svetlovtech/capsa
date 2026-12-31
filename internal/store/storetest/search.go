@@ -515,4 +515,5 @@ func Search(t *testing.T, newStore factory) {
 	})
 
 	t.Run("a hit of every search carries the body's head", func(t *testing.T) { searchesCarryTheBodyHead(t, newStore) })
+	t.Run("a hit of every search carries the content's size", func(t *testing.T) { searchesCarryTheContentBytes(t, newStore) })
 }

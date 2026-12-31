@@ -42,7 +42,7 @@ func TestMemoryGetReadsItems(t *testing.T) {
 		`{"bundle":"ops","path":"notes/runbook","section":"Check","inspect":true}`,
 		`{"bundle":"ops","path":"notes/b","limit":120,"inspect":true}`,
 	} {
-		assert.Equal(t, e.must(toolMemoryGet, one), rows[i], "the entry is what one call with its path, section and limit answers")
+		assert.Equal(t, asEntry(e.must(toolMemoryGet, one)), rows[i], "the entry is what one call with its path, section and limit answers, under the batch's envelope")
 	}
 	assert.Equal(t, false, got["truncated"], "a batch under the budget is whole")
 	assert.NotContains(t, got, "dropped", "nothing was dropped")
@@ -53,8 +53,8 @@ func TestMemoryGetReadsItems(t *testing.T) {
 	// An offset and a limit are the item's own window, within the file or within its section.
 	head := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","items":[{"path":"notes/c","offset":10,"limit":30},{"path":"notes/runbook","section":"Check","limit":40}],"inspect":true}`))
 	require.Len(t, head, 2)
-	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/c","offset":10,"limit":30,"inspect":true}`), head[0])
-	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","section":"Check","limit":40,"inspect":true}`), head[1])
+	assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/c","offset":10,"limit":30,"inspect":true}`)), head[0])
+	assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","section":"Check","limit":40,"inspect":true}`)), head[1])
 
 	// An item named twice is one entry, at its first place; two windows of one path are two entries.
 	twice := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","items":[{"path":"notes/c"},{"path":"notes/c.md","limit":50},{"path":"/notes/c/","limit":50}],"inspect":true}`))
@@ -67,7 +67,7 @@ func TestMemoryGetReadsItems(t *testing.T) {
 	// One item is a batch of one.
 	single := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","items":[{"path":"notes/a"}],"inspect":true}`))
 	require.Len(t, single, 1)
-	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`), single[0])
+	assert.Equal(t, asEntry(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)), single[0])
 
 	// paths is a sugar of items: the same reader, the same entries.
 	sugar := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/b","notes/a"],"inspect":true}`))
@@ -79,8 +79,8 @@ func TestMemoryGetReadsItems(t *testing.T) {
 		return e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)["reads"].(map[string]any)["opened"].(float64)
 	}
 	before := opened()
-	one := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","items":[{"path":"notes/a"},{"path":"notes/a","limit":5}]}`))
-	assert.Equal(t, before+2, one[1]["reads"].(map[string]any)["opened"], "two entries answered are two openings of the one document")
+	one := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","items":[{"path":"notes/a"},{"path":"notes/a","limit":5}],"keys":["reads"]}`))
+	assert.Equal(t, before+2, one[1]["reads"].(map[string]any)["opened"], "two entries answered are two openings of the one document; reads comes when keys names it")
 
 	// The arguments the schema could not refuse. items stands alone: not with path, paths, sections
 	// or section, and the window of one document is asked inside the item.
