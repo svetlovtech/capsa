@@ -803,7 +803,7 @@ Each is one statement, and no model is in the path of either search.
 
 | Index | Over | Built |
 | --- | --- | --- |
-| `chunks_by_words` | `chunks.text`, BM25 under `text_config = 'simple'` | By the migration `0002`, with the schema. |
+| `chunks_by_words` | `chunks.text`, BM25 under `text_config = 'simple'` | By the migration `0002`, with the schema; built again where it stands at another pair of BM25's parameters than `CAPSA_FTS_K1` and `CAPSA_FTS_B` name — the pair is the index's own, and at the engine's own it is left unspoken. |
 | `chunks_by_vector` | `embedding::vector(n)` by cosine distance (HNSW) to 2,000 dimensions, `l2_normalize(embedding)::halfvec(n)` above, where a vector stands and is `n` wide | When a store opens, at the width of the model in use. A second start changes nothing; a start at another width replaces it; a store with no width builds none. |
 | `chunks_by_norm_words` | `chunks.text_norm`, BM25 under `simple` | When the word search's normalisation is turned on for a store, and by nothing else. |
 | `chunks_by_trgm` | `chunks.text_norm`, trigrams under `gin_trgm_ops` (pg_trgm) | By the migration `0017`, at the upgrade; read by the nearest words' answer alone. |
