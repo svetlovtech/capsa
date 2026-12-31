@@ -41,8 +41,8 @@ type askedCall struct {
 	session, harness, machine []string
 }
 
-// spoke is one server of the hub in a test: it answers /mcp as the binding says and keeps what it
-// was asked.
+// spoke is one server of the hub in a test: it answers /mcp as the binding says and keeps what the
+// hub asked.
 type spoke struct {
 	*httptest.Server
 	mu      sync.Mutex
@@ -65,6 +65,9 @@ func newSpoke(t *testing.T, catalog string) *spoke {
 }
 
 func (s *spoke) serve(w http.ResponseWriter, r *http.Request) {
+	if foreign(w, r) {
+		return
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, "unreadable", http.StatusBadRequest)
@@ -550,4 +553,20 @@ func TestHubCheckCountsAPingsAnswerAlone(t *testing.T) {
 	for i, name := range []string{"silent", "broken", "cross", "unwell"} {
 		assert.Equal(t, hubCheck{Name: name, URL: rows[i].URL, Reached: false, Token: "unknown"}, rows[i])
 	}
+}
+
+// A spoke keeps what the hub asked alone: a POST under another bearer — another binary's client, on
+// a port the host gave to the spoke after a listener elsewhere released it — is refused and is not
+// kept, where the tests count what each server was asked.
+func TestASpokeRefusesWhatIsNotTheHubs(t *testing.T) {
+	work := newSpoke(t, workCatalog)
+	client := &http.Client{Timeout: time.Minute}
+	req, err := http.NewRequest(http.MethodPost, work.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":"x","method":"ping"}`))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer another-binary-key")
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	_ = resp.Body.Close()
+	assert.Empty(t, work.had, "not kept")
 }
