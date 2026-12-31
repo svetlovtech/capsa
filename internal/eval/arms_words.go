@@ -47,14 +47,14 @@ func WordArmsWordsOnly(arms []Fusion) bool {
 
 // Words is the store as the two arms read it: the dual index — made and filled by the run (EnsureDualWords,
 // FillDualWords) and asked by its search (SearchFTSDual) — the document frequency of terms over the word search's
-// index (TermDocs) and the index's normaliser (NormWords). The store's own type satisfies it; the run refuses an
+// index (TermDocs) and the index's normaliser (IndexWords). The store's own type satisfies it; the run refuses an
 // arm of the words without it.
 type Words interface {
 	EnsureDualWords(ctx context.Context) error
 	FillDualWords(ctx context.Context) (int, error)
 	SearchFTSDual(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error)
 	TermDocs(ctx context.Context, terms []string) (int, map[string]int, error)
-	NormWords(text string) []string
+	IndexWords(text string) []string
 }
 
 // errNoWords: an arm of the words without the store's doors.
@@ -86,7 +86,8 @@ func askDualToken(ctx context.Context, words Words, text string, limit int) (*se
 		return nil, fmt.Errorf("the dual word search: %w", err)
 	}
 	out := make([]service.Hit, 0, len(hits))
-	for _, h := range hits {
+	for i := range hits {
+		h := &hits[i]
 		out = append(out, service.Hit{Bundle: h.BundleSlug, Path: h.Path, Ord: h.Ord, Heading: h.Heading, Text: h.Text, Title: h.Title, Score: h.Score})
 	}
 	return &service.Result{Mode: dualMode, Hits: out}, nil
@@ -108,8 +109,8 @@ func askPRFWords(ctx context.Context, svc *service.Service, tok *store.Token, wo
 	top := first.Hits[:min(PRFChunks, len(first.Hits))]
 	texts := make([]string, 0, len(top))
 	var terms []string
-	for _, h := range top {
-		w := words.NormWords(h.Text)
+	for i := range top {
+		w := words.IndexWords(top[i].Text)
 		texts = append(texts, strings.Join(w, " "))
 		terms = append(terms, w...)
 	}
@@ -117,7 +118,7 @@ func askPRFWords(ctx context.Context, svc *service.Service, tok *store.Token, wo
 	if err != nil {
 		return nil, fmt.Errorf("the terms' document frequency: %w", err)
 	}
-	expansion := chooseExpansion(words.NormWords(text), texts, TermDocs{Chunks: indexed, Docs: docs}, PRFChunks, PRFTerms)
+	expansion := chooseExpansion(words.IndexWords(text), texts, TermDocs{Chunks: indexed, Docs: docs}, PRFChunks, PRFTerms)
 	if len(expansion) == 0 {
 		return first, nil
 	}
@@ -140,13 +141,14 @@ func blendPasses(first, second []service.Hit, limit int) []service.Hit {
 	for i := range out {
 		at[chunkKey(&out[i])] = i
 	}
-	for _, h := range second {
+	for i := range second {
+		h := &second[i]
 		h.Score = float32(prfSecondWeight * float64(h.Score))
-		if i, ok := at[chunkKey(&h)]; ok {
-			out[i].Score += h.Score
+		if j, ok := at[chunkKey(h)]; ok {
+			out[j].Score += h.Score
 			continue
 		}
-		out = append(out, h)
+		out = append(out, *h)
 	}
 	slices.SortStableFunc(out, func(a, b service.Hit) int { return cmp.Compare(b.Score, a.Score) })
 	return out[:min(len(out), limit)]

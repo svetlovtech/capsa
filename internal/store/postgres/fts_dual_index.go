@@ -148,11 +148,10 @@ const (
 // TermDocs answers how many chunks the word search's index holds, and how many of them hold each term asked —
 // the terms as the index's normaliser made them. A term asked of nobody is absent from the answer. No term asked is
 // one statement, the count. Nil where the normalisation is off.
-func (s *Store) TermDocs(ctx context.Context, terms []string) (int, map[string]int, error) {
+func (s *Store) TermDocs(ctx context.Context, terms []string) (indexed int, docs map[string]int, err error) {
 	if !s.norm {
 		return 0, nil, errors.New(errDualOff)
 	}
-	var indexed int
 	if err := s.db.QueryRowContext(ctx, countIndexedSQL).Scan(&indexed); err != nil {
 		return 0, nil, fmt.Errorf("the terms' document frequency: %w", mapErr(err))
 	}
@@ -164,7 +163,7 @@ func (s *Store) TermDocs(ctx context.Context, terms []string) (int, map[string]i
 		return 0, nil, fmt.Errorf("the terms' document frequency: %w", mapErr(err))
 	}
 	defer func() { _ = rows.Close() }()
-	docs := make(map[string]int, len(terms))
+	docs = make(map[string]int, len(terms))
 	for rows.Next() {
 		var term string
 		var n int
@@ -176,9 +175,9 @@ func (s *Store) TermDocs(ctx context.Context, terms []string) (int, map[string]i
 	return indexed, docs, mapErr(rows.Err())
 }
 
-// NormWords is a text as the index's words: normalised by the store's normaliser, the index's own side, the words
+// IndexWords is a text as the index's words: normalised by the store's normaliser, the index's own side, the words
 // apart by spaces. The candidates of a query's expansion are read so, and the query's own terms beside them.
-func (s *Store) NormWords(text string) []string {
+func (s *Store) IndexWords(text string) []string {
 	if !s.norm {
 		return nil
 	}

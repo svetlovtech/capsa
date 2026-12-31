@@ -265,9 +265,9 @@ type Search interface {
 	// the terms as the index's normaliser made them; a term of nobody is absent. Refused where the normalisation
 	// is off.
 	TermDocs(ctx context.Context, terms []string) (int, map[string]int, error)
-	// NormWords is a text as the index's words: normalised by the store's normaliser, apart by spaces. Nil where
+	// IndexWords is a text as the index's words: normalised by the store's normaliser, apart by spaces. Nil where
 	// the normalisation is off.
-	NormWords(text string) []string
+	IndexWords(text string) []string
 	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)
 	SetNormalisedWords(on bool)
 	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)

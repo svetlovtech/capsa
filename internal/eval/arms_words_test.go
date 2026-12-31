@@ -20,10 +20,10 @@ func (wordsStub) FillDualWords(context.Context) (int, error) {
 func (wordsStub) SearchFTSDual(context.Context, string, *store.Filter, int) ([]store.Hit, error) {
 	return nil, nil
 }
-func (wordsStub) TermDocs(context.Context, []string) (int, map[string]int, error) {
+func (wordsStub) TermDocs(context.Context, []string) (indexed int, docs map[string]int, err error) {
 	return 0, nil, nil
 }
-func (wordsStub) NormWords(string) []string { return nil }
+func (wordsStub) IndexWords(string) []string { return nil }
 
 // The two arms of the words ride `--arm` as the substring's do: by their name, without the cut, and an unknown name
 // is refused naming them among the others.
