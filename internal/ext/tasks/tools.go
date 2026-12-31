@@ -42,9 +42,9 @@ var (
 	}
 	taskClaimTool = &gomcp.Tool{
 		Name: "task_claim",
-		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix, path that task; " +
-			"task:null when none is claimable: empty, blocked, addressed to another account or held; task_list shows them; " +
-			"renewed:true when this token already holds it. Call again before lease_expires_at; close with task_update.",
+		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix and counts the rest (queue_left); " +
+			"path takes that task; task:null when none is claimable: empty, blocked, another's or held; " +
+			"renewed:true when this token holds it. Call again before lease_expires_at; close with task_update.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
@@ -256,6 +256,10 @@ type taskClaimOutput struct {
 	// Context is what the memory holds on the task: present on a fresh
 	// claim that asked for it, absent otherwise (tasks_context.go).
 	Context *taskContextView `json:"context,omitempty"`
+	// QueueLeft is how many tasks are ready under the prefix after the one taken, the queue's own count
+	// by the board's order: an agent skips task_list before the next claim. Answered by next:true alone,
+	// when a task was taken; absent when none was (nothing is ready) and on a claim by path.
+	QueueLeft *int `json:"queue_left,omitempty"`
 }
 
 type taskUpdateInput struct {
@@ -488,6 +492,7 @@ func (t *tools) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in ta
 		return nil, out, nil // nothing ready: task:null
 	}
 	out.Renewed = renewed
+	out.QueueLeft = task.QueueLeft
 	out.Task = t.claimed(task, nil)
 	if in.Context && !renewed {
 		// A read of its own, after the claim: a renewal answers none, as it
