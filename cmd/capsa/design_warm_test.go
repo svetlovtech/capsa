@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -45,7 +46,7 @@ func TestDesignPinsTheWarmUpOfTheQueryVectors(t *testing.T) {
 	}
 
 	// The log keeps the text of a search: a row answers it, under the key the store writes.
-	field, ok := reflect.TypeOf(store.QueryLogEntry{}).FieldByName("Query")
+	field, ok := reflect.TypeFor[store.QueryLogEntry]().FieldByName("Query")
 	require.True(t, ok, "store.QueryLogEntry answers the text of its search")
 	assert.Equal(t, "query", field.Tag.Get("json"))
 
@@ -55,7 +56,7 @@ func TestDesignPinsTheWarmUpOfTheQueryVectors(t *testing.T) {
 
 // withThousands is a count as the document writes it: a comma every three digits.
 func withThousands(n int) string {
-	s := fmt.Sprint(n)
+	s := strconv.Itoa(n)
 	for i := len(s) - 3; i > 0; i -= 3 {
 		s = s[:i] + "," + s[i:]
 	}
