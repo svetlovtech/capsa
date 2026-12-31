@@ -160,6 +160,43 @@ func TestAnswerOfTheNearestWordsIsShort(t *testing.T) {
 	assert.NotContains(t, searchshape.SimilarKeys, searchshape.FieldText)
 }
 
+// TestOpenedIsSaidLastWhateverTheProjectionKeeps: a hit whose document stands in the answer carries
+// opened last — after the keys the projection kept, after the whole hit when there is no projection,
+// and alone when the projection kept no key the hit has: the mark is spliced in by hand, and the
+// bytes are one object in every case. A hit whose document does not stand carries no mark.
+func TestOpenedIsSaidLastWhateverTheProjectionKeeps(t *testing.T) {
+	bare := hit()
+	bare.Description = "" // the one key an empty value leaves out: a projection naming it alone keeps nothing
+	sized := hit()
+	sized.Bytes = 33
+	for _, c := range []struct {
+		name string
+		h    *service.Hit
+		keep []string
+		want string
+	}{
+		{"after the keys the projection kept", &bare, []string{searchshape.FieldPath, searchshape.FieldTitle},
+			`{"path":"notes/backups","title":"Backups","opened":true}`},
+		{"alone: the projection kept no key", &bare, []string{"description"}, `{"opened":true}`},
+		{"after the size the projection named", &sized, []string{searchshape.FieldPath, searchshape.FieldBytes},
+			`{"path":"notes/backups","bytes":33,"opened":true}`},
+		{"after the whole hit", &bare, nil,
+			`{"bundle":"ops","path":"notes/backups","type":"Note","title":"Backups","status":"stable","trust_tier":"unverified","stale":true,` +
+				`"heading":"H","text":"the passage","score":0.5,"version":2,"snippet":"a line","links":2,"tags":["backup"],` +
+				`"updated":"2026-12-17T10:00:00Z","opened":true}`},
+	} {
+		opened := searchshape.NewHit(c.h, searchshape.Projection(c.keep))
+		opened.Opened = true
+		raw, err := json.Marshal(opened)
+		require.NoError(t, err, c.name)
+		assert.Equal(t, c.want, string(raw), c.name)
+	}
+	shut := searchshape.NewHit(&bare, searchshape.Projection([]string{searchshape.FieldPath}))
+	raw, err := json.Marshal(shut)
+	require.NoError(t, err)
+	assert.Equal(t, `{"path":"notes/backups"}`, string(raw), "no document in the answer: the projection as it was")
+}
+
 // A hit's score is written at two decimals, whatever the leg measured: a listing's digits were a float's.
 func TestAScoreIsWrittenAtTwoDecimals(t *testing.T) {
 	for in, want := range map[float32]string{27.011: `27.01`, 0.8234: `0.82`, 0.032786885: `0.03`, 0.0049: `0`, 1: `1`, 12.3456: `12.35`} {

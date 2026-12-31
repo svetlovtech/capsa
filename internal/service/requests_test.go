@@ -117,7 +117,7 @@ func TestRequestsPerCall(t *testing.T) {
 		t.Logf("task_create: %d calls%s", len(got), lines(got))
 		require.Equal(t, []string{
 			"GetBundle",       // bundleForNewTask resolves the bundle
-			"GetConceptOf",    // pathIsFree: the path is free
+			"StoredConceptOf", // pathIsFree: the path is free — nothing stands under it, live or in the trash
 			"UpsertConceptIn", // the task stored, its task.create row the write's last entry
 			"RelinkBundle",    // a created path is linked into: nothing links to a fresh task here
 			"ListNeighbors",   // the view
