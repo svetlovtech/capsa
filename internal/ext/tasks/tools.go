@@ -131,8 +131,9 @@ type taskListInput struct {
 	Assignee string `json:"assignee"`
 	// Fields names the keys a row answers; absent, the row is whole.
 	Fields []string `json:"fields"`
-	// View is the board's: "board" answers the ready tasks alone — task_claim next's candidates —, the
-	// first of them in path order; the counts stand in every answer.
+	// View is the board's: "board" answers the board's ready tasks alone — the scope's readiness, any
+	// addressee, where task_claim next passes a ready task addressed to another account —, the first of
+	// them in path order; the counts stand in every answer.
 	View string `json:"view"`
 }
 

@@ -269,7 +269,9 @@ func taskStatuses(status string) []string {
 type TaskCounts struct {
 	ByStatus map[string]int `json:"by_status"`
 	ByFolder map[string]int `json:"by_folder"`
-	// Ready is how many of the scope's tasks task_claim next takes: open, every dependency done, no live lease.
+	// Ready is how many of the scope's tasks are ready: open, every dependency done, no live lease —
+	// whatever account they are addressed to, the counts being the scope's. task_claim next takes the
+	// unassigned ones and the caller's alone, and passes a ready task addressed to another account.
 	Ready int `json:"ready"`
 }
 

@@ -118,14 +118,17 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
 - `task_list` answers the board's counts in every page — `counts`: by status, by the
   first folder of the path, and the ready ones — over the listing's scope (its
   prefix and addressee) and every status, whatever the page's filter says;
-  `fields` picks the keys a row answers, and `view: "board"` answers the ready
-  tasks alone, the first of them in path order.
+  `fields` picks the keys a row answers, and `view: "board"` answers the
+  board's ready tasks alone, the first of them in path order — the scope's
+  readiness: a ready task addressed to another account stands there, and
+  `task_claim next` passes it.
 - `task_claim` with `context: true` answers, on a fresh claim, the concepts
   nearest to the task's title — each with the passage the search matched, the
   chunk's text as `memory_search` answers it — and its dependencies: one
   search by the title alone, unlogged. The other keys are fitted to 2 000
-  bytes and the passages to 4 000 beside them, the nearest whole first and
-  every passage cut to one cap when they do not fit, `truncated` saying so. A
+  bytes and the passages to 4 000 beside them; when the passages do not fit,
+  every one is cut to a single cap — the longest that fits — with the marker
+  of what was left out, `truncated` saying so. A
   renewal answers no context.
 - A task may carry an addressee: `task_create` takes `assign`, the login of
   an account of the installation that holds a grant on the bundle; `task_update` with `action: assign` sets it,
