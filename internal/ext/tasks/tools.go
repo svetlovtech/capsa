@@ -12,7 +12,6 @@ import (
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/svetlovtech/capsa/internal/mcp"
-	"github.com/svetlovtech/capsa/internal/searchshape"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
@@ -176,7 +175,7 @@ type taskRow struct {
 }
 
 func (r taskRow) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
-	b, err := searchshape.Project(r.TaskView, TaskRowKeys, r.keep)
+	b, err := mcp.Project(r.TaskView, TaskRowKeys, r.keep)
 	if err != nil {
 		return nil, fmt.Errorf("task row: %w", err)
 	}

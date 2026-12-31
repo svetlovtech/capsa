@@ -51,6 +51,10 @@ var (
 	newHitView  = searchshape.NewHit
 )
 
+// Project is the leaf's projection, for a plugin's rows: a plugin reaches the leaf through the door
+// alone — its contract's test holds what the package imports — as it reaches FitRowsTo and CutMarker.
+var Project = searchshape.Project
+
 // changesTool is memory_changes: the feed of what changed, for a client that caches and
 // refetches exactly what moved. A base named is read in its own log, wherever it lives — the home's, or the
 // database of its own —: the cursor is that log's. A base named that was deleted finds none of its rows: they
