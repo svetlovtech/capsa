@@ -97,7 +97,8 @@ func TestEvalSessionCompare(t *testing.T) {
 // A run makes the profile's calls in process against the configured store: the reader's four, the curator's
 // seven, the search by the words alone — no model is called, and the document says so. The document is answered
 // and written with -o; a bundle not stored is a failure naming the import; a profile unknown is a usage error.
-// The curator's journal stands between two runs: a note a run, carried by the next claim.
+// The curator's journal stands between two runs: a note a run, carried by the next claim — and the compare
+// refuses the two documents.
 // With the test server: the store's answers are measured.
 func TestEvalSessionRun(t *testing.T) {
 	clearSettings(t)
@@ -148,7 +149,8 @@ func TestEvalSessionRun(t *testing.T) {
 
 	// The journal stands: the reset writes the task open and no note of it, so a run leaves a note behind and
 	// the next claim's answer carries it — two runs, two notes, and the second claim answers more bytes than
-	// the first. The before and the after of a curator are measured on a database each, as the README says.
+	// the first. The before and the after of a curator are measured on a database each, as the README says,
+	// and the compare refuses two documents of one database: their claims carried another number of notes.
 	svc := serviceOn(t, from.URL)
 	st := teststore.StoreOnDSN(t, from.URL)
 	tok := &store.Token{ID: "cli:eval", Name: "cli:eval", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
@@ -161,6 +163,14 @@ func TestEvalSessionRun(t *testing.T) {
 	assert.Equal(t, 2, notes[task.ID], "a curator's run leaves a note in the task's journal")
 	assert.Equal(t, "task_claim", again.Calls[4].Tool)
 	assert.Greater(t, again.Calls[4].Bytes, curator.Calls[4].Bytes, "the next claim's answer carries the note")
+
+	// Each claim's line says how many notes it carried, and the compare refuses the two documents of one
+	// database: the notes are the stand's, and would be read as growth.
+	assert.Zero(t, curator.Calls[4].Notes, "the first claim reads an empty journal")
+	assert.Equal(t, 1, again.Calls[4].Notes)
+	_, err = eval.CompareSessions(&curator, &again)
+	require.ErrorIs(t, err, eval.ErrSessionNotComparable)
+	assert.Contains(t, err.Error(), "carried 0 notes of the task's journal and 1")
 
 	// A run that stopped after its claim leaves the task in progress under the command's own lease: the
 	// reset releases it, that the next claim be a claim and not a renewal; a lease another token holds

@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"testing"
@@ -130,6 +131,23 @@ func TestCompareSessions(t *testing.T) {
 	_, err = CompareSessions(before, other)
 	require.ErrorIs(t, err, ErrSessionNotComparable)
 	assert.True(t, errors.Is(err, ErrSessionNotComparable))
+
+	// The journal's notes are the stand's, not the build's: two curator's documents whose claims carried
+	// another number of them are not set against each other — the notes would be read as growth; the same
+	// number, they are.
+	curator := func(notes int) *SessionProfile {
+		p := sessionFixture()
+		p.Profile = ProfileCurator
+		p.Calls = append(p.Calls, SessionCall{Tool: "task_claim", Call: `{"bundle":"smoke","path":"tasks/eval-session-price"}`, Status: SessionOK, Bytes: 900, Notes: notes})
+		p.Sum()
+		return p
+	}
+	_, err = CompareSessions(curator(0), curator(1))
+	require.ErrorIs(t, err, ErrSessionNotComparable)
+	assert.Contains(t, err.Error(), "call 4 task_claim carried 0 notes of the task's journal and 1")
+	same, err := CompareSessions(curator(2), curator(2))
+	require.NoError(t, err)
+	assert.False(t, same.Growth)
 }
 
 // A document the command did not write is refused by the compare: no profile or one it does not know, no
@@ -197,6 +215,38 @@ func TestRunSessionKeepsTheCallsThatFailed(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrSessionCallFailed)
 	assert.Contains(t, err.Error(), "the bundle smoke has no concept to read")
 	assert.Nil(t, p)
+}
+
+// A curator's run records on its claim's line how many notes of the task's journal the answer carried: one
+// over the note a run left behind, none over an empty journal — and the line of none is as it was, with no
+// notes named. The other lines carry none.
+func TestRunSessionRecordsTheClaimsNotes(t *testing.T) {
+	caller := func(claim string) sessionFake {
+		return sessionFake{
+			"memory_whoami": {text: `{"bundles":["smoke"]}`},
+			"memory_list":   {text: `{"concepts":[{"path":"concepts/deploys"}]}`},
+			"memory_search": {text: `{"mode":"word","hits":[{"path":"concepts/deploys"}]}`},
+			"memory_get":    {text: `{}`},
+			"task_claim":    {text: claim},
+			"task_note":     {text: `{}`},
+			"task_update":   {text: `{}`},
+		}
+	}
+	o := &SessionOptions{Profile: ProfileCurator, Slug: "smoke"}
+	p, err := RunSession(t.Context(), caller(`{"task":{"path":"tasks/eval-session-price","status":"in_progress","version":3,"notes":[{"id":7,"text":"measured"}]}}`), o, time.Unix(0, 0))
+	require.NoError(t, err)
+	require.Len(t, p.Calls, 7)
+	assert.Equal(t, 1, p.Calls[4].Notes, "the claim carried the note a run left behind")
+	assert.Equal(t, "task_claim", p.Calls[4].Tool)
+
+	p, err = RunSession(t.Context(), caller(`{"task":{"path":"tasks/eval-session-price","status":"in_progress","version":1}}`), o, time.Unix(0, 0))
+	require.NoError(t, err)
+	for _, call := range p.Calls {
+		assert.Zero(t, call.Notes, call.Tool)
+	}
+	raw, err := json.Marshal(p.Calls[4])
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "notes", "a claim over an empty journal names none")
 }
 
 // tools is the names of the calls, in their order.

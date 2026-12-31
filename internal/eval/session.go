@@ -61,6 +61,10 @@ type SessionCall struct {
 	Call   string `json:"call"`
 	Status string `json:"status"`
 	Bytes  int    `json:"bytes"`
+	// Notes is how many notes of the task's journal the curator's claim carried in its answer: a run leaves
+	// a note behind, and the next claim reads it back, so two claims that carried another number are not one
+	// call. The reader's lines and a claim over an empty journal carry none.
+	Notes int `json:"notes,omitempty"`
 }
 
 // SessionProfile is the document `capsa eval session` writes: the calls in the order the profile makes
@@ -185,8 +189,9 @@ type SessionTokensDelta struct {
 const SessionGrowthPerCent = 10
 
 // CompareSessions sets after against before. The two are one profile of one bundle, call for call — a
-// sequence another build's command made is not set against this one's: ErrSessionNotComparable names
-// the first difference.
+// sequence another build's command made is not set against this one's, and neither are two curator's
+// documents whose claims carried another number of the journal's notes: the notes are the stand's, not the
+// build's, and would be read as growth. ErrSessionNotComparable names the first difference.
 func CompareSessions(before, after *SessionProfile) (*SessionComparison, error) {
 	if err := before.CheckDocument(); err != nil {
 		return nil, fmt.Errorf("the document before: %w", err)
@@ -207,6 +212,10 @@ func CompareSessions(before, after *SessionProfile) (*SessionComparison, error) 
 		a := after.Calls[i]
 		if b.Tool != a.Tool || b.Call != a.Call {
 			return nil, fmt.Errorf("%w: call %d is %s %s and %s %s", ErrSessionNotComparable, i+1, b.Tool, b.Call, a.Tool, a.Call)
+		}
+		if b.Notes != a.Notes {
+			// The journal stands between two runs on one stand: a note a run, read back by the next claim.
+			return nil, fmt.Errorf("%w: call %d %s carried %d notes of the task's journal and %d — a curator's two documents are measured on a database each", ErrSessionNotComparable, i+1, b.Tool, b.Notes, a.Notes)
 		}
 		d := delta(b.Bytes, a.Bytes)
 		cmp.Calls = append(cmp.Calls, SessionCallDelta{Tool: b.Tool, Call: b.Call, Before: d.Before, After: d.After, Delta: d.Delta, PerCent: d.PerCent})
@@ -418,9 +427,17 @@ func RunSession(ctx context.Context, c SessionCaller, o *SessionOptions, at time
 	}
 	if o.Profile == ProfileCurator {
 		task := map[string]any{"bundle": o.Slug, "path": SessionTaskPath}
-		if err := p.call(ctx, c, "task_claim", task, nil); err != nil {
+		var claim struct {
+			Task struct {
+				Notes []struct{} `json:"notes"`
+			} `json:"task"`
+		}
+		if err := p.call(ctx, c, "task_claim", task, &claim); err != nil {
 			return nil, err
 		}
+		// The claim's line says how many notes its answer carried: the compare sets no two documents against
+		// each other whose claims carried another number.
+		p.Calls[len(p.Calls)-1].Notes = len(claim.Task.Notes)
 		if err := p.call(ctx, c, "task_note", map[string]any{"bundle": o.Slug, "path": SessionTaskPath, "text": SessionTaskNote}, nil); err != nil {
 			return nil, err
 		}
