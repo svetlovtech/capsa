@@ -91,7 +91,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
-	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_S3_BUCKET", "CAPSA_S3_ENDPOINT", "CAPSA_S3_REGION", "CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY", "CAPSA_INDEX_BUILD_MEM",
+	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_VECTOR_HALF", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_S3_BUCKET", "CAPSA_S3_ENDPOINT", "CAPSA_S3_REGION", "CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envTrashDays, envVersionsKeep,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_CONNECTION_PAGE", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
@@ -185,6 +185,26 @@ func TestSearchConfig(t *testing.T) {
 	assert.True(t, cfg.FTSNorm)
 
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FTS_NORM": "maybe"}), `CAPSA_FTS_NORM must be a boolean, got "maybe"`)
+}
+
+// The index of the vector search is over vector until CAPSA_VECTOR_HALF turns it to halfvec; on and off are booleans.
+func TestVectorHalfConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.False(t, cfg.VectorHalf, "unset is off")
+
+	t.Setenv("CAPSA_VECTOR_HALF", "1")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.VectorHalf)
+
+	t.Setenv("CAPSA_VECTOR_HALF", "0")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.False(t, cfg.VectorHalf)
+
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_VECTOR_HALF": "maybe"}), `CAPSA_VECTOR_HALF must be a boolean, got "maybe"`)
 }
 
 // The bound of a file's write is 50 MB until CAPSA_FILE_MAX_MB names another, from 1 to 1024; its bytes are the

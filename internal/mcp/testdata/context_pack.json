@@ -1,0 +1,96 @@
+{
+  "every key and the neighbours": {
+    "documents": [
+      {
+        "bundle": "ops",
+        "description": "A deploy bakes an image. See [Rollback](/notes/rollback.md) and [Registry](/notes/registry.md).",
+        "heading": "Deploy",
+        "links": 3,
+        "neighbors": [
+          {
+            "hops": 1,
+            "kind": "link",
+            "out": true,
+            "path": "notes/registry",
+            "title": "Registry",
+            "type": "Note"
+          },
+          {
+            "hops": 1,
+            "kind": "link",
+            "out": true,
+            "path": "notes/rollback",
+            "title": "Rollback",
+            "type": "Note"
+          }
+        ],
+        "passage": "A deploy bakes an image. See [Rollback](/notes/rollback.md) and [Registry](/notes/registry.md).",
+        "path": "notes/deploy",
+        "score": 0.62,
+        "snippet": "A deploy bakes an image. See [Rollback](/notes/rollback.md) and [Registry](/notes/registry.md).",
+        "stale": false,
+        "status": "stable",
+        "tags": [],
+        "title": "Deploy",
+        "trust_tier": "unverified",
+        "type": "Note",
+        "updated": "\u003cupdated\u003e",
+        "version": 1
+      },
+      {
+        "bundle": "ops",
+        "description": "A rollback reinstates the last deploy image. Back to [Deploy](/notes/deploy.md).",
+        "heading": "Rollback",
+        "links": 2,
+        "neighbors": [
+          {
+            "hops": 1,
+            "kind": "link",
+            "out": true,
+            "path": "notes/deploy",
+            "title": "Deploy",
+            "type": "Note"
+          }
+        ],
+        "passage": "A rollback reinstates the last deploy image. Back to [Deploy](/notes/deploy.md).",
+        "path": "notes/rollback",
+        "score": 0.62,
+        "snippet": "A rollback reinstates the last deploy image. Back to [Deploy](/notes/deploy.md).",
+        "stale": false,
+        "status": "stable",
+        "tags": [
+          "ops"
+        ],
+        "title": "Rollback",
+        "trust_tier": "unverified",
+        "type": "Note",
+        "updated": "\u003cupdated\u003e",
+        "version": 1
+      }
+    ],
+    "low_confidence": false,
+    "mode": "fts"
+  },
+  "the default answer": {
+    "documents": [
+      {
+        "heading": "Deploy",
+        "passage": "A deploy bakes an image. See [Rollback](/notes/rollback.md) and [Registry](/notes/registry.md).",
+        "path": "notes/deploy",
+        "score": 0.62,
+        "snippet": "A deploy bakes an image. See [Rollback](/notes/rollback.md) and [Registry](/notes/registry.md).",
+        "title": "Deploy"
+      },
+      {
+        "heading": "Rollback",
+        "passage": "A rollback reinstates the last deploy image. Back to [Deploy](/notes/deploy.md).",
+        "path": "notes/rollback",
+        "score": 0.62,
+        "snippet": "A rollback reinstates the last deploy image. Back to [Deploy](/notes/deploy.md).",
+        "title": "Rollback"
+      }
+    ],
+    "low_confidence": false,
+    "mode": "fts"
+  }
+}

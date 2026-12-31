@@ -23,49 +23,63 @@ const vectorIndex = "chunks_by_vector"
 // settingIndexBuildMem names the setting that gives a build its memory, in the line of a notice.
 const settingIndexBuildMem = "CAPSA_INDEX_BUILD_MEM"
 
-// vectorIndexType is the type of the index's expression at the width given: `vector` to 2,000 dimensions, where
-// the full vectors are indexed, and `halfvec` above — the index takes up to 4,000 dimensions over it (pgvector's
-// README at v0.8.7, read 2026-12-30) — where the candidates are ordered at half precision.
-func vectorIndexType(dim int) string {
-	if dim > store.FullVectorDim {
-		return "halfvec"
+// vectorHalf is the type of the index's expression over half precision; vectorFull, over the vector as it stands.
+const (
+	vectorHalf = "halfvec"
+	vectorFull = "vector"
+)
+
+// vectorKind is the type of the index's expression at the width given, over half precision or not: `halfvec` when
+// the option is on at any width, or the width is above 2,000 — the index takes up to 4,000 dimensions over it
+// (pgvector's README at v0.8.7, read 2026-12-30) — and `vector` below, where the full vectors are indexed.
+func vectorKind(dim int, half bool) string {
+	if half || dim > store.FullVectorDim {
+		return vectorHalf
 	}
-	return "vector"
+	return vectorFull
 }
 
-// vectorIndexExpression is the expression the index holds at the width given: the column cast to the index's type
-// and width, a unit vector first above 2,000 (unitCast). The search's and the near pass's order name it as it
-// stands, so the index serves them.
-func vectorIndexExpression(dim int) string {
-	return unitCast("embedding", dim)
-}
-
-// halfvecUnit is what the halfvec index holds before its cast: the column made a unit vector.
-const halfvecUnit = "l2_normalize(embedding)"
-
-// unitCast is the expression given — a column's, a query's — cast to the index's type and width at the width given.
-// As it stands to 2,000 dimensions; above them a unit vector first: half precision takes no component above 65,504,
+// vectorCast is the expression given — a column's, a query's — cast to the type and width of the index's form.
+// As it stands over `vector`; over `halfvec` a unit vector first: half precision takes no component above 65,504,
 // and the cast of a vector as it stands refuses the row — the write of such a vector and a build over it (pgvector
 // 0.8.7, 2026-12-31: `"70000" is out of range for type halfvec`) — while the store takes the vector, being finite and
 // not zero. The cosine distance is the same for a vector and its unit vector, so the order is unchanged, and the
-// stored vectors stay as the model made them.
-func unitCast(expr string, dim int) string {
-	if dim > store.FullVectorDim {
+// stored vectors stay as the model made them. The search's and the near pass's order name the expression as it
+// stands, so the index serves them.
+func vectorCast(expr string, dim int, kind string) string {
+	if kind == vectorHalf {
 		return fmt.Sprintf("l2_normalize(%s)::halfvec(%d)", expr, dim)
 	}
 	return fmt.Sprintf("%s::vector(%d)", expr, dim)
 }
 
-// vectorIndexDefinition is the index at the width given: built where a vector stands and is as wide.
-func vectorIndexDefinition(dim int) string {
-	return fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON chunks USING hnsw ((%s) %s_cosine_ops)
-		WHERE embedding IS NOT NULL AND vector_dims(embedding) = %d`, vectorIndex, vectorIndexExpression(dim), vectorIndexType(dim), dim)
+// halfvecUnit is what the halfvec index holds before its cast: the column made a unit vector.
+const halfvecUnit = "l2_normalize(embedding)"
+
+// vectorIndexExpression is the expression the index holds at the width and the form given.
+func vectorIndexExpression(dim int, kind string) string {
+	return vectorCast("embedding", dim, kind)
 }
 
-// ensureVectorIndex builds the index of the vector search when the database has none at the store's width: every
-// process that opens the store passes here, and a second start changes nothing. An index of another width is
-// replaced: the model was switched, and vectors are made again at the new one. With no width — no embeddings
-// provider — nothing is built.
+// vectorIndexDefinition is the index at the width given, over half precision or not: built where a vector stands
+// and is as wide.
+func vectorIndexDefinition(dim int, half bool) string {
+	kind := vectorKind(dim, half)
+	return fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON chunks USING hnsw ((%s) %s_cosine_ops)
+		WHERE embedding IS NOT NULL AND vector_dims(embedding) = %d`, vectorIndex, vectorIndexExpression(dim, kind), kind, dim)
+}
+
+// kind is the type of this store's index at its width: over half precision when the store was opened so
+// (Options.VectorHalf) or the width is above 2,000.
+func (s *Store) kind() string {
+	return vectorKind(s.dim, s.half)
+}
+
+// ensureVectorIndex builds the index of the vector search when the database has none at the store's width and form:
+// every process that opens the store passes here, and a second start changes nothing. An index of another width or
+// form is replaced — the model was switched, or the option was turned: the index is one, and its name is one, so
+// the form the configuration names is built again over it; the stored vectors are not made again. With no width —
+// no embeddings provider — nothing is built.
 func (s *Store) ensureVectorIndex(ctx context.Context) error {
 	if s.dim <= 0 {
 		return nil
@@ -101,7 +115,7 @@ func (s *Store) buildVectorIndex(ctx context.Context) error {
 			return fmt.Errorf("the index of the vector search: %w", mapErr(err))
 		}
 	}
-	if _, err := tx.ExecContext(ctx, vectorIndexDefinition(s.dim)); err != nil {
+	if _, err := tx.ExecContext(ctx, vectorIndexDefinition(s.dim, s.half)); err != nil {
 		return fmt.Errorf("the index of the vector search: %w", mapErr(err))
 	}
 	if err := tx.Commit(); err != nil {
@@ -129,29 +143,38 @@ func logBuildNotice(_ *pgconn.PgConn, notice *pgconn.Notice) {
 	slog.Warn("the index of the vector search: its graph no longer fits the memory of the build; raise the setting", attrs...)
 }
 
-// indexedAt says whether the index stands at the store's width.
+// indexedAt says whether the index stands at the store's width and form.
 func (s *Store) indexedAt(ctx context.Context) (bool, error) {
+	def, err := s.IndexDefinition(ctx)
+	if err != nil {
+		return false, err
+	}
+	return indexIsAtWidth(def, s.dim, s.kind()), nil
+}
+
+// IndexDefinition is the catalogue's definition of the index of the vector search: "" when none stands. The store
+// asks it at its open; the doctor's check is the one read a door makes, to say which index stands.
+func (s *Store) IndexDefinition(ctx context.Context) (string, error) {
 	var def sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, vectorIndex).Scan(&def)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return "", nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("the index of the vector search: %w", mapErr(err))
+		return "", fmt.Errorf("the index of the vector search: %w", mapErr(err))
 	}
-	return indexIsAtWidth(def.String, s.dim), nil
+	return def.String, nil
 }
 
-// indexIsAtWidth says whether a definition the catalogue gives is the index's at the width given: it carries the
-// cast to the width's own type and width and the operator class of that type — `vector` to 2,000 dimensions,
-// `halfvec` above — and above 2,000 the unit vector before the cast. The catalogue prints the cast with the
-// expression in brackets — `((l2_normalize(embedding))::halfvec(2048)) halfvec_cosine_ops` — so the two are read
-// apart, and the one's cast is never read as the other's. One of another form or width is not the one asked for,
-// and is built again — as one of another width was.
-func indexIsAtWidth(definition string, dim int) bool {
-	kind := vectorIndexType(dim)
+// indexIsAtWidth says whether a definition the catalogue gives is the index's at the width and form given: it
+// carries the cast to the form's own type and width and the operator class of that type — `vector` to 2,000
+// dimensions, `halfvec` above and wherever the option is on — and over halfvec the unit vector before the cast.
+// The catalogue prints the cast with the expression in brackets — `((l2_normalize(embedding))::halfvec(2048)) halfvec_cosine_ops` —
+// so the two are read apart, and the one's cast is never read as the other's. One of another form or width is not
+// the one asked for, and is built again — as one of another width was.
+func indexIsAtWidth(definition string, dim int, kind string) bool {
 	if !strings.Contains(definition, fmt.Sprintf("::%s(%d)", kind, dim)) || !strings.Contains(definition, kind+"_cosine_ops") {
 		return false
 	}
-	return kind != "halfvec" || strings.Contains(definition, halfvecUnit)
+	return kind != vectorHalf || strings.Contains(definition, halfvecUnit)
 }

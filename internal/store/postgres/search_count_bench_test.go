@@ -44,7 +44,7 @@ func BenchmarkAShortAnswerByTheFilter50000(b *testing.B) {
 	ctx := b.Context()
 	qv, bundle := directChunks(b, s, db, 50000, 1000)
 	start := time.Now()
-	_, err := db.ExecContext(ctx, vectorIndexDefinition(s.dim))
+	_, err := db.ExecContext(ctx, vectorIndexDefinition(s.dim, false))
 	require.NoError(b, err)
 	b.Logf("the index built over fifty thousand vectors in %v", time.Since(start))
 	_, err = db.ExecContext(ctx, `ANALYZE chunks, concepts, bundles`)
