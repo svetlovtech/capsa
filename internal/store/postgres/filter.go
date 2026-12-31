@@ -47,8 +47,8 @@ func allowedBundles(f *store.Filter) (ids []string, ok bool) {
 }
 
 // filter appends the condition of the filter on the concept's row: the allowed bundles, the type, the store's
-// never-current types never,
-// the statuses — draft and stable unless the rest is asked for — the path prefix, the created range, the updated
+// never-current types never, unless the read asks for them beside itself, the statuses — draft and stable unless
+// the rest is asked for — the path prefix, the exact path, the created range, the updated
 // range, the excluded paths, the source, the generated range, the tags and the frontmatter's keys. What the
 // filter does not name is not written, so a search without it has no dead comparison to plan around.
 //
@@ -56,7 +56,9 @@ func allowedBundles(f *store.Filter) (ids []string, ok bool) {
 // type whose concepts are never current knowledge is excluded by its type and not by its status alone — a Task is
 // not current knowledge whatever status it stands at, the not-current asked for or not, and the vocabulary reads one
 // stored at stable, which an absent status reads as, as an open task, so the status clause let it through. A filter
-// that names such a type keeps nothing: the two clauses contradict.
+// that names such a type keeps nothing: the two clauses contradict. IncludeNotCurrentTypes lifts the type's
+// exclusion alone — a read of one named document admits the type the concept's own read admitted; the searches
+// keep it.
 func (s *Store) filter(b *stmt, f *store.Filter, allowed []string) {
 	current, neverCurrent := s.currentLists()
 	if len(allowed) > 0 {
@@ -68,12 +70,17 @@ func (s *Store) filter(b *stmt, f *store.Filter, allowed []string) {
 	if !f.IncludeNotCurrent {
 		b.sql += ` AND c.status = ANY(` + b.param(current) + `::text[])`
 	}
-	b.sql += ` AND c.type <> ALL(` + b.param(neverCurrent) + `::text[])`
+	if !f.IncludeNotCurrentTypes {
+		b.sql += ` AND c.type <> ALL(` + b.param(neverCurrent) + `::text[])`
+	}
 	if len(f.Statuses) > 0 {
 		b.sql += ` AND c.status = ANY(` + b.param(f.Statuses) + `::text[])`
 	}
 	if f.PathPrefix != "" {
 		b.sql += ` AND starts_with(c.path, ` + b.param(f.PathPrefix) + `)`
+	}
+	if f.PathExact != "" {
+		b.sql += ` AND c.path = ` + b.param(f.PathExact)
 	}
 	if !f.CreatedAfter.IsZero() {
 		b.sql += ` AND c.created_at >= ` + b.param(lowerBound(f.CreatedAfter))
