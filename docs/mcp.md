@@ -22,18 +22,18 @@ what is not built. The code is `internal/mcp/`.
 **The instructions** are what a client reads about capsa before its first
 call: `server/discover` answers them, and a host prints them into its system
 prompt. They are the agreement — `defaultInstructions` in
-`internal/mcp/server.go`, eight rules — and the text of
+`internal/mcp/server.go`, nine rules — and the text of
 `CAPSA_INSTRUCTIONS_FILE` stands after it (§8), never in its place.
 `TestCatalogRatchet` holds the agreement to 2 400 characters. A rule that
 names a tool goes only to a scope set whose catalog has it: without
-`task_create` the set receives the seven rules without the task's, without
-`memory_store` (a read token) the six without the task's and the store's —
+`task_create` the set receives the eight rules without the task's, without
+`memory_store` (a read token) the seven without the task's and the store's —
 each numbered as it stands, for the instructions name no tool the token does
 not have; a rule that names no tool the set lacks, as one fact to one document
 and name the source do, stands in every set. As it is sent to a token with the
 task tools and the store:
 
-> capsa is the memory of this workspace. Work with it by eight rules, whatever the task.
+> capsa is the memory of this workspace. Work with it by nine rules, whatever the task.
 >
 > 1. **Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about: it answers a listing — titles, ids and where it matched — and `memory_get` reads the one you need before you plan: what was hard to win once is written here; `memory_links` shows what is linked to it. fields naming text brings the passage into the search's answer.
 >
@@ -50,6 +50,8 @@ task tools and the store:
 > 7. **capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync.
 >
 > 8. **No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value.
+>
+> 9. **Batch reads.** Documents by paths or items, a section by section, an outline: one memory_get, not many.
 >
 > `memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do.
 
@@ -99,29 +101,30 @@ a read; then
 `bytes` joined the `fields` enum of `memory_search` and `memory_list`, 186 bytes more on every set
 that lists both and 93 on the core set's, which has the search alone; then `memory_context` took `fields`
 — 419 bytes more on every set that lists the tool, all but the core's, which has it not — and its `hops`
-said its default, 0 (over `main` `054aae41`); the instructions stand as they
-were:
+said its default, 0 (over `main` `054aae41`); then the batch's rule joined the instructions and
+`memory_get`'s description took an example of its two batch forms — 2 bytes less in every set that lists
+the tool, and the instructions 109 bytes more to a token with the task tools and the store, 110 to one without the task tools and 112 to one that cannot store:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 31 080 | 31 080 |
-| `all` | `write` | 22 | 53 422 | 53 422 |
-| `all` | `all` | 22 | 53 422 | 53 422 |
-| `memory` | `read` | 8 | 22 794 | 22 794 |
-| `memory` | `write` | 15 | 37 983 | 37 983 |
-| `memory` | `all` | 15 | 37 983 | 37 983 |
-| `memory+lint` | `read` | 10 | 28 910 | 28 910 |
-| `memory+lint` | `write` | 17 | 44 099 | 44 099 |
-| `memory+lint` | `all` | 17 | 44 099 | 44 099 |
-| `memory+tasks` | `read` | 9 | 24 964 | 24 964 |
-| `memory+tasks` | `write` | 20 | 47 306 | 47 306 |
-| `memory+tasks` | `all` | 20 | 47 306 | 47 306 |
-| `core` | `read` | 4 | 12 462 | 12 462 |
-| `core` | `write` | 6 | 19 322 | 19 322 |
-| `core` | `all` | 6 | 19 322 | 19 322 |
-| — | `instructions` | — | 2 282 |
-| — | `instructions, seven rules` | — | 1 769 |
-| — | `instructions, six rules` | — | 1 276 |
+| `all` | `read` | 11 | 31 078 | 31 078 |
+| `all` | `write` | 22 | 53 420 | 53 420 |
+| `all` | `all` | 22 | 53 420 | 53 420 |
+| `memory` | `read` | 8 | 22 792 | 22 792 |
+| `memory` | `write` | 15 | 37 981 | 37 981 |
+| `memory` | `all` | 15 | 37 981 | 37 981 |
+| `memory+lint` | `read` | 10 | 28 908 | 28 908 |
+| `memory+lint` | `write` | 17 | 44 097 | 44 097 |
+| `memory+lint` | `all` | 17 | 44 097 | 44 097 |
+| `memory+tasks` | `read` | 9 | 24 962 | 24 962 |
+| `memory+tasks` | `write` | 20 | 47 304 | 47 304 |
+| `memory+tasks` | `all` | 20 | 47 304 | 47 304 |
+| `core` | `read` | 4 | 12 460 | 12 460 |
+| `core` | `write` | 6 | 19 320 | 19 320 |
+| `core` | `all` | 6 | 19 320 | 19 320 |
+| — | `instructions` | — | 2 391 |
+| — | `instructions, eight rules` | — | 1 879 |
+| — | `instructions, seven rules` | — | 1 388 |
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
 group); a scope profile is `read`, `write` (read and write) or `all`. The last
 column is the set as a token's own groups (`token create --tools`). Every cell

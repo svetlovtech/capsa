@@ -86,16 +86,20 @@ const (
 	ruleSource           = "**Name the source.** A concept carries where its fact comes from: the `sources:` entries of its frontmatter, which a search filters by."
 	ruleTheStore         = "**capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync."
 	ruleNothingSensitive = "**No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value."
-	agreementClosing     = "`memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do."
+	// ruleBatch names the batch forms of memory_get, which every set has — the agents did not know them
+	// (0.8 per cent of the reads, 2026-12-30): its argument names stand in plain text, for a backticked
+	// word in a rule reads as a tool's name.
+	ruleBatch        = "**Batch reads.** Documents by paths or items, a section by section, an outline: one memory_get, not many."
+	agreementClosing = "`memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do."
 )
 
 // ruleCountWords names a count of rules in the opening line.
-var ruleCountWords = [...]string{"", "one", "two", "three", "four", "five", "six", "seven", "eight"}
+var ruleCountWords = [...]string{"", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}
 
 // DefaultInstructions is the agreement as a scope set with the task tools and the store receives
-// it: eight rules. A rule that names a tool goes only to a scope set whose catalog has it — the
-// task's needs task_create, the store's memory_store, read whole what matters needs memory_get,
-// which every set has — and the rest name no tool; the rules are numbered as they stand, and the
+// it: nine rules. A rule that names a tool goes only to a scope set whose catalog has it — the
+// task's needs task_create, the store's memory_store, read whole what matters and the batch need
+// memory_get, which every set has — and the rest name no tool; the rules are numbered as they stand, and the
 // instructions name no tool the token does not have. The house's own text (CAPSA_INSTRUCTIONS_FILE)
 // stands after them all. TestCatalogRatchet holds the ceiling.
 var defaultInstructions = agreement(true, true)
@@ -103,7 +107,8 @@ var defaultInstructions = agreement(true, true)
 // agreement is the built-in instructions of a scope set: its rules in their order, each
 // numbered in its place. The task's rule and the store's stand in their places, each only when
 // the set's catalog lists the tool it names; the two rules of a fact — one document, the source
-// named — follow the store's in every set, for they name no tool a read token lacks.
+// named — follow the store's in every set, for they name no tool a read token lacks, and the
+// batch's stands last.
 func agreement(tasks, writing bool) string {
 	rules := []string{ruleSearch, ruleReadWhole}
 	if tasks {
@@ -112,7 +117,7 @@ func agreement(tasks, writing bool) string {
 	if writing {
 		rules = append(rules, ruleStore)
 	}
-	rules = append(rules, ruleOneFact, ruleSource, ruleTheStore, ruleNothingSensitive)
+	rules = append(rules, ruleOneFact, ruleSource, ruleTheStore, ruleNothingSensitive, ruleBatch)
 	var b strings.Builder
 	fmt.Fprintf(&b, agreementOpening, ruleCountWords[len(rules)])
 	for i, rule := range rules {
