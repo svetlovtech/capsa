@@ -279,8 +279,10 @@ type PendingChunk struct {
 	// is stored under it, and only while it is still the concept's.
 	Version int
 	// Title is the concept's: the embedding recipe v2 puts it before the
-	// chunk's text (Service.chunkInput), so the listing carries it.
-	Title string
+	// chunk's text (Service.chunkInput), so the listing carries it. Description
+	// is the concept's too, for recipe v3; "" when the frontmatter has none.
+	Title       string
+	Description string
 	// OtherWidth says the chunk carries a vector at a width other than the
 	// store's: a change of the width under one model. The listing says it of
 	// its own rows alone, and the pass counts the ones it makes again.

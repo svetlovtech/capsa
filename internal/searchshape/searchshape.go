@@ -56,6 +56,9 @@ type Hit struct {
 	// marshals with its hit.
 	Bytes int `json:"bytes,omitempty"`
 	keep  map[string]bool
+	// Opened says the hit's document stands in the answer, under documents: an agent does not read
+	// the path again. Set by the door that opened it, whatever the projection keeps.
+	Opened bool `json:"opened,omitempty"`
 }
 
 // NewHit is the service's hit as the answer carries it — a copy, its score at two decimals, its size beside —,
@@ -77,13 +80,25 @@ func (h Hit) Keeps(key string) bool { //nolint:gocritic // a value receiver, as 
 	return h.keep == nil || h.keep[key]
 }
 
-// MarshalJSON is the whole hit, or only the keys `fields` named. The size is written when the projection
-// names it alone — never by a default answer, whole or listing.
+// MarshalJSON is the whole hit, or only the keys `fields` named — and opened last, when the hit's
+// document stands in the answer: said whatever the projection keeps, as a document is not asked
+// through fields. The size is written when the projection names it alone — never by a default
+// answer, whole or listing.
 func (h Hit) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
 	if !Named(h.keep, FieldBytes) {
 		h.Bytes = 0
 	}
-	return Project(hitJSON(h), HitKeys, h.keep)
+	opened := h.Opened
+	h.Opened = false // the mark stands last, never where the type's field does
+	raw, err := Project(hitJSON(h), HitKeys, h.keep)
+	if err != nil || !opened {
+		return raw, err
+	}
+	out := append([]byte(nil), raw[:len(raw)-1]...)
+	if len(raw) > 2 { // an object with a key: a comma before the new one
+		out = append(out, ',')
+	}
+	return append(out, `"opened":true}`...), nil
 }
 
 // hitJSON is a Hit as encoding/json reads its fields: the same type without the MarshalJSON above, which
