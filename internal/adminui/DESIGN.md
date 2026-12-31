@@ -778,7 +778,10 @@ answer, the age on every figure: the release, search, chunks with a vector, the
 concepts, the bundles, the chunks pending, the tokens, capsa's memory, and the
 content's figure, which says how the data is protected — the host's way
 ([docs/hardening.md](../../docs/hardening.md)). Then the indexing a row a bundle
-and «Latency by tool» (`/stats`). Polled every 5 s while the tab is visible. One
+and «Latency by tool» (`/stats`); under them «Bytes by tool» (`/status`): the encoded bytes
+each tool answered over to-day and over the seven days it ends, a table of counts —
+never a text of an answer — and «No tool answered in the last seven days» where
+there is no line. Polled every 5 s while the tab is visible. One
 cause, one remedy: an «Issue:» line stands once, under the figure the cause
 belongs to, and names a setting or a command only where it can do it. With no embeddings provider the Search figure says
 «words only» and carries the Issue — the two settings, then `capsa index` — and

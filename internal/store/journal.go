@@ -24,6 +24,10 @@ const (
 // JournalPrunePage is one page of the retention's delete: the oldest rows.
 const JournalPrunePage = 1000
 
+// JournalFoldPage is one page of the ledger's fold: the journal's rows a fold sums into the ledger, the oldest
+// after the watermark first.
+const JournalFoldPage = 1000
+
 // JournalEntry is one call. TokenID is the token's row id and Actor its name as the audit log carries
 // them; Name is a tool's name, or on the API the method and the route's pattern with a space between.
 // Bundle is the slug the call names — what it sent as `bundle`, an argument or a `{slug}` of the path:
@@ -36,7 +40,9 @@ const JournalPrunePage = 1000
 // reads no concept. A row with a Target and no Targets — one written before the column, or by a route of the
 // API, which reads one concept per route — answers one Targets of a page. An identifier: kept only
 // when the slug is a slug and the path is one a concept may have, never a refused path's text. No other field
-// holds content: never a query, a body, another argument or a token's value.
+// holds content: never a query, a body, another argument or a token's value. Bytes is the encoded size of the
+// answer the call read — the JSON of a tool's result as it went out, a refusal's text for a refused call — a
+// count and never a text; 0 for a row of a route.
 type JournalEntry struct {
 	Seq     int64     `json:"seq"`
 	At      time.Time `json:"at"`
@@ -49,6 +55,20 @@ type JournalEntry struct {
 	Targets []string  `json:"targets,omitempty"`
 	Status  string    `json:"status"`
 	Ms      int       `json:"ms"`
+	Bytes   int       `json:"bytes"`
+}
+
+// AnswerRow is one row of the ledger of the answers' bytes: a day in UTC, a tool, a token's id and the slug
+// the calls named — empty when they named none — with their count and the sum of their answers' encoded bytes.
+// Counts alone, no text. AnswerLedger answers them for the days asked: the ledger's rows, and the journal's
+// rows the fold has not taken yet summed the same way, so the two are one snapshot.
+type AnswerRow struct {
+	Day     time.Time `json:"day"`
+	Tool    string    `json:"tool"`
+	TokenID string    `json:"token_id"`
+	Bundle  string    `json:"bundle"`
+	Calls   int64     `json:"calls"`
+	Bytes   int64     `json:"bytes"`
 }
 
 // JournalFilter narrows a page of the journal; a field left empty is no filter. Kind, TokenID and Bundle are the
