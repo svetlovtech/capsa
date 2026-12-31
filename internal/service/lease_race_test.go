@@ -212,9 +212,10 @@ func taskRow(bundleID, conceptPath, status, content string) *store.Concept {
 		Frontmatter: []byte(`{"type": "Task", "status": "` + status + `"}`), Body: content, Content: content, ContentHash: hash(content)}
 }
 
-// No write path changes a claimed task but its holder's. A put of the task by another token, a
-// Document put over it, a deprecation — refused with the holder named; the same content passes; the
-// holder's own put lands; a section edit is refused for the holder as well: the body is the task tools'.
+// No write path changes a claimed task but its holder's. A put of the task by another token and a
+// Document put over it are refused with the holder named; a deprecation is refused as a task's
+// outright, before any lease question; the same content passes; the holder's own put lands; a section
+// edit is refused for the holder as well: the body is the task tools'.
 func TestLeaseInvariantAHeldTaskIsWrittenByItsHolderOnly(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
@@ -241,7 +242,7 @@ func TestLeaseInvariantAHeldTaskIsWrittenByItsHolderOnly(t *testing.T) {
 	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, taskPathA, "---\ntype: Document\n---\nnot a task any more\n")
 	require.ErrorIs(t, err, store.ErrLeaseHeld)
 	_, err = svc.DeprecateConcept(t.Context(), rival, f.slug, taskPathA, "")
-	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	require.ErrorIs(t, err, errInvalidDeprecate, "a deprecation is refused as a task's, before any lease question")
 	// A section edit: the body is the task tools', for the holder too.
 	for _, tok := range []*store.Token{rival, holder} {
 		_, _, err = svc.EditConcept(t.Context(), tok, f.slug, taskPathA, &Edit{Section: "Work", Content: "x"})

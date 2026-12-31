@@ -186,8 +186,9 @@ func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bund
 }
 
 // decideConcept reads what a write meets — the concept it overwrites, nil for a new path — and judges
-// it: the type rule, the trust rule. It answers the concept to store, the row to
-// write and what the write met. What the caller read a moment ago (known, when knownNow) is the read.
+// it: the type rule, the trust rule, and the rank's — a task's file that carried the stored rank along
+// writes none, so the board's move stands. It answers the concept to store, the row to write and what
+// the write met. What the caller read a moment ago (known, when knownNow) is the read.
 func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, p string, c *okf.Concept, known *store.Concept, knownNow, keepGeneration bool) (next *okf.Concept, row, stored *store.Concept, err error) {
 	stored, err = s.metConcept(ctx, repo, b, p, known, knownNow)
 	if err != nil {
@@ -199,6 +200,9 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo stor
 	c, row, err = s.rowToWrite(tok, b, p, c, stored, keepGeneration)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if rankCarriedAlong(c, stored) {
+		row.Rank = nil
 	}
 	return c, row, stored, nil
 }
@@ -408,6 +412,11 @@ func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, 
 	c, err := s.GetConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, res, err
+	}
+	// A Task is never deprecated, by path either: its status is the task tools' to write, as the
+	// filter form says.
+	if c.Type == okf.TaskType {
+		return nil, res, fmt.Errorf("%w: a task's status is the task tools' to write", errInvalidDeprecate)
 	}
 	content, err := setFrontmatterKeys(c.Content, map[string]string{"status": "deprecated", "superseded_by": supersededBy})
 	if err != nil {
