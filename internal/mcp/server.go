@@ -444,10 +444,12 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups, ext []
 	// memory_start stands after it for a catalog that holds the memory group — its maps are that group's — and
 	// for every scope set that reads: its queue and its health are gated as the tools they carry, at the call.
 	if eff.has(groupMemory) {
-		skipped[startTool.Name] = scRead.name()
-		bounds.read(startTool)
-	} else {
-		addTool(&order, bounds, sdk, startTool, s.start)
+		if set&scRead == 0 {
+			skipped[startTool.Name] = scRead.name()
+			bounds.read(startTool)
+		} else {
+			addTool(&order, bounds, sdk, startTool, s.start)
+		}
 	}
 	return order, skipped, bounds
 }
