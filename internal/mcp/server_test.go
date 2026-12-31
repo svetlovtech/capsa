@@ -246,7 +246,7 @@ var bare = map[string]bool{
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
 	toolMemorySearch: true, toolMemoryContext: true, toolMemoryGet: true, toolFile: true, toolMemoryLinks: true, toolMemoryList: true, toolMemoryMap: true,
-	toolMemoryChanges: true, toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true, toolMemoryStart: true,
+	toolMemoryChanges: true, toolMemoryDigest: true, toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true, toolMemoryStart: true,
 }
 
 // A token sees exactly the tools its scopes allow, in the registration order, each
