@@ -233,6 +233,11 @@ func TestContextSchemaMirrorsTheSearch(t *testing.T) {
 	assert.NotEqual(t, search.Properties["limit"], pack.Properties["limit"], "the pack's limit is its own: the hits it holds")
 	delete(search.Properties, "limit")
 	delete(search.Properties, "fields")
+	// The listing's own two: the facets and several queries in one call are memory_search's, not the pack's.
+	assert.NotContains(t, pack.Properties, "facets")
+	assert.NotContains(t, pack.Properties, "queries")
+	delete(search.Properties, "facets")
+	delete(search.Properties, "queries")
 	for _, name := range []string{"limit", "passage_bytes", "hops", "inspect"} {
 		assert.Contains(t, pack.Properties, name)
 		delete(pack.Properties, name)
