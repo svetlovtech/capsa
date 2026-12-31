@@ -90,6 +90,43 @@ func AnswerLedger(t *testing.T, newStore factory) {
 		assert.Len(t, got, 6, "counted once")
 	})
 
+	t.Run("a call longer than the grace is folded from its end, never from its start", func(t *testing.T) {
+		fresh := newStore(t)
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		// A call that began three minutes ago and answered after two and a half: its row was written half a minute ago.
+		long := store.JournalEntry{At: now.Add(-3 * time.Minute), TokenID: "tok-1", Actor: "agent", Kind: store.JournalTool, Name: "memory_search",
+			Status: store.JournalAnswered, Ms: 150_000, Bytes: 4000}
+		// A call that began an hour ago and answered a minute ago.
+		old := store.JournalEntry{At: now.Add(-time.Hour), TokenID: "tok-1", Actor: "agent", Kind: store.JournalTool, Name: "memory_get",
+			Status: store.JournalAnswered, Ms: 59 * 60 * 1000, Bytes: 100}
+		require.NoError(t, fresh.Journal(ctx, old))
+		require.NoError(t, fresh.Journal(ctx, long))
+		n, err := fresh.FoldJournal(ctx, 1000, now)
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "the old call's row alone: the long call's, sequenced after it, was written less than the grace ago, and the page stops there")
+		got, err := fresh.AnswerLedger(ctx, now.Add(-24*time.Hour), "", "")
+		require.NoError(t, err)
+		require.Len(t, got, 2, "the long call's row is counted where it stands, in the tail")
+		n, err = fresh.FoldJournal(ctx, 1000, now.Add(31*time.Second))
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "written thirty-one seconds before that clock: past the grace")
+	})
+
+	t.Run("a key answers one row: what a fold took and what it left under one key are summed", func(t *testing.T) {
+		fresh := newStore(t)
+		key := time.Date(2026, 12, 11, 19, 0, 0, 0, time.UTC)
+		for _, bytes := range []int{2500, 3100} {
+			require.NoError(t, fresh.Journal(ctx, store.JournalEntry{At: key, TokenID: "tok-1", Actor: "agent", Kind: store.JournalTool, Name: "memory_get",
+				Bundle: "notes", Status: store.JournalAnswered, Ms: 3, Bytes: bytes}))
+		}
+		n, err := fresh.FoldJournal(ctx, 1, key.Add(time.Hour))
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "a page of one takes the first row alone")
+		got, err := fresh.AnswerLedger(ctx, key, "", "")
+		require.NoError(t, err)
+		assert.Equal(t, []store.AnswerRow{{Day: key.Truncate(24 * time.Hour), Tool: "memory_get", TokenID: "tok-1", Bundle: "notes", Calls: 2, Bytes: 5600}}, got)
+	})
+
 	t.Run("the window starts at a day, and a token and a bundle narrow it", func(t *testing.T) {
 		got, err := r.AnswerLedger(ctx, next, "", "")
 		require.NoError(t, err)

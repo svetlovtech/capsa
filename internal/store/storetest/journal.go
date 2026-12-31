@@ -93,7 +93,7 @@ func Journal(t *testing.T, newStore factory) {
 		keyed := store.JournalEntry{At: older.Add(time.Second), TokenID: "tok-2", Actor: "agent", Kind: store.JournalTool, Name: "memory_get",
 			Bundle: "ops", Target: "ops/gone", Status: store.JournalIsError, Ms: 1}
 		require.NoError(t, r.Journal(ctx, keyed))
-		// A journal never folded keeps every row: nothing is deleted before the ledger has counted it.
+		// A journal never folded keeps every row a tool wrote: nothing is deleted before the ledger has counted it.
 		n, err := r.PruneJournal(ctx, at.Add(-time.Hour), 100)
 		require.NoError(t, err)
 		assert.Zero(t, n, "nothing is folded yet")
@@ -111,6 +111,30 @@ func Journal(t *testing.T, newStore factory) {
 		n, err = r.PruneJournal(ctx, at.Add(time.Hour), 1)
 		require.NoError(t, err)
 		assert.Equal(t, 1, n, "a page is bounded")
+	})
+
+	t.Run("a route's row is deleted by its age alone, a journal never folded as one folded", func(t *testing.T) {
+		fresh := newStore(t)
+		stale := at.Add(-72 * time.Hour)
+		route := store.JournalEntry{At: stale, TokenID: "tok-2", Actor: "admin:ops", Kind: store.JournalAPI, Name: "GET /api/admin/status", Status: "200", Ms: 1}
+		tool := store.JournalEntry{At: stale, TokenID: "tok-1", Actor: "agent", Kind: store.JournalTool, Name: "memory_get", Status: store.JournalAnswered, Ms: 1}
+		require.NoError(t, fresh.Journal(ctx, route))
+		require.NoError(t, fresh.Journal(ctx, tool))
+		n, err := fresh.PruneJournal(ctx, stale.Add(time.Hour), 100)
+		require.NoError(t, err)
+		assert.Equal(t, 1, n, "the route's row goes, the tool's waits for a fold")
+		rows, _, _, err := fresh.JournalPage(ctx, 0, 10, "", "", "")
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, "memory_get", rows[0].Name)
+		folded, err := fresh.FoldJournal(ctx, 1000, time.Now())
+		require.NoError(t, err)
+		assert.Equal(t, 1, folded)
+		// A route's row written after the watermark goes by its age all the same: the watermark is a tool's rows'.
+		require.NoError(t, fresh.Journal(ctx, route))
+		n, err = fresh.PruneJournal(ctx, stale.Add(time.Hour), 100)
+		require.NoError(t, err)
+		assert.Equal(t, 2, n, "the tool's row under the watermark and the route's after it")
 	})
 
 	t.Run("a kind that is not one of the two is refused", func(t *testing.T) {

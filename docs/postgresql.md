@@ -1626,9 +1626,9 @@ of a page: the page makes the list of the one key, and writes nothing.
 | `Journal` | `INSERT INTO journal …` | none |
 | `JournalPage` | `WHERE seq > $1`, the kind, the token and the bundle when named, `ORDER BY seq LIMIT $n`, and the head's `seq`, in one statement | `journal_pkey`; `journal_of_token`, `journal_of_bundle` under a filter |
 | `JournalPageIn` | `JournalPage`'s statement under a `JournalFilter`: the three filters, and a session's — a row is kept by the account's own calls (`token_id` in its sessions and in its tokens) or by the base it names among the bases it owns | the same indexes |
-| `FoldJournal` | one transaction: the page — the rows a tool wrote after the watermark, the oldest first, at most `$1`, none younger than the grace of a minute; the counter `journal:` moved by a compare-and-set; the ledger grown | `journal_pkey`; `counters_pkey` |
-| `AnswerLedger` | the ledger's rows of the days from `$1` and the journal's rows a tool wrote after the watermark, summed as a fold sums a page, in one statement; a token and a bundle narrow both | `answer_ledger_pkey`; `journal_pkey` |
-| `PruneJournal` | `DELETE … WHERE seq IN (SELECT seq … WHERE at < $1 AND seq <= $2 ORDER BY at LIMIT $3)` — `$2` the fold's watermark: the folded rows alone, and a journal never folded deletes none | `journal_by_at` |
+| `FoldJournal` | one transaction: the page — the rows a tool wrote after the watermark, the oldest first, at most `$1`, none written less than the grace of a minute ago; the counter `journal:` moved by a compare-and-set; the ledger grown | `journal_pkey`; `counters_pkey` |
+| `AnswerLedger` | the ledger's rows of the days from `$2` — the day is `since`'s in UTC, whatever the session's zone — and the journal's rows a tool wrote after the watermark, summed as a fold sums a page, in one statement, and the two summed again by the key: a key answers one row; a token and a bundle narrow both | `answer_ledger_pkey`; `journal_pkey` |
+| `PruneJournal` | `DELETE … WHERE seq IN (SELECT seq … WHERE at < $1 AND (kind <> 'tool' OR seq <= $2) ORDER BY at LIMIT $3)` — `$2` the fold's watermark: a tool's folded rows and every route's row by its age; a journal never folded deletes the route's rows alone (`kind <> 'tool'`) | `journal_by_at` |
 
 The row is written after the call's work is done, outside the call's own
 transaction, on a wait of two seconds: a store that is slow or refuses takes
@@ -1649,17 +1649,22 @@ slug the call named — empty when it named none — with the calls and the byte
 of their answers. Counts alone: no text is kept, the table is in no feed and
 grows no counter. The worker's `fold-journal` pass folds the journal as it
 folds the query log: `FoldJournal` takes a page — at most a thousand rows a
-tool wrote after the watermark, the oldest first, none younger than the grace
-of a minute — grows the ledger and moves the watermark, the counter
+tool wrote after the watermark, the oldest first, none written less than
+the grace of a minute ago — written is the call's end, its `at` and `ms`,
+never its start, so a call longer than the grace is not foldable before its
+row commits — grows the ledger and moves the watermark, the counter
 `journal:`, by a compare-and-set, in one transaction; a page sent again lands
 once. A route's row carries no bytes and is never a fold's. The pass runs
-before `prune-journal`, and the retention deletes the folded rows alone — a
+before `prune-journal`, and the retention deletes a tool's folded rows — a
 row at or under the watermark — so none is deleted before a fold has counted
-it. `AnswerLedger` reads the ledger's rows of the days asked and the journal's
-unfolded rows in one statement, so the two are one snapshot. It answers
-`memory_health` with no bundle (`bytes`, `more_tools`) and the `answer_bytes`
-of `GET /api/admin/status`: the calls and the bytes by tool over to-day and
-over the seven days it ends — what the agents are answered, counted while no
+it; a route's row is no fold's and goes by its age, a journal never folded as
+one folded. `AnswerLedger` reads the ledger's rows of the days asked and the
+journal's unfolded rows in one statement, so the two are one snapshot, and
+answers a key in one row — the day, the tool, the token and the bundle summed
+once. It answers `memory_health` with no bundle (`bytes`, `more_tools` — at
+most eight lines, the greatest week first, fitted to the byte budget) and the
+`answer_bytes` of `GET /api/admin/status` (every tool): the calls and the bytes
+by tool over to-day and over the seven days it ends — what the agents are answered, counted while no
 row of the journal stands to be counted.
 
 ## 8. The users

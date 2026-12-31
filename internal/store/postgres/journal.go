@@ -150,9 +150,10 @@ func keysOf(text string) ([]string, error) {
 	return keys, nil
 }
 
-// PruneJournal deletes up to limit rows older than before, the oldest first, and answers how many it took — the
-// folded rows alone: a row up to the ledger's watermark is a row a fold counted, so none is deleted before the
-// fold has counted it, and a journal never folded keeps every row (answer_ledger.go).
+// PruneJournal deletes up to limit rows older than before, the oldest first, and answers how many it took. A
+// tool's row is deleted under the ledger's watermark alone: a row up to it is a row a fold counted, so none is
+// deleted before the fold has counted it, and a journal never folded keeps every row a tool wrote. A route's row is
+// no fold's — it carries no bytes — and its age alone deletes it (answer_ledger.go).
 func (s *Store) PruneJournal(ctx context.Context, before time.Time, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
@@ -160,13 +161,18 @@ func (s *Store) PruneJournal(ctx context.Context, before time.Time, limit int) (
 	var gone int64
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		wm, _, folded, err := ledgerWatermark(ctx, tx)
-		if err != nil || !folded {
+		if err != nil {
 			return err
 		}
 		// The watermark stands for counted rows alone: a fold moves it in the transaction that grows the ledger, so a
 		// row at or under it is counted, whatever a fold that lands after this read does to the rows after it.
-		deleted, err := tx.ExecContext(ctx, `DELETE FROM journal WHERE seq IN (
-			SELECT seq FROM journal WHERE at < $1 AND seq <= $2 ORDER BY at LIMIT $3)`, before.UTC(), wm, limit)
+		under, args := `kind <> 'tool'`, []any{before.UTC()}
+		if folded {
+			under, args = `(kind <> 'tool' OR seq <= $2)`, append(args, wm)
+		}
+		args = append(args, limit)
+		deleted, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM journal WHERE seq IN (
+			SELECT seq FROM journal WHERE at < $1 AND %s ORDER BY at LIMIT $%d)`, under, len(args)), args...)
 		if err != nil {
 			return mapErr(err)
 		}

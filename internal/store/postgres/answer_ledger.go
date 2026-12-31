@@ -16,8 +16,9 @@ import (
 // journal: the sums are kept in the ledger instead — a row a day, a tool, a token's id and the slug the call named —
 // and a watermark, the seq of the last row a fold took. The fold is the query log's: a page of rows after the
 // watermark goes into the ledger in one transaction, the watermark moved by a compare-and-set, so a page sent
-// again — or sent by two callers at once — lands once. The retention deletes the folded rows alone: a row is never
-// deleted before a fold has counted it, and a journal never folded keeps every row. The day is the row's, in UTC.
+// again — or sent by two callers at once — lands once. The retention deletes the folded rows alone: a tool's row is
+// never deleted before a fold has counted it, and a journal never folded keeps every row a tool wrote; a route's row
+// is no fold's, and its age alone deletes it. The day is the row's, in UTC.
 
 // journalLedgerCounter is the name of the fold's watermark among the counters.
 const journalLedgerCounter = "journal:"
@@ -26,8 +27,16 @@ const journalLedgerCounter = "journal:"
 type callRow struct {
 	seq                   int64
 	at                    time.Time
+	ms                    int
 	tool, tokenID, bundle string
 	bytes                 int64
+}
+
+// written is when the row was made: the call's end — the row is written as the call answers — and the grace is
+// counted from it, never from the call's start. A call longer than the grace would else be foldable before its row
+// committed, and a fold that took a row sequenced after it would pass it by for good.
+func (r callRow) written() time.Time {
+	return r.at.Add(time.Duration(r.ms) * time.Millisecond)
 }
 
 // ledgerWatermark reads the fold's watermark: the seq of the last row a fold took, and whether a fold ever landed.
@@ -43,10 +52,10 @@ func ledgerWatermark(ctx context.Context, tx *sql.Tx) (seq int64, value float64,
 }
 
 // ledgerPage reads the page a fold takes: the rows a tool wrote after the watermark, the oldest first, at most
-// limit, and keeps what one fold may take of them — the rows up to the first younger than the grace. A route's row
-// is never a fold's: it carries no bytes, and the page passes it by.
+// limit, and keeps what one fold may take of them — the rows up to the first written less than the grace ago. A
+// route's row is never a fold's: it carries no bytes, and the page passes it by.
 func ledgerPage(ctx context.Context, tx *sql.Tx, limit int, wm int64, folded bool, now time.Time) ([]callRow, error) {
-	q := `SELECT seq, at, name, token_id, COALESCE(bundle, ''), bytes FROM journal WHERE kind = 'tool'`
+	q := `SELECT seq, at, ms, name, token_id, COALESCE(bundle, ''), bytes FROM journal WHERE kind = 'tool'`
 	var args []any
 	if folded {
 		q += ` AND seq > $1`
@@ -61,7 +70,7 @@ func ledgerPage(ctx context.Context, tx *sql.Tx, limit int, wm int64, folded boo
 	var page []callRow
 	for rows.Next() {
 		var r callRow
-		if err := rows.Scan(&r.seq, &r.at, &r.tool, &r.tokenID, &r.bundle, &r.bytes); err != nil {
+		if err := rows.Scan(&r.seq, &r.at, &r.ms, &r.tool, &r.tokenID, &r.bundle, &r.bytes); err != nil {
 			return nil, mapErr(err)
 		}
 		r.at = utc(r.at)
@@ -71,7 +80,8 @@ func ledgerPage(ctx context.Context, tx *sql.Tx, limit int, wm int64, folded boo
 		return nil, mapErr(err)
 	}
 	n := 0
-	for n < len(page) && !page[n].at.After(now.Add(-foldGrace)) {
+	cutoff, n := now.Add(-foldGrace), 0
+	for n < len(page) && !page[n].written().After(cutoff) {
 		n++
 	}
 	return page[:n], nil
@@ -80,7 +90,8 @@ func ledgerPage(ctx context.Context, tx *sql.Tx, limit int, wm int64, folded boo
 // FoldJournal sums at most limit rows of the journal into the ledger and answers how many it took. One transaction:
 // the page, the watermark moved by a compare-and-set, the ledger grown. The watermark moves only from the value the
 // page was read after, so a refused repeat answers 0 and no error, and nothing of it is written. An empty page
-// writes nothing. now is the caller's clock; ahead of the server's it only delays the fold, never loses a row.
+// writes nothing. now is the caller's clock; ahead of the server's it only delays the fold, never loses a row. The
+// grace is counted from when a row was written (callRow.written), and a write commits within its own timeout.
 func (s *Store) FoldJournal(ctx context.Context, limit int, now time.Time) (int, error) { //nolint:dupl // the query log's fold's shape by design: a page, the watermark by a compare-and-set, the growth — over the journal and its own ledger, with the grace of their own
 	if limit <= 0 {
 		return 0, nil
@@ -172,19 +183,23 @@ func growAnswerLedger(ctx context.Context, tx *sql.Tx, page []callRow) error {
 
 // answerLedgerSQL reads the ledger and the journal's unfolded rows in one statement, so the two are one snapshot:
 // the tail is every row a tool wrote after the watermark, summed as the fold sums a page; the ledger's rows are the
-// days asked. A token and a bundle narrow both, an empty one narrowing nothing.
-const answerLedgerSQL = `WITH tail AS (
-	SELECT (at AT TIME ZONE 'UTC')::date AS day, name AS tool, token_id, COALESCE(bundle, '') AS bundle,
-		count(*)::bigint AS calls, sum(bytes)::bigint AS bytes
-	FROM journal
-	WHERE seq > COALESCE((SELECT value::bigint FROM counters WHERE name = $1), 0) AND kind = 'tool' AND at >= $2
-		AND ($3::text = '' OR token_id = $3) AND ($4::text = '' OR COALESCE(bundle, '') = $4)
-	GROUP BY 1, 2, 3, 4
-)
-SELECT day, tool, token_id, bundle, calls, bytes FROM answer_ledger
-WHERE day >= $2::date AND ($3::text = '' OR token_id = $3) AND ($4::text = '' OR bundle = $4)
-UNION ALL
-SELECT day, tool, token_id, bundle, calls, bytes FROM tail`
+// days asked. The two are summed by the key — a row of the ledger and a row of the tail under one key, as a fold
+// that took a page of the key's rows leaves — so a key answers one row. The first day is since's in UTC, whatever
+// the session's zone: a timestamptz cast to a date is cut at the session's midnight. A token and a bundle narrow
+// both, an empty one narrowing nothing.
+const answerLedgerSQL = `SELECT day, tool, token_id, bundle, sum(calls)::bigint AS calls, sum(bytes)::bigint AS bytes FROM (
+	SELECT day, tool, token_id, bundle, calls, bytes FROM answer_ledger
+	WHERE day >= ($2::timestamptz AT TIME ZONE 'UTC')::date AND ($3::text = '' OR token_id = $3) AND ($4::text = '' OR bundle = $4)
+	UNION ALL
+	SELECT day, tool, token_id, bundle, calls, bytes FROM (
+		SELECT (at AT TIME ZONE 'UTC')::date AS day, name AS tool, token_id, COALESCE(bundle, '') AS bundle,
+			count(*)::bigint AS calls, sum(bytes)::bigint AS bytes
+		FROM journal
+		WHERE seq > COALESCE((SELECT value::bigint FROM counters WHERE name = $1), 0) AND kind = 'tool' AND at >= $2
+			AND ($3::text = '' OR token_id = $3) AND ($4::text = '' OR COALESCE(bundle, '') = $4)
+		GROUP BY 1, 2, 3, 4
+	) AS tail
+) AS rows GROUP BY day, tool, token_id, bundle`
 
 // AnswerLedger is the ledger of the answers' bytes for the days from since — a row a day, a tool, a token and a
 // bundle: the calls and their encoded bytes, the journal's unfolded rows summed with the ledger's own. Narrowed to
