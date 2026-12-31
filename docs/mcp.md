@@ -157,17 +157,17 @@ Then the two met at their merge, `memory_diff` beside the `items` of `memory_edi
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
 | `all` | `read` | 16 | 47 269 | 47 269 |
-| `all` | `write` | 27 | 72 409 | 72 409 |
-| `all` | `all` | 27 | 72 409 | 72 409 |
+| `all` | `write` | 27 | 73 646 | 73 646 |
+| `all` | `all` | 27 | 73 646 | 73 646 |
 | `memory` | `read` | 13 | 36 583 | 36 583 |
-| `memory` | `write` | 20 | 54 181 | 54 181 |
-| `memory` | `all` | 20 | 54 181 | 54 181 |
+| `memory` | `write` | 20 | 55 418 | 55 418 |
+| `memory` | `all` | 20 | 55 418 | 55 418 |
 | `memory+lint` | `read` | 15 | 44 345 | 44 345 |
-| `memory+lint` | `write` | 22 | 61 943 | 61 943 |
-| `memory+lint` | `all` | 22 | 61 943 | 61 943 |
+| `memory+lint` | `write` | 22 | 63 180 | 63 180 |
+| `memory+lint` | `all` | 22 | 63 180 | 63 180 |
 | `memory+tasks` | `read` | 14 | 39 507 | 39 507 |
-| `memory+tasks` | `write` | 25 | 64 647 | 64 647 |
-| `memory+tasks` | `all` | 25 | 64 647 | 64 647 |
+| `memory+tasks` | `write` | 25 | 65 884 | 65 884 |
+| `memory+tasks` | `all` | 25 | 65 884 | 65 884 |
 | `core` | `read` | 4 | 16 954 | 16 954 |
 | `core` | `write` | 6 | 26 086 | 26 086 |
 | `core` | `all` | 6 | 26 086 | 26 086 |
