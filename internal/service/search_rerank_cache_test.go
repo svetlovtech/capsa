@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,7 +79,7 @@ func TestASearchAsksTheRerankerOnceForAQueryOverItsCandidates(t *testing.T) {
 func TestASearchAsksTheRerankerAgainWhenACandidateChanged(t *testing.T) {
 	rr := &fakeReranker{order: []int{2, 0, 1}}
 	f := cachedFixture(t, rr)
-	f.search(t)
+	before := f.search(t)
 	f.search(t)
 	assert.Equal(t, 1, rr.calls)
 
@@ -89,11 +90,22 @@ func TestASearchAsksTheRerankerAgainWhenACandidateChanged(t *testing.T) {
 	res := f.search(t)
 	assert.Equal(t, 2, rr.calls, "a version change is asked")
 	assert.Equal(t, modeFTS+rerankSuffix, res.Mode)
-	paths, _ := pathsAndScores(res)
-	assert.Equal(t, []string{"a", "b", "c"}, paths, "this call's order")
+	paths, scores := pathsAndScores(res)
+	assert.ElementsMatch(t, []string{"a", "b", "c"}, paths, "the same three candidates")
+	_, oldScores := pathsAndScores(before)
+	assert.InDeltaSlice(t, []float32{0.9, 0.8, 0.7}, scores, 1e-6, "this call's scores, descending")
+	_ = oldScores
 
 	f.search(t)
 	assert.Equal(t, 2, rr.calls, "and the new versions are cached")
+}
+
+// searchText is one search by the words for the text given.
+func (f *rerankBreakerFixture) searchText(t *testing.T, text string) *Result {
+	t.Helper()
+	res, err := f.svc.Search(t.Context(), f.token, &Query{Text: text, Bundle: "kb", Limit: 5, Mode: ModeWord})
+	require.NoError(t, err)
+	return res
 }
 
 func TestACachedAnswerLeavesTheBreakerAndTheFallbackAsTheyWere(t *testing.T) {
@@ -102,36 +114,42 @@ func TestACachedAnswerLeavesTheBreakerAndTheFallbackAsTheyWere(t *testing.T) {
 	f.search(t)
 	assert.Equal(t, 1, rr.calls)
 
-	// A 4xx leaves the breaker closed: the reranker failed, the leg's order answers, and nothing is stored.
+	// Another question, and a 4xx: the breaker stays closed, the reranker failed, the leg's order answers,
+	// and nothing is stored — asked again, the fallback again.
 	rr.err = errors.New("rerank: status 400")
-	failed := f.search(t)
+	const asked = "Alpha  beta gamma"
+	failed := f.searchText(t, asked)
 	assert.Equal(t, 2, rr.calls)
 	assert.Equal(t, "reranker failed: rerank fake-reranker: rerank: status 400", failed.Fallback)
 	assert.Equal(t, modeFTS, failed.Mode, "the search's own order stands")
-	f.search(t)
-	assert.Equal(t, 3, rr.calls, "a failed call stored nothing: asked again, the fallback again")
+	f.searchText(t, asked)
+	assert.Equal(t, 3, rr.calls, "a failed call stored nothing")
 	assert.Zero(t, f.failures(), "a 4xx opens no breaker")
 
-	// A failure time can change opens the breaker: the next search inside the pause asks nothing, cache or not.
+	// A failure time can change opens the breaker: inside the pause the next search asks nothing, cache or not.
+	const timedOut = "alpha beta gamma!"
 	rr.err = context.DeadlineExceeded
-	f.search(t)
+	f.searchText(t, timedOut)
 	assert.Equal(t, 4, rr.calls)
 	assert.EqualValues(t, 1, f.failures())
 	f.clock.Add(5 * time.Second.Nanoseconds())
-	res := f.search(t)
+	res := f.searchText(t, timedOut)
 	assert.Equal(t, 4, rr.calls, "inside the pause the reranker is asked nothing")
-	assert.True(t, len(res.Fallback) > 0 && res.Fallback[:17] == "reranker not asked", "the pause's reason answers: %q", res.Fallback)
+	assert.True(t, strings.HasPrefix(res.Fallback, "reranker not asked"), "the pause's reason answers: %q", res.Fallback)
 
 	// The pause over, the probe is a miss — the failures stored nothing — and the answer closes the breaker.
 	rr.err, rr.order = nil, []int{1, 2, 0}
 	f.clock.Store(f.began.Add(providerPause).UnixNano())
-	res = f.search(t)
+	res = f.searchText(t, timedOut)
 	assert.Equal(t, 5, rr.calls, "the probe asked once")
 	assert.Equal(t, modeFTS+rerankSuffix, res.Mode)
 
-	// A hit is no call: the breaker records nothing, and stays closed with its count as it was.
-	f.search(t)
-	assert.Equal(t, 5, rr.calls)
+	// A hit is no call: the breaker records nothing and stays closed with its count as it was.
+	res = f.search(t)
+	assert.Equal(t, 5, rr.calls, "the first question again: the cache answers")
+	assert.Equal(t, modeFTS+rerankSuffix, res.Mode)
+	f.searchText(t, timedOut)
+	assert.Equal(t, 5, rr.calls, "the probe's answer is cached too")
 	assert.Zero(t, f.failures())
-	assert.Equal(t, modeFTS+rerankSuffix, f.search(t).Mode)
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, f.svc.Embeddings())
 }

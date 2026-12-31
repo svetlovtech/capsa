@@ -103,7 +103,9 @@ func TestRerankCacheForgetsAnEntryPastItsSpan(t *testing.T) {
 func TestRerankCacheKeepsTheBound(t *testing.T) {
 	c, _ := cacheFixture(t)
 	hit := cacheCandidates()[:1]
-	key := func(i int) [32]byte { return rerankKey("rerank:m", "query", append(append([]store.Hit{}, hit...), store.Hit{Path: "p", Ord: i})) }
+	key := func(i int) [32]byte {
+		return rerankKey("rerank:m", "query", append(append([]store.Hit{}, hit...), store.Hit{Path: "p", Ord: i}))
+	}
 	for i := range rerankCacheEntries {
 		c.put(key(i), []rerank.Score{{Index: 0, Value: 0.9}})
 	}

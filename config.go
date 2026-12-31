@@ -313,7 +313,7 @@ type Config struct {
 	// RerankCacheTTL is how long the reranker's scores of a query over its candidates are answered again
 	// without a call (CAPSA_RERANK_CACHE_MIN; 60 minutes by default, 0: no cache). The key carries the
 	// candidates' versions, so a write is never answered from the cache.
-	RerankCacheTTL  time.Duration
+	RerankCacheTTL time.Duration
 	// RerankCandidates is how many concepts the reranker sees, the best chunk of each (0 = 20).
 	RerankCandidates int
 	// ConnectionPage is the most changes one pass of a connection reads from its provider (0 = 100; 1 to 1000).

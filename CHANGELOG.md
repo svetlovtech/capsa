@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 ### Added
+- **service** — the reranker's cache: a query is asked of a configured reranker once while its candidates' versions stand — the same question again gets the same scores with no call, the slowest paid stage of a search gone on a repeat (the measure of 2026-12-30: 2 per cent of the turns repeat an earlier call). The key is a digest of the reranker's name, the query and the ordered candidates; 4,096 answers at most; `CAPSA_RERANK_CACHE_MIN` (60 by default, `0` off) is the span. The breaker, the fallback and the floor are as they were.
 - **embed** — `CAPSA_EMBEDDINGS_RECIPE=v3`: the concept's description between the title and the chunk's text (`title: … | description: … | text: …`), an opt-in — the default stays `v2`. The recipe is part of a vector's identity (`<model>@v3`): a switch leaves every vector of another recipe pending and unranked until `capsa index` makes it again, and `capsa stats` answers `vector_identities`, the chunks that carry a vector by the identity recorded on them.
 - **adminui** — the API page carries its groups as a contents: a group a link with its count of routes, and each group's title is the anchor — sixteen groups and 135 routes were one scroll with no way to the sixth.
 - **adminui** — the console's loading copy is in one voice: every screen says «Reading …» (eighty-six said «Loading …»).

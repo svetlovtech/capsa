@@ -94,7 +94,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FTS_K1", "CAPSA_FTS_B", "CAPSA_VECTOR_HALF", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_S3_BUCKET", "CAPSA_S3_ENDPOINT", "CAPSA_S3_REGION", "CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envTrashDays, envVersionsKeep,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
-	"CAPSA_RERANK_CANDIDATES", "CAPSA_CONNECTION_PAGE", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
+	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_CACHE_MIN", "CAPSA_CONNECTION_PAGE", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
 
 // The release check is on until it is turned off; on and off are the only words it takes.
 func TestUpdateCheckConfig(t *testing.T) {
@@ -812,6 +812,33 @@ func TestEmbeddingsTimeoutConfig(t *testing.T) {
 }
 
 // The reranker's switch is read per mode — on for the words, off for the vectors — and only while an
+// The reranker's cache stands for an hour by default; 0 turns it off, another count names the minutes, and a
+// negative one or a word refuses the load — read without a reranker too, as the bound of a call is.
+func TestRerankCacheSpanConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 60*time.Minute, cfg.RerankCacheTTL, "the default")
+
+	for value, want := range map[string]time.Duration{" 0 ": 0, "5": 5 * time.Minute, "43200": 30 * 24 * time.Hour} {
+		t.Setenv("CAPSA_RERANK_CACHE_MIN", value)
+		cfg, err = LoadConfig("")
+		require.NoError(t, err)
+		assert.Equal(t, want, cfg.RerankCacheTTL, "%q", value)
+	}
+	for value, want := range map[string]string{"-1": "CAPSA_RERANK_CACHE_MIN must be 0 or more, got -1",
+		"x": "CAPSA_RERANK_CACHE_MIN must be an integer", "43201": "CAPSA_RERANK_CACHE_MIN must be at most 43200, got 43201"} {
+		assert.Contains(t, refusal(t, map[string]string{"CAPSA_RERANK_CACHE_MIN": value}), want, "%q", value)
+	}
+
+	// A Config built by hand carries no cache, and a negative span is a mistake, as a negative timeout is.
+	hand := Config{DatabaseURL: urlLocalDatabase}
+	require.NoError(t, hand.Validate())
+	assert.Zero(t, hand.RerankCacheTTL)
+	hand.RerankCacheTTL = -time.Minute
+	assert.ErrorContains(t, hand.Validate(), "CAPSA_RERANK_CACHE_MIN must be 0 or more")
+}
+
 // endpoint is set; the bound of a call is read always, as the embeddings' is.
 func TestRerankSwitchesAndTimeoutConfig(t *testing.T) {
 	withDatabase(t)
