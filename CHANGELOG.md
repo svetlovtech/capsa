@@ -2,6 +2,7 @@
 
 ### Added
 
+- **mcp** — `task_claim` with `next: true` answers `queue_left`: how many tasks are ready under the prefix after the one taken, by the board's order — `0` when it was the last, absent when no task is taken and on a claim by path — so an agent skips `task_list` before the next claim. The count is the queue's own rule, a read after the claim.
 - **mcp** — `task_update` closes a task with its last note in one call: `note` with `action: complete` or `fail` is written as `task_note` writes it — under the claim, a row of its own — and the transition follows, its own row; the answer carries `note.id` and the status. With another action the note is invalid. The measure it stands on (2026-12-30, 237 sessions over seventeen days): the tasks' bookkeeping is 30 per cent of the calls of capsa — claim 305, note 172, update 164, list 71 — and note and update were two calls where 59 turns already joined them in one.
 
 ## [0.13.0] - 2026-12-30
