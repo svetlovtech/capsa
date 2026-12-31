@@ -80,6 +80,16 @@ var digestTool = &gomcp.Tool{
 	InputSchema: json.RawMessage(digestSchema),
 }
 
+// diffTool is memory_diff: the sections two versions of a concept differ by — added, removed, changed,
+// each with its text as it stood — one read where a client would read both versions whole.
+var diffTool = &gomcp.Tool{
+	Name:        "memory_diff",
+	Title:       "What two versions differ by",
+	Description: "To see what changed in a concept without reading both versions: memory_diff names the sections that differ — added, removed, changed — with their text. A renamed heading is a removed and an added section.",
+	Annotations: &readOnly,
+	InputSchema: json.RawMessage(diffSchema),
+}
+
 // A host may auto-approve a read; it asks before a write. The two write hints are meaningful only
 // when readOnlyHint is false, so the reads carry none: the catalog pays for every byte.
 var (

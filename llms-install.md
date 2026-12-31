@@ -77,15 +77,16 @@ It becomes bundle `kb`, stored in the database. `pending_chunks` reaches 0 once 
 ## The tools
 
 - `memory_search` (`read`): finds by meaning or words; a listing.
-- `memory_context` (`read`): hits, passages; neighbours when asked.
+- `memory_context` (`read`): hits and passages.
 - `memory_read` (`read`): each document's nearest passage.
-- `memory_get` (`read`): a concept, `outline`, `paths`, `sections`, `frontmatter`, `keys`; `inspect` uncounted.
-- `memory_file` (`read`): a stored file's facts and text.
+- `memory_get` (`read`): a concept, `outline`, `paths`, `sections`, `frontmatter`, `keys`.
+- `memory_file` (`read`): a stored file's text.
 - `memory_links` (`read`): a concept's links, both ways.
 - `memory_list` (`read`): lists bundle concepts.
 - `memory_map` (`read`): bundle folders.
 - `memory_changes` (`read`): every write's feed.
 - `memory_digest` (`read`): changes sized.
+- `memory_diff` (`read`): two versions' difference.
 - `memory_health` (`read`): bundle hygiene.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.
 - `task_list` (`read`): lists a bundle's tasks.

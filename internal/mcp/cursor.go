@@ -69,6 +69,12 @@ type cursor struct {
 	Direction string `json:"d,omitempty"`
 	Kind      string `json:"k,omitempty"`
 	LinkOut   bool   `json:"x,omitempty"`
+	// A difference's page (memory_diff; Listing is "diff"): Concept names the concept by After, Of binds the
+	// cursor to the versions as they were asked, Ord is the count of sections the pages before it answered,
+	// and DiffFrom and DiffTo are the two versions the difference was made for, resolved — to: 0 is the
+	// version the concept stood at the first page, and a page that goes on answers that pair.
+	DiffFrom int `json:"df,omitempty"`
+	DiffTo   int `json:"dt,omitempty"`
 }
 
 // whereOf digests a listing's where — the keys sorted, as JSON writes a map —
