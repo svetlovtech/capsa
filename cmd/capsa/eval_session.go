@@ -45,12 +45,12 @@ func newEvalSessionCmd(c *cli) *cobra.Command {
 					return err
 				}
 				// The document of a run with a call in error is answered too: it names the call.
-				if writeErr := answerSession(cmd, p, out); writeErr != nil {
+				if writeErr := answerSession(p, out); writeErr != nil {
 					return writeErr
 				}
 				return fmt.Errorf("eval session: %w", err)
 			}
-			return answerSession(cmd, p, out)
+			return answerSession(p, out)
 		},
 	}
 	f := cmd.Flags()
@@ -84,17 +84,25 @@ func compareSessionsCommand(cmd *cobra.Command, before, after string, asJSON boo
 }
 
 // answerSession prints the document and, with -o, writes it to the file.
-func answerSession(cmd *cobra.Command, p *eval.SessionProfile, out string) error {
+func answerSession(p *eval.SessionProfile, out string) error {
 	if out != "" {
 		raw, err := json.MarshalIndent(p, "", "  ")
 		if err != nil {
 			return fmt.Errorf("eval session: write the document: %w", err)
 		}
-		if err := os.WriteFile(out, append(raw, '\n'), 0o644); err != nil {
+		if err := writeSession(out, append(raw, '\n')); err != nil {
 			return fmt.Errorf("eval session: write the document: %w", err)
 		}
 	}
 	printJSON(p)
+	return nil
+}
+
+// writeSession writes the document to its file.
+func writeSession(path string, raw []byte) error {
+	if err := os.WriteFile(path, raw, 0o644); err != nil { //nolint:gosec // a measurement: the names of tools and counts, nothing private
+		return fmt.Errorf("%s: %w", path, err)
+	}
 	return nil
 }
 
@@ -125,7 +133,7 @@ func (c *cli) runSession(cmd *cobra.Command, slug, profile string) (*eval.Sessio
 	}
 	if name == eval.ProfileCurator {
 		if err := eval.ResetSessionTask(ctx, svc, tok, slug); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("eval session: %w", err)
 		}
 	}
 	client, err := newSessionClient(c, svc, tok)
@@ -133,9 +141,13 @@ func (c *cli) runSession(cmd *cobra.Command, slug, profile string) (*eval.Sessio
 		return nil, fmt.Errorf("eval session: %w", err)
 	}
 	defer func() { _ = client.Close() }()
-	return eval.RunSession(ctx, client, eval.SessionOptions{
+	p, err := eval.RunSession(ctx, client, &eval.SessionOptions{
 		Profile: name, Slug: slug, Version: buildVersion(), Commit: buildCommit(), Configuration: recordedConfiguration(&c.cfg),
 	}, time.Now())
+	if err != nil && !errors.Is(err, eval.ErrSessionCallFailed) {
+		return nil, fmt.Errorf("eval session: %w", err)
+	}
+	return p, fmt.Errorf("eval session: %w", err) // ErrSessionCallFailed stays: the caller reads it
 }
 
 // sessionClient is the profile's caller: capsa's MCP server over a transport of the command's own, in
@@ -167,10 +179,10 @@ func newSessionClient(c *cli, svc *service.Service, tok *store.Token) (*sessionC
 
 // Call makes one call and answers the first content's text — the JSON a model reads — and whether the tool
 // answered in error.
-func (s *sessionClient) Call(ctx context.Context, tool string, args map[string]any) (string, bool, error) {
+func (s *sessionClient) Call(ctx context.Context, tool string, args map[string]any) (text string, failed bool, err error) {
 	res, err := s.session.CallTool(ctx, &gomcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
-		return "", false, err
+		return "", false, fmt.Errorf("%s: %w", tool, err)
 	}
 	if res == nil {
 		return "", false, fmt.Errorf("%s: no answer", tool)

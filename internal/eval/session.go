@@ -317,11 +317,11 @@ func ResetSessionTask(ctx context.Context, svc *service.Service, tok *store.Toke
 	return nil
 }
 
-// RunSession makes the profile's calls in their order and answers the document. The batch reads the search's
+// RunSession makes the profile's calls in their order and answers the document; o is read, never kept. The batch reads the search's
 // first hits, then the listing's first paths, as many as SessionReads. A call that answered in error is a line
 // with its status, and the run ends in ErrSessionCallFailed once the calls are made — the document is the
 // caller's to write first.
-func RunSession(ctx context.Context, c SessionCaller, o SessionOptions, at time.Time) (*SessionProfile, error) {
+func RunSession(ctx context.Context, c SessionCaller, o *SessionOptions, at time.Time) (*SessionProfile, error) {
 	if _, err := ParseProfile(o.Profile); err != nil {
 		return nil, fmt.Errorf("eval session: %w", err)
 	}

@@ -247,7 +247,7 @@ func (s *Server) Serve(ctx context.Context, tok *store.Token, t gomcp.Transport)
 // no row, a search writes no query-log row and counts no show, and a read counts no opening. A measurement
 // in a process calls through it (`capsa eval session`): its calls are a build's, not an agent's use.
 func (s *Server) ServeInspected(ctx context.Context, tok *store.Token, t gomcp.Transport) error {
-	return s.Serve(context.WithValue(ctx, inspectedKey{}, true), tok, t) //nolint:staticcheck // the key is a type of this package alone
+	return s.Serve(context.WithValue(ctx, inspectedKey{}, true), tok, t)
 }
 
 // inspectedKey marks the context of an inspected transport; inspected says whether a call came over one.
