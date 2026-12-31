@@ -1,10 +1,13 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -189,6 +192,97 @@ func (j *journal) PruneJournal(ctx context.Context, before time.Time) (deleted i
 // PruneJournal is the journal's method, reached through the service.
 func (s *Service) PruneJournal(ctx context.Context, before time.Time) (deleted int, more bool, err error) {
 	return s.journal.PruneJournal(ctx, before)
+}
+
+// answerFoldPages bounds the fold AnswerBytes makes before it reads: pages of store.JournalFoldPage rows while one
+// comes back full, at most this many — as Stats folds the query log. What stays unfolded is summed with the
+// ledger's rows by the store's one statement, so the answer is one snapshot either way.
+const answerFoldPages = 5
+
+// FoldJournal is one pass of the journal's fold: at most limit of the journal's unfolded rows — the oldest after
+// the watermark — go into the ledger of the answers' bytes, and how many were taken is answered. The worker's pass.
+func (j *journal) FoldJournal(ctx context.Context, limit int) (int, error) {
+	n, err := j.repo.FoldJournal(ctx, limit, time.Now())
+	if err != nil {
+		return 0, wrap("the journal's fold", err)
+	}
+	return n, nil
+}
+
+// FoldJournal is the journal's method, reached through the service.
+func (s *Service) FoldJournal(ctx context.Context, limit int) (int, error) {
+	return s.journal.FoldJournal(ctx, limit)
+}
+
+// AnswerCount is the calls of one window and the sum of their answers' encoded bytes.
+type AnswerCount struct {
+	Calls int64 `json:"calls"`
+	Bytes int64 `json:"bytes"`
+}
+
+// AnswerTool is one line of the answers' bytes by a tool: the tool's name, and its calls and bytes over the day —
+// to-day, in UTC — and over the week, the seven days the day ends. Counts alone, never a text.
+type AnswerTool struct {
+	Tool string      `json:"tool"`
+	Day  AnswerCount `json:"day"`
+	Week AnswerCount `json:"week"`
+}
+
+// AnswerBytes is the ledger of the answers' bytes by tool over to-day in UTC and the seven days it ends: a fold of
+// at most answerFoldPages pages runs first, then the store sums the ledger's rows and the journal's unfolded ones
+// in one statement. A token restricted by base reads its own calls alone, by its id; every other token the
+// installation's. A tool that answered nothing in the week has no line; the lines stand the greatest week first,
+// then by the tool's name. now is the caller's clock.
+func (j *journal) AnswerBytes(ctx context.Context, tok *store.Token, now time.Time) ([]AnswerTool, error) {
+	for page := range answerFoldPages {
+		n, err := j.repo.FoldJournal(ctx, store.JournalFoldPage, now)
+		if err != nil {
+			j.logger.Warn("capsa: the journal's fold failed", "page", page, "error", err)
+			break // the rows unfolded are summed where they stand: the read goes on
+		}
+		if n < store.JournalFoldPage {
+			break
+		}
+	}
+	tokenID := ""
+	if tok != nil && len(tok.BundleIDs) > 0 {
+		tokenID = tok.ID
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	rows, err := j.repo.AnswerLedger(ctx, today.AddDate(0, 0, -6), tokenID, "")
+	if err != nil {
+		return nil, wrap("the ledger of the answers' bytes", err)
+	}
+	byTool := map[string]*AnswerTool{}
+	for _, r := range rows {
+		line := byTool[r.Tool]
+		if line == nil {
+			line = &AnswerTool{Tool: r.Tool}
+			byTool[r.Tool] = line
+		}
+		line.Week.Calls += r.Calls
+		line.Week.Bytes += r.Bytes
+		if !r.Day.Before(today) {
+			line.Day.Calls += r.Calls
+			line.Day.Bytes += r.Bytes
+		}
+	}
+	out := make([]AnswerTool, 0, len(byTool))
+	for _, line := range byTool {
+		out = append(out, *line)
+	}
+	slices.SortFunc(out, func(a, b AnswerTool) int {
+		if a.Week.Bytes != b.Week.Bytes {
+			return cmp.Compare(b.Week.Bytes, a.Week.Bytes)
+		}
+		return strings.Compare(a.Tool, b.Tool)
+	})
+	return out, nil
+}
+
+// AnswerBytes is the journal's method, reached through the service.
+func (s *Service) AnswerBytes(ctx context.Context, tok *store.Token, now time.Time) ([]AnswerTool, error) {
+	return s.journal.AnswerBytes(ctx, tok, now)
 }
 
 // TokenUsed notes an authenticated use of a token, on /mcp and on either door of the API: the token's

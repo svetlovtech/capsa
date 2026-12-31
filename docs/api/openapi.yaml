@@ -5570,6 +5570,29 @@ paths:
                               - array
                             items:
                               type: integer
+                  answer_bytes:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        tool:
+                          type: string
+                        day:
+                          type: object
+                          properties:
+                            calls:
+                              type: integer
+                            bytes:
+                              type: integer
+                        week:
+                          type: object
+                          properties:
+                            calls:
+                              type: integer
+                            bytes:
+                              type: integer
                   memory:
                     type: object
                     properties:
@@ -12817,6 +12840,8 @@ paths:
                         status:
                           type: string
                         ms:
+                          type: integer
+                        bytes:
                           type: integer
                   next:
                     type: integer

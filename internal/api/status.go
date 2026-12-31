@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -49,6 +50,10 @@ type statusView struct {
 	// version and the two extensions — with the ledger read live: identifiers
 	// and versions, never an address. Absent when the store names none.
 	Database *databaseView `json:"database,omitempty"`
+	// AnswerBytes is the ledger of the answers' bytes by tool — the table memory_health answers — over the day
+	// in UTC and the seven days it ends: a tool's calls and the encoded bytes of its answers, the greatest week
+	// first. Counts alone; absent when no tool answered in the week.
+	AnswerBytes []service.AnswerTool `json:"answer_bytes,omitempty"`
 	// Memory is capsa's own process — the heap in use and the resident size,
 	// in bytes.
 	Memory memoryView `json:"memory"`
@@ -156,6 +161,10 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if view.Reranker != "" {
 		words, vector := h.svc.RerankSwitches()
 		view.Rerank = &rerankSwitches{Words: words, Vector: vector}
+	}
+	if view.AnswerBytes, err = h.svc.AnswerBytes(r.Context(), nil, time.Now()); err != nil {
+		respond(w, nil, err)
+		return
 	}
 	if r.URL.Query().Get("rows") == "1" {
 		if view.Bundles, err = h.svc.IndexingRows(r.Context()); err != nil {
