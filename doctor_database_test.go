@@ -169,6 +169,34 @@ func TestDoctorDatabaseBuildsTheIndexAtTheWidth(t *testing.T) {
 	assert.Contains(t, vectorIndexDefinition(t, db), "vector(16)", "and the index that stands is left")
 }
 
+// The `index` check builds the index in the form the setting names and says which stands: over halfvec when the
+// option is on, over vector when it is off — and over halfvec above 2,000 dimensions whatever the setting says.
+func TestDoctorNamesTheFormOfTheIndex(t *testing.T) {
+	p := doorDatabase(t)
+	db := p.DB(t)
+
+	vector := mustDoctorDatabase(t, p.URL, WithVectorWidth(1024))
+	row := doctorCheck(vector, "index")
+	require.NotNil(t, row)
+	require.Equal(t, StatusOK, row.Status)
+	assert.Equal(t, "the index of the vector search stands at 1024 dimensions over vector", row.Detail)
+	assert.Contains(t, vectorIndexDefinition(t, db), "vector(1024)) vector_cosine_ops")
+
+	half := mustDoctorDatabase(t, p.URL, WithVectorWidth(1024), WithVectorHalf(true))
+	row = doctorCheck(half, "index")
+	require.NotNil(t, row)
+	require.Equal(t, StatusOK, row.Status)
+	assert.Equal(t, "the index of the vector search stands at 1024 dimensions over halfvec", row.Detail)
+	assert.Contains(t, vectorIndexDefinition(t, db), "halfvec(1024)) halfvec_cosine_ops")
+
+	back := mustDoctorDatabase(t, p.URL, WithVectorWidth(1024))
+	assert.Equal(t, "the index of the vector search stands at 1024 dimensions over vector", doctorCheck(back, "index").Detail)
+	assert.Contains(t, vectorIndexDefinition(t, db), "vector(1024)) vector_cosine_ops")
+
+	wide := mustDoctorDatabase(t, p.URL, WithVectorWidth(2001))
+	assert.Equal(t, "the index of the vector search stands at 2001 dimensions over halfvec", doctorCheck(wide, "index").Detail)
+}
+
 // A role that may not create in its schema carries the ledger that stands, and cannot build the index: the
 // `index` check fails and the `ledger` check does not.
 func TestDoctorDatabaseNamesTheIndexARoleMayNotBuild(t *testing.T) {

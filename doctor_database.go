@@ -68,7 +68,7 @@ func DoctorDatabase(ctx context.Context, dsn string, fix bool, logger *slog.Logg
 	if err := r.checkSettings(ctx, db); err != nil {
 		return nil, err
 	}
-	if err := r.checkIndex(ctx, db, cfg.width); err != nil {
+	if err := r.checkIndex(ctx, db, cfg.width, cfg.half); err != nil {
 		return nil, err
 	}
 	r.vectorsOf(ctx, st, cfg.identity)
@@ -218,15 +218,15 @@ func (r *Report) checkLedger(ctx context.Context, db *sql.DB) (store.Store, erro
 }
 
 // checkIndex is the `index` check of a database with an embeddings provider: the index of the vector search
-// stands at the configured width, built here as at every start — an index of another width is replaced, since
-// the model was switched. Without a width nothing is built and nothing is asked. A build that is refused is
+// stands at the configured width and in the configured form, built here as at every start — an index of another
+// width or of the other form is replaced, since the model or the setting was switched. Without a width nothing is built and nothing is asked. A build that is refused is
 // this check's failure, never the ledger's. The error is only for a command that was cut off.
-func (r *Report) checkIndex(ctx context.Context, db *sql.DB, width uint) error {
+func (r *Report) checkIndex(ctx context.Context, db *sql.DB, width uint, half bool) error {
 	if width == 0 {
 		return nil
 	}
 	const op = "index"
-	st, err := toSchema(ctx, db, width)
+	st, err := toSchemaWith(ctx, db, width, postgres.Options{VectorHalf: half})
 	if st != nil {
 		_ = st.Close()
 	}
@@ -238,7 +238,11 @@ func (r *Report) checkIndex(ctx context.Context, db *sql.DB, width uint) error {
 			"read the role check and the server's log")
 		return nil
 	}
-	r.add(op, StatusOK, fmt.Sprintf("the index of the vector search stands at %d dimensions", width), "")
+	form := "vector"
+	if width > store.FullVectorDim || half {
+		form = "halfvec"
+	}
+	r.add(op, StatusOK, fmt.Sprintf("the index of the vector search stands at %d dimensions over %s", width, form), "")
 	return nil
 }
 
