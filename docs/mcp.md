@@ -131,6 +131,17 @@ group); a scope profile is `read`, `write` (read and write) or `all`. The last
 column is the set as a token's own groups (`token create --tools`). Every cell
 carries the envelope for the version string `test`.
 
+**Does a client send the model the `outputSchema`?** OpenCode v2.6.7, in Code Mode — its source
+read 2026-12-31 — does. An MCP tool's `outputSchema` becomes the tool's output
+([`packages/core/src/tool/mcp.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/mcp.ts): `output: tool.outputSchema ?? {}`), and the
+signature the model reads ends in `Promise<…>` rendered from it
+([`packages/codemode/src/codemode/tool-runtime.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/codemode/src/codemode/tool-runtime.ts), `outputTypeScript` of
+[`tool-schema.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/codemode/src/codemode/tool-schema.ts)): the pinned tools' lines of the catalog and every match a
+`search()` answers carry it — «JSON Schema, which Code Mode renders but does not check»
+([`packages/core/src/codemode/tool.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/codemode/tool.ts)). So the output schemas are not the wire's
+alone: they enter the context of every search that returns the tool, and the ratchet counts them
+with the rest; a lighter catalog would cut them at their shape, by measure.
+
 ## 4. The byte budget
 
 No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB; at
