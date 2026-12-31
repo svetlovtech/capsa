@@ -17,8 +17,8 @@ func TestServeInspectedMakesEveryCallALook(t *testing.T) {
 	f.put(t, opsBundle, "notes/deploy", "---\ntype: Note\ntitle: Deploy\n---\n# Deploy\n\nA deploy bakes an image. See [Rollback](/notes/rollback.md).\n")
 	f.put(t, opsBundle, "notes/rollback", "---\ntype: Note\ntitle: Rollback\ntags: [ops]\n---\n# Rollback\n\nA rollback reinstates the last deploy image.\n")
 	e := f.endpoint(t, f.plain[tokenWriter])
-	reads := func() map[string]any {
-		return e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/rollback","inspect":true}`)["reads"].(map[string]any)
+	reads := func(path string) map[string]any {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"`+path+`","inspect":true}`)["reads"].(map[string]any)
 	}
 	journalRows := func() (n int) {
 		zero := int64(0)
@@ -31,7 +31,16 @@ func TestServeInspectedMakesEveryCallALook(t *testing.T) {
 		require.NoError(t, err)
 		return len(rows)
 	}
-	before, journaled, logged := reads(), journalRows(), queryRows()
+	notes := []string{"notes/rollback", "notes/deploy"}
+	readsOf := func() map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, path := range notes {
+			out[path] = reads(path)
+		}
+		return out
+	}
+	before := readsOf()
+	journaled, logged := journalRows(), queryRows()
 
 	ctx, cancel := context.WithCancel(t.Context())
 	ct, st := gomcp.NewInMemoryTransports()
@@ -41,20 +50,28 @@ func TestServeInspectedMakesEveryCallALook(t *testing.T) {
 	client := gomcp.NewClient(&gomcp.Implementation{Name: testVersion, Version: "0"}, nil)
 	cs, err := client.Connect(ctx, ct, nil)
 	require.NoError(t, err)
-	for tool, args := range map[string]map[string]any{
-		toolMemorySearch: {"query": "rollback", "bundle": opsBundle},
-		toolMemoryGet:    {"bundle": opsBundle, "path": "notes/rollback"},
-		toolMemoryList:   {"bundle": opsBundle},
-	} {
-		res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: tool, Arguments: args})
-		require.NoError(t, err, tool)
-		require.False(t, res.IsError, "%s answers", tool)
+	calls := []struct {
+		tool string
+		args map[string]any
+	}{
+		{toolMemorySearch, map[string]any{"query": "rollback", "bundle": opsBundle}},
+		// A search that opens its hits and a list of documents count their openings once the answer is
+		// final: over this transport they count none.
+		{toolMemorySearch, map[string]any{"query": "rollback", "bundle": opsBundle, "open": 1}},
+		{toolMemoryGet, map[string]any{"bundle": opsBundle, "items": []map[string]string{{"path": "notes/deploy"}, {"path": "notes/rollback"}}}},
+		{toolMemoryGet, map[string]any{"bundle": opsBundle, "path": "notes/rollback"}},
+		{toolMemoryList, map[string]any{"bundle": opsBundle}},
+	}
+	for _, c := range calls {
+		res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: c.tool, Arguments: c.args})
+		require.NoError(t, err, c.tool)
+		require.False(t, res.IsError, "%s answers", c.tool)
 	}
 	require.NoError(t, cs.Close())
 	cancel()
 	require.NoError(t, <-done)
 
-	assert.Equal(t, before, reads(), "no opening and no show is counted")
+	assert.Equal(t, before, readsOf(), "no opening and no show is counted")
 	assert.Equal(t, journaled, journalRows(), "no journal row")
 	assert.Equal(t, logged, queryRows(), "no row of the query log")
 }

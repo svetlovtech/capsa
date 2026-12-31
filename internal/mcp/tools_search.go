@@ -309,9 +309,12 @@ func (s *Server) countOpened(ctx context.Context, out *searchOutput) {
 		}
 	}
 	readSince(ctx, out.mark+standing)
+	look := inspected(ctx) // a transport of a measurement's: the opening is counted nowhere, the bookkeeping ends the same
 	for i, doc := range out.docs {
 		if doc.d != nil {
-			s.svc.Opened(ctx, doc.d.view)
+			if !look {
+				s.svc.Opened(ctx, doc.d.view)
+			}
 			out.Documents[i].Reads = doc.d.view.Reads
 		}
 	}
