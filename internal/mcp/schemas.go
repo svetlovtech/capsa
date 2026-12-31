@@ -416,6 +416,18 @@ const whoamiSchema = `{
   "additionalProperties": false
 }`
 
+// startSchema is memory_start's input: the bundles whose maps are answered — or nothing, for every bundle the
+// token reads, the first five — and whether the queue and the health are asked.
+const startSchema = `{
+  "type": "object",
+  "properties": {
+    "bundles": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 5, "uniqueItems": true, "description": "The bundles whose maps are answered; absent: every bundle this token may read, the first five"},
+    "queue": {"type": "boolean", "description": "Answer my queue too: the tasks addressed to me and the ready ones addressed to nobody, with the counts; needs the task tools"},
+    "health": {"type": "boolean", "description": "Answer the embeddings provider's state and, a bundle with errors or warnings, their counts; needs memory_health"}
+  },
+  "additionalProperties": false
+}`
+
 // healthSchema is memory_health's input: a bundle's slug — or nothing, for
 // a line of figures a bundle, of every bundle the token may read — and, with
 // a bundle, a review: one reason of it or all, a page at a time.

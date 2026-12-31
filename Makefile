@@ -23,7 +23,7 @@ export SMOKE_DATABASE_URL SMOKE_DATABASE_IMAGE
 export GOWORK := off
 
 .DEFAULT_GOAL := build
-.PHONY: help setup build test test-race coverage-gate cover lint fmt vet fuzz tidy smoke run \
+.PHONY: help setup build test test-race coverage-gate cover lint fmt vet fuzz tidy smoke load run \
          image up down clean
 
 ## setup: ready a fresh clone — download the modules, pull the database image the compose file pins, build the binary
@@ -89,6 +89,11 @@ tidy:
 ## smoke: end-to-end smoke test (builds the binary first; see scripts/smoke.sh)
 smoke: build
 	CAPSA_BIN=$(CURDIR)/$(BINARY) scripts/smoke.sh
+
+## load: the load of /mcp — k6 in its image, pinned by digest, over the profiles of the tokens (builds first; see scripts/load.sh)
+##   make load READER_VUS=5 CURATOR_VUS=0 DURATION=2m | CAPSA_SERVER_URL=… K6_TOKEN=… make load
+load: build
+	CAPSA_BIN=$(CURDIR)/$(BINARY) LOAD_SUMMARY=$(CURDIR)/bin/load-summary.json scripts/load.sh
 
 ## run: build and start the server (CAPSA_* settings from the environment or .env)
 run: build
