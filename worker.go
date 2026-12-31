@@ -521,6 +521,29 @@ func (s *server) warmQueriesOn() bool {
 	return s.cfg != nil && s.cfg.WarmQueriesFile != "" && s.embed != nil
 }
 
+// errWarmNotRegular is the warm-up pass's refusal of a target that is not a regular file: a FIFO without its
+// writer would hold the read past the pass's bound, and a directory is no file of queries either. The text
+// carries no path — the pass's message says which setting is meant.
+var errWarmNotRegular = errors.New("not a regular file")
+
+// warmFile reads the warm-up file's bytes, the target asked of first: a symlink to a regular file stands —
+// os.Stat follows it, as the read would — and anything else is refused before it is read, so nothing holds
+// the pass.
+func (s *server) warmFile() ([]byte, error) {
+	fi, err := os.Stat(s.cfg.WarmQueriesFile)
+	if err != nil {
+		return nil, fmt.Errorf("stat the warm-up file: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errWarmNotRegular
+	}
+	raw, err := os.ReadFile(s.cfg.WarmQueriesFile) // #nosec G703 -- the operator's file, read-only
+	if err != nil {
+		return nil, fmt.Errorf("reading the warm-up file: %w", err)
+	}
+	return raw, nil
+}
+
 // warmOnce warms the vectors of the queries the file names — a line a query, kept by a person
 // (CAPSA_WARM_QUERIES_FILE; docs/design.md, §7) — when the file is not the one last warmed: its bytes' hash
 // is noted when the call stood, so a provider that failed is asked again at the next tick, and a file that
@@ -528,7 +551,7 @@ func (s *server) warmQueriesOn() bool {
 // for at every tick and warmed when it appears. The log carries counts and the failure's class — never a
 // line of the file.
 func (s *server) warmOnce(ctx context.Context) error {
-	raw, err := os.ReadFile(s.cfg.WarmQueriesFile) // #nosec G703 -- the operator's file, read-only
+	raw, err := s.warmFile()
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			s.failure(ctx, "capsa: reading the warm-up file; the next tick looks again", err)
