@@ -550,9 +550,10 @@ func (t *tools) fitCounts(in *taskListInput, assignee string, counts *service.Ta
 
 // taskListFitted is the page as answered: the service pages by the limit; the byte budget may cut the page
 // shorter, and the cursor follows the last row kept. The counts are fitted before the rows — the folder cap,
-// then the budget, so they are never what keeps a row out. A page with rows of which none fits is refused,
-// naming the budget and the first row — or the counts, when even shrunk they alone stand over the budget: an
-// empty page without a cursor reads as the listing's end, and the tasks after that row would stay out of reach.
+// then the budget, so they are never what keeps a row out. Counts that stand over the budget even shrunk
+// refuse the page — an empty page's too, whose envelope is the counts alone. A page with rows of which none
+// fits is refused, naming the budget and the first row: an empty page without a cursor reads as the
+// listing's end, and the tasks after that row would stay out of reach.
 func (t *tools) taskListFitted(in *taskListInput, assignee string, views []service.TaskView, next string, counts *service.TaskCounts, keep map[string]bool) (*gomcp.CallToolResult, taskListOutput, error) {
 	var out taskListOutput
 	rows := taskRows(views, keep)
@@ -562,11 +563,11 @@ func (t *tools) taskListFitted(in *taskListInput, assignee string, views []servi
 	}
 	counts = t.fitCounts(in, assignee, counts, first)
 	kept := mcp.FitRowsTo(t.door.MaxResultBytes(), rows, func(rows []taskRow) any { return t.taskListPage(in, assignee, rows, counts) })
+	if counts != nil && !sdk.FitsBudget(t.taskListPage(in, assignee, nil, counts), t.door.MaxResultBytes()) {
+		return t.door.Fail("task_list", fmt.Errorf("the byte budget (%d bytes) cannot hold the scope's counts (%d folders left out already); narrow the prefix",
+			t.door.MaxResultBytes(), counts.ByFolderOmitted)), out, nil
+	}
 	if len(kept) == 0 && len(rows) > 0 {
-		if counts != nil && !sdk.FitsBudget(t.taskListPage(in, assignee, nil, counts), t.door.MaxResultBytes()) {
-			return t.door.Fail("task_list", fmt.Errorf("the byte budget (%d bytes) cannot hold the scope's counts (%d folders left out already); narrow the prefix",
-				t.door.MaxResultBytes(), counts.ByFolderOmitted)), out, nil
-		}
 		return t.door.Fail("task_list", fmt.Errorf("the byte budget (%d bytes) cannot hold the first task of the page, %s; raise CAPSA_MCP_MAX_RESULT_BYTES",
 			t.door.MaxResultBytes(), views[0].Path)), out, nil
 	}

@@ -201,6 +201,9 @@ func TestTaskListFitsTheCountsToTheBudget(t *testing.T) {
 	assert.NotEmpty(t, got["tasks"].([]any), "the rows keep their page: the counts are never what keeps a row out")
 	bare := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: 60})), token: f.plain[tokenWriter]}
 	assert.Contains(t, bare.fails(toolTaskList, `{"bundle":"wide","fields":["path"]}`), "cannot hold the scope's counts")
+	// An empty page is its counts alone, and is refused the same way: answering an envelope over the budget
+	// would hand the caller a page its client cannot read.
+	assert.Contains(t, bare.fails(toolTaskList, `{"bundle":"wide","status":"done","fields":["path"]}`), "cannot hold the scope's counts")
 }
 
 func rowPathValues(rows []any) []any {
