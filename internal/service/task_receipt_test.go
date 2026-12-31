@@ -348,3 +348,58 @@ func TestAssignTakesTheReceiptWithTheAddressee(t *testing.T) {
 	assert.Empty(t, v.Receipt)
 	assert.Empty(t, v.ReceiptReason)
 }
+
+// A whole-file write cannot carry a receipt onto a new addressee: a reassign clears the receipt with the
+// addressee it answered, so the addressee's own token putting a file that changes x-capsa-assign beside a
+// receipt — kept, or changed — is refused, and nothing is written. The same addressee written again with
+// the receipt as it stands still lands.
+func TestAWholeFileReassignCarriesNoReceipt(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	for _, login := range []string{"bob", "ada"} {
+		_, err := svc.console.AddUser(t.Context(), "cli:user", login, testPassword)
+		require.NoError(t, err)
+	}
+	toBob, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for bob", Assign: "bob"})
+	require.NoError(t, err)
+	bobs := token(t, svc, store.ScopeWrite)
+	bobs.UserLogin = "bob" // the token was made for the addressee's account
+	const reason = "no time"
+	_, err = svc.ReceiptTask(t.Context(), bobs, "kb", toBob.Path, okf.ReceiptDeclined, reason)
+	require.NoError(t, err)
+
+	stored, err := f.repo.GetConceptOf(t.Context(), f.base(t), toBob.Path)
+	require.NoError(t, err)
+	require.Contains(t, stored.Content, okf.ReceiptKey+": "+okf.ReceiptDeclined+"\n")
+	rows := len(auditEntries(t, f.repo))
+
+	// The addressee's own token reassigns the file to Ada with his receipt kept: refused — his answer is
+	// not hers to stand under her name.
+	reassigned := strings.Replace(stored.Content, okf.AssignKey+": bob\n", okf.AssignKey+": ada\n", 1)
+	require.NotEqual(t, stored.Content, reassigned, "the file names the addressee's line")
+	_, _, err = svc.PutConcept(t.Context(), bobs, "kb", toBob.Path, reassigned)
+	require.ErrorIs(t, err, ErrInvalidTask)
+
+	// The same reassign with the receipt changed is no better: no write puts any receipt beside a new addressee.
+	rewritten := strings.Replace(reassigned,
+		okf.ReceiptKey+": "+okf.ReceiptDeclined+"\n"+okf.ReceiptReasonKey+": "+reason+"\n",
+		okf.ReceiptKey+": "+okf.ReceiptSeen+"\n", 1)
+	require.NotEqual(t, reassigned, rewritten, "the file names the receipt's lines")
+	_, _, err = svc.PutConcept(t.Context(), bobs, "kb", toBob.Path, rewritten)
+	require.ErrorIs(t, err, ErrInvalidTask)
+
+	after, err := f.repo.GetConceptOf(t.Context(), f.base(t), toBob.Path)
+	require.NoError(t, err)
+	assert.Equal(t, stored.Version, after.Version, "nothing is written")
+	assert.Equal(t, stored.Content, after.Content, "the file as it was")
+	assert.Len(t, auditEntries(t, f.repo), rows, "and no row")
+	adas, _, err := svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Status: "all", Assignee: "ada"})
+	require.NoError(t, err)
+	assert.Empty(t, adas, "Ada carries no answer she never gave")
+
+	// The same addressee written again, the receipt as it stands: the write lands, as it did before the guard.
+	v, _, err := svc.PutConcept(t.Context(), bobs, "kb", toBob.Path, stored.Content)
+	require.NoError(t, err)
+	assert.Equal(t, stored.Version, v.Version, "a retried write of unchanged content is a no-op")
+}

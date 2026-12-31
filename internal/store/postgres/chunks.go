@@ -58,6 +58,34 @@ func (s *Store) CountStaleEmbeddings(ctx context.Context, bundleID, model string
 	return s.countChunksWhere(ctx, "count stale embeddings", bundleID, model, true)
 }
 
+// CountVectorIdentities returns how many chunks of the bundle — of every bundle when bundleID is "" — carry a
+// vector, by the identity recorded on each: the model, the recipe and the width as one string (`<model>@v3`), ""
+// for a vector made before the model was recorded. The recipe every stored vector is at, read beside the
+// configured one; chunks of a concept in the trash are not counted under its bundle.
+func (s *Store) CountVectorIdentities(ctx context.Context, bundleID string) (map[string]int64, error) {
+	var q stmt
+	if bundleID == "" {
+		q.add(`SELECT COALESCE(k.embedding_model, ''), count(*) FROM chunks k WHERE k.embedding IS NOT NULL GROUP BY 1`)
+	} else {
+		q.add(`SELECT COALESCE(k.embedding_model, ''), count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = ` + q.param(bundleID) + ` AND c.deleted_at IS NULL AND k.embedding IS NOT NULL GROUP BY 1`)
+	}
+	rows, err := s.db.QueryContext(ctx, q.sql, q.args...)
+	if err != nil {
+		return nil, fmt.Errorf("count the vectors by their identity: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]int64)
+	for rows.Next() {
+		var identity string
+		var n int64
+		if err := rows.Scan(&identity, &n); err != nil {
+			return nil, fmt.Errorf("count the vectors by their identity: %w", mapErr(err))
+		}
+		out[identity] = n
+	}
+	return out, mapErr(rows.Err())
+}
+
 // countChunksWhere is the one count of the chunks under a bundle — of the whole table when bundleID is "" — that are
 // pending for the model, or whose vector is stale for it.
 func (s *Store) countChunksWhere(ctx context.Context, op, bundleID, model string, stale bool) (int, error) {
@@ -144,7 +172,7 @@ func (s *Store) ListChunksOf(ctx context.Context, conceptID int64, after, limit 
 // at another width than the store's ($1).
 const (
 	pendingOfHead = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, c.id, c.path, c.version, COALESCE(c.data->>'title', ''),
-	(k.embedding IS NOT NULL AND vector_dims(k.embedding) <> $1)
+	COALESCE(c.data->>'description', ''), (k.embedding IS NOT NULL AND vector_dims(k.embedding) <> $1)
 	FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE k.concept_id = $2 AND `
 	pendingOfOrder = ` ORDER BY k.ord`
 )
@@ -170,7 +198,7 @@ func pendingPage(rows *sql.Rows) ([]store.PendingChunk, error) {
 	out := make([]store.PendingChunk, 0)
 	for rows.Next() {
 		var c store.PendingChunk
-		if err := rows.Scan(&c.Ord, &c.Heading, &c.Text, &c.ConceptID, &c.Path, &c.Version, &c.Title, &c.OtherWidth); err != nil {
+		if err := rows.Scan(&c.Ord, &c.Heading, &c.Text, &c.ConceptID, &c.Path, &c.Version, &c.Title, &c.Description, &c.OtherWidth); err != nil {
 			return nil, fmt.Errorf("list pending chunks: %w", mapErr(err))
 		}
 		out = append(out, c)
