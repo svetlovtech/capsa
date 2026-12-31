@@ -86,6 +86,11 @@ func (r *callRecorder) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle
 	return r.Store.ClaimNextReadyTaskIn(ctx, b, prefix, account, tokenID, who, lease, opts...)
 }
 
+func (r *callRecorder) CountReadyTasksIn(ctx context.Context, b *store.Bundle, prefix, account string) (int, error) {
+	r.record("CountReadyTasksIn")
+	return r.Store.CountReadyTasksIn(ctx, b, prefix, account)
+}
+
 // lines is the list as the test words a mismatch: one a call.
 func lines(names []string) string {
 	var b strings.Builder
@@ -147,6 +152,7 @@ func TestRequestsPerCall(t *testing.T) {
 			"GetConceptOf",         // claimed reads the task: still claimable
 			"UpsertConceptIn",      // status in_progress as a version, its task.claim row
 			"ListNeighbors",        // the view
+			"CountReadyTasksIn",    // how many are ready after it: a read of its own, the lease live
 		}, got)
 	})
 }

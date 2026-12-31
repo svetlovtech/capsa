@@ -3,7 +3,7 @@ import { api, sessionChanged } from './api.js'
 import { isAdmin, levelOn, notGiven, NO_BASE, refused } from './access.js'
 import { Link, NavContext } from './router.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { Alert, Dialog, Failure, Loading, View, When } from './ui.jsx'
+import { Alert, Dialog, Failure, Reading, View, When } from './ui.jsx'
 import { addProblem, cleanLogin, deletion, grantProblem, groupsInWords, levelsToGive, membersToToken, ownedBases, recordProblem, removeProblem, scopeChoices, tokenBody, tokenProblem } from './base-data.js'
 import { sentence } from './users-data.js'
 
@@ -621,7 +621,7 @@ function BaseList({ me, note }) {
           <p>The bases were not read.</p>
         </Failure>
       )}
-      {!q.error && !q.data && <Loading what="the bases" />}
+      {!q.error && !q.data && <Reading what="the bases" />}
       {q.data && mine.length === 0 && (
         <p className="state">
           {isAdmin(me) ? (
@@ -650,7 +650,7 @@ function BaseTable({ mine }) {
             <th scope="col">Bundle</th>
             <th scope="col">Title</th>
             <th scope="col">Description</th>
-            <th scope="col">Concepts</th>
+            <th scope="col" className="count-col">Concepts</th>
           </tr>
         </thead>
         <tbody>
@@ -716,7 +716,7 @@ function BaseRecord({ me, slug, onDeleted, onOpen }) {
           <p>The tokens of the base were not read.</p>
         </Failure>
       )}
-      {!members.error && !members.data && <Loading what={`the members of ${slug}`} />}
+      {!members.error && !members.data && <Reading what={`the members of ${slug}`} />}
       {members.data && <HandOfBase me={me} slug={slug} row={row} list={list} tokens={Array.isArray(tokens.data?.tokens) ? tokens.data.tokens : []} offered={offered} onDialog={setDialog} />}
       {dialog === 'record' && <RecordDialog slug={slug} row={row} onDone={done} onClose={() => setDialog(null)} />}
       {dialog === 'add' && <AddMemberDialog me={me} slug={slug} members={list} onDone={done} onClose={() => setDialog(null)} />}

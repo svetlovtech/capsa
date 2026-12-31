@@ -52,6 +52,11 @@ type Store struct {
 	// CAPSA_VECTOR_HALF): the column stays `vector`, and the option is the index's alone. Above 2,000 dimensions the
 	// form is halfvec whatever it says (kind).
 	half bool
+	// k1 and b are BM25's two parameters the word indexes are brought to (Options.WordK1, Options.WordB, CAPSA_FTS_K1
+	// and CAPSA_FTS_B): the engine's own pair until the options name one, and kbNamed says whether they did — a store
+	// opened without a pair never touches a word index (fts_params.go).
+	k1, b   float64
+	kbNamed bool
 	// fileMax is the bound of a blob's write in bytes (SetFileMax, CAPSA_FILE_MAX_MB). Zero stands for the store's
 	// default, defaultFileMax: read by every write of a blob, so it is an atomic.
 	fileMax atomic.Int64
@@ -76,6 +81,12 @@ type Options struct {
 	// FileStore is the file store of the installation, where a blob's bytes go by their hash (SetFileStore). Nil:
 	// none is set, and a blob's bytes stay in the column.
 	FileStore store.BlobFileStore
+	// WordK1 and WordB are BM25's two parameters for the word search (CAPSA_FTS_K1, CAPSA_FTS_B): k1, the saturation
+	// of a term's count in a chunk, and b, the weight of the chunk's length. They are the two word indexes' own. Nil:
+	// the pair is the engine's — 1.2 and 0.75, left unspoken in an index's definition — and a word index that stands
+	// is never touched. Given: an index at another pair is built again at this one, as the vector index is at its
+	// width (fts_params.go).
+	WordK1, WordB *float64
 }
 
 // A *Store is a store.Store. A method added to the interface is given its port or its stub with it.
@@ -105,11 +116,23 @@ func NewDimWith(ctx context.Context, db *sql.DB, dim uint, opts Options) (*Store
 		return nil, err
 	}
 	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: normRuleFirstTitle, buildMem: opts.IndexBuildMem,
-		half: opts.VectorHalf, files: opts.FileStore}
+		half: opts.VectorHalf, files: opts.FileStore, k1: engineK1, b: engineB, kbNamed: opts.WordK1 != nil || opts.WordB != nil}
+	if opts.WordK1 != nil {
+		s.k1 = *opts.WordK1
+	}
+	if opts.WordB != nil {
+		s.b = *opts.WordB
+	}
 	s.currentStatuses, s.neverCurrent = listsOf(store.TypeRules())
 	// The index of the vector search is built at the width of the model in use: every process that opens the store
 	// passes here, and a second start changes nothing.
 	if err := s.ensureVectorIndex(ctx); err != nil {
+		return nil, err
+	}
+	// The plain index of the word search stands at the pair the options name, where they name one: an index at another
+	// pair is built again, and a second open changes nothing. The index of the normalised words is asked the same at
+	// SetNormalisedWords, which builds it.
+	if err := s.ensureWordIndex(ctx, wordsIndex, `text`); err != nil {
 		return nil, err
 	}
 	return s, nil

@@ -16,7 +16,7 @@ import { InspectSwitch, useInspect } from './inspect.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { Dialog, Failure, Loading, View, When } from './ui.jsx'
+import { Dialog, Failure, Reading, View, When } from './ui.jsx'
 import { withInspect } from './inspect.js'
 import {
   ASSET_STATES,
@@ -207,7 +207,7 @@ function FilesPanel({ slug, filter, onFilter, connections, inspect }) {
         </p>
       )}
       {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
-      {!error && !rows && <Loading what={`the files of ${slug}`} />}
+      {!error && !rows && <Reading what={`the files of ${slug}`} />}
       {rows && rows.length === 0 && (
         <p className="state">{`No file in this base yet. A file comes in through the HTTP API’s door of an upload, POST /api/v1/bundles/{slug}/files, or by a connection that follows a folder.`}</p>
       )}
@@ -221,7 +221,7 @@ function FilesPanel({ slug, filter, onFilter, connections, inspect }) {
       {next && (
         <div className="state-actions">
           <button type="button" className="btn btn-quiet" onClick={more} disabled={loading}>
-            {loading ? 'Loading…' : 'More'}
+            {loading ? 'Reading…' : 'More'}
           </button>
         </div>
       )}
@@ -612,7 +612,7 @@ function ConnectionsPanel({ slug, inspect, onConnections }) {
       <h2 id="files-conn-title">Connections</h2>
       <p className="help">What is followed, folder by folder, and how the last pass left it. A secret is never shown here.</p>
       {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
-      {!error && !answer && <Loading what={`the connections of ${slug}`} />}
+      {!error && !answer && <Reading what={`the connections of ${slug}`} />}
       {answer && rows.length === 0 && (
         <p className="state">No connection: nothing is followed. One is made here, and its first pass runs at once.</p>
       )}
@@ -691,7 +691,7 @@ function Bases() {
       <p className="lede">The files of each base and the connections that follow a folder for it.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
-      {!error && !rows && <Loading what="the bases" />}
+      {!error && !rows && <Reading what="the bases" />}
       {rows && rows.length === 0 && <p className="state">No base to read yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles.</p>}
       {rows && rows.length > 0 && (
         <ul className="files-bases">

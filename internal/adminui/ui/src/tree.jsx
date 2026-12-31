@@ -22,7 +22,7 @@ import { slugOf } from './review-data.js'
 import { BASE, Link } from './router.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { DEPTH, MAX_DEPTH, filterOf, folderOf, nameOf, nextOf, rowsOf, screenURL, sizeOf, treeURL } from './tree-data.js'
-import { Failure, Loading, View } from './ui.jsx'
+import { Failure, Reading, View } from './ui.jsx'
 import './tree.css'
 
 const enc = encodeURIComponent
@@ -71,7 +71,7 @@ function TreeHead({ me }) {
           ))}
         </ul>
       )}
-      {!bundles.data && !bundles.error && <Loading what="the bundles" />}
+      {!bundles.data && !bundles.error && <Reading what="the bundles" />}
     </View>
   )
 }
@@ -142,7 +142,7 @@ function BundleTree({ slug, me }) {
   if (!loaded.data && !loaded.error)
     return (
       <View title={title}>
-        <Loading what="the tree of the base" />
+        <Reading what="the tree of the base" />
       </View>
     )
   if (loaded.error)

@@ -58,9 +58,24 @@ func claimNextReadyTask(t *testing.T, r store.Store) {
 	leaseHeldBy(t, r, busy, tokenID(9), "busy", testLease)
 	leaseRanOut(t, r, ranOut, tokenID(8), "ran-out")
 
+	// The count is the queue's rule, read on its own: what the queue would hand out.
+	count := func(b *store.Bundle, prefix string) int {
+		t.Helper()
+		n, err := r.CountReadyTasksIn(t.Context(), b, prefix, "")
+		require.NoError(t, err)
+		return n
+	}
+	assert.Equal(t, 4, count(b, ""), "ready and free: 02, work/03, 07 (no status is open) and 08 (its lease ran out)")
+	assert.Equal(t, 3, count(b, "tasks/"), "under the prefix")
+	assert.Equal(t, 1, count(b, "work"))
+	assert.Equal(t, 1, count(other, ""), "each bundle is its own queue: its one ready task is not among the four")
+	assert.Equal(t, 0, count(&store.Bundle{ID: "00000000-0000-0000-0000-000000000000"}, ""), "an unknown bundle: none")
+	assert.Equal(t, 0, count(nil, ""), "no bundle: none")
+
 	got, ok := claimNext(t, r, b, "", tokenID(1), "w1")
 	require.True(t, ok)
 	assert.Equal(t, "tasks/02-ready", got.Path, "the first ready task in path order")
+	assert.Equal(t, 3, count(b, ""), "a task just claimed has a live lease: the count is what is left after it")
 	assert.Equal(t, readyA, got.ConceptID, "with the lease that was just created")
 	assert.Equal(t, tokenID(1), got.TokenID)
 	assert.Equal(t, "w1", got.Holder)
@@ -80,6 +95,7 @@ func claimNextReadyTask(t *testing.T, r store.Store) {
 	assert.Equal(t, "tasks/07-no-status", got.Path, "the task that has no status at all is open, and the busy one is skipped")
 
 	setStatus(t, r, b, "tasks/00-dependency", okf.TaskDone) // the dependency is done: the blocked task becomes ready
+	assert.Equal(t, 2, count(b, ""), "the blocked one is ready now, with the one whose lease ran out")
 	got, ok = claimNext(t, r, b, "", tokenID(1), "w1")
 	require.True(t, ok)
 	assert.Equal(t, "tasks/01-blocked", got.Path, "ready by its dependency's status")
@@ -92,6 +108,7 @@ func claimNextReadyTask(t *testing.T, r store.Store) {
 
 	_, ok = claimNext(t, r, b, "", tokenID(1), "w1")
 	assert.False(t, ok, "the in_progress task is not the queue's to hand out, and the busy one is held")
+	assert.Equal(t, 0, count(b, ""), "every ready task is held: the count of an empty queue is zero")
 	got, ok = claimNext(t, r, other, "tasks/06-other-bundle", tokenID(1), "w1")
 	require.True(t, ok, "each bundle is its own queue, and a prefix that names one task whole is its first row")
 	assert.Equal(t, "tasks/06-other-bundle", got.Path)

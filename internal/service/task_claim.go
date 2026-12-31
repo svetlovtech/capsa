@@ -104,10 +104,10 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	return out, err
 }
 
-// ClaimNextTask is the work queue: it claims one ready task of the bundle, the first in path order
-// under the prefix ("" is the whole bundle). Two workers calling it at once get two different tasks;
-// nil when nothing is ready. A claim that waited for a move of the base is made again in the base's database
-// (onMoved).
+// ClaimNextTask is the work queue: it claims one ready task of the bundle, the first in the board's order
+// under the prefix ("" is the whole bundle), and says how many were ready after it (QueueLeft). Two
+// workers calling it at once get two different tasks; nil when nothing is ready. A claim that waited for a
+// move of the base is made again in the base's database (onMoved).
 func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, prefix, holder string) (*ClaimedTask, error) {
 	if prefix = strings.TrimSpace(prefix); prefix != "" {
 		if err := validatePath(prefix); err != nil {
@@ -131,7 +131,21 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 		if !ok {
 			return nil, nil
 		}
-		return s.claimed(ctx, tok, repo, b, &got, got.Version)
+		claimed, err := s.claimed(ctx, tok, repo, b, &got, got.Version)
+		if err != nil {
+			return nil, err
+		}
+		// How many are ready after the one taken, under the same prefix and the same rule: the number an
+		// agent asked a listing for before the next claim. A read of its own, after the claim stands: the
+		// lease taken is live, so the task is not counted. A count that fails takes nothing from the claim —
+		// the answer goes without it — and says so.
+		left, err := repo.CountReadyTasksIn(ctx, b, prefix, tok.UserLogin)
+		if err != nil {
+			s.logger.Warn("capsa: task claimed, the queue under the prefix was not counted", "path", got.Path, "error", err)
+		} else {
+			claimed.QueueLeft = &left
+		}
+		return claimed, nil
 	}
 	out, err := run(ctx, b, repo)
 	if errors.Is(err, store.ErrMoved) {
@@ -305,12 +319,18 @@ func (s *Service) ReleaseTaskWithHandoff(ctx context.Context, tok *store.Token, 
 // handoffText is a release's handoff as it is stored: trimmed, "" when the
 // caller gave none. A blank text or one longer than a note's bound is ErrInvalidTask.
 func handoffText(handoff string) (string, error) {
-	if handoff == "" {
+	return noteTextOf(handoff, "a handoff")
+}
+
+// noteTextOf is a note a transition carries as it is stored: trimmed, "" when the caller gave none. A blank text or
+// one longer than a note's bound is ErrInvalidTask, naming what the caller called it.
+func noteTextOf(given, what string) (string, error) {
+	if given == "" {
 		return "", nil
 	}
-	text := strings.TrimSpace(handoff)
+	text := strings.TrimSpace(given)
 	if text == "" || utf8.RuneCountInString(text) > store.MaxTaskNoteText {
-		return "", fmt.Errorf("%w: a handoff is 1 to %d characters, after trimming", ErrInvalidTask, store.MaxTaskNoteText)
+		return "", fmt.Errorf("%w: %s is 1 to %d characters, after trimming", ErrInvalidTask, what, store.MaxTaskNoteText)
 	}
 	return text, nil
 }

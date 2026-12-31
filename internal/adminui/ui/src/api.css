@@ -9,7 +9,40 @@
 }
 
 /* A group stands a step apart from the one before it. */
+/* The contents: a group a link, its count beside — the way down a page of
+   a hundred routes; the row folds under itself at every width. */
+.api-contents {
+  margin: var(--space-3) 0 var(--space-4);
+}
+.api-contents ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.api-contents a {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 5px 10px;
+  font-size: var(--type-label);
+  color: var(--color-text);
+  background: var(--color-raised);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+.api-contents a:hover {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.api-contents small {
+  font-family: var(--font-mono, monospace);
+  color: var(--color-muted);
+}
 .api-group-title {
+  scroll-margin-top: var(--space-4);
   margin: var(--space-6) 0 var(--space-3);
 }
 

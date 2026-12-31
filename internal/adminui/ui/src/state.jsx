@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Failure, Figure, Loading, View, When } from './ui.jsx'
+import { Failure, Figure, Reading, View, When } from './ui.jsx'
 import { ReleaseFigure } from './release.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { switches, toolGroups } from './status-lines.js'
@@ -205,7 +205,7 @@ export default function StateScreen({ release }) {
   if (!health && !status && !error) {
     return (
       <View title="State">
-        <Loading what="the state of the instance" />
+        <Reading what="the state of the instance" />
       </View>
     )
   }
@@ -224,10 +224,21 @@ export default function StateScreen({ release }) {
     ? `${count(db.ledger.applied?.length)} applied${db.ledger.pending?.length ? ` · ${count(db.ledger.pending.length)} a start applies` : ''}`
     : ''
 
+  // The version is said once on the screen: by the figure when the release
+  // was read, by the lede alone when it was not — the route refused to a
+  // session, or nothing answered — for then no figure stands.
+  const versionSaidByFigure = Boolean(release?.data) && release.data.state !== 'health'
   return (
     <View title="State">
       <p className="lede">
-        {health?.data?.status === 'ok' ? 'capsa is answering' : 'capsa is not answering'}. Version <span className="num">{health?.data?.version || '—'}</span>. Updated{' '}
+        {health?.data?.status === 'ok' ? 'capsa is answering' : 'capsa is not answering'}.
+        {!versionSaidByFigure && (
+          <>
+            {' '}
+            Version <span className="num">{health?.data?.version || '—'}</span>.
+          </>
+        )}{' '}
+        Updated{' '}
         {/* The age and its stop stay on one line: «now.» alone under a figure reads as a stray word. */}
         <span className="nowrap">{fresh(s ? status : health)}.</span>
       </p>
@@ -253,7 +264,7 @@ export default function StateScreen({ release }) {
       {s && (
         <dl className="figures">
           <ReleaseFigure release={release} version={health?.data?.version} />
-          <Figure term="Search" value={s.embeddings ? 'vector and word' : 'words only'} at={status.at}>
+          <Figure term="Search" value={s.embeddings ? 'vector and word' : 'words only'} words at={status.at}>
             {s.reranker ? (
               <p title="The switches are the server's configuration, set by CAPSA_RERANK_WORDS and CAPSA_RERANK_VECTOR. The console changes neither.">
                 Reranker: {s.reranker}
@@ -292,7 +303,7 @@ export default function StateScreen({ release }) {
               </Issue>
             )}
           </Figure>
-          <Figure term="Content" value="as written" at={status.at}>
+          <Figure term="Content" value="as written" words at={status.at}>
             <p>
               Stored as written. The server runs on loopback or behind a proxy with TLS; the data lives in the
               database, protected as its host protects it —{' '}
@@ -318,7 +329,7 @@ export default function StateScreen({ release }) {
       )}
 
       <h2>Indexing by bundle</h2>
-      {!rows && !rowsError && <Loading what="the indexing by bundle" />}
+      {!rows && !rowsError && <Reading what="the indexing by bundle" />}
       {rowsError && <Failure error={rowsError} onRetry={() => setRefresh(refresh + 1)} />}
       {rows && rowList.length === 0 && (
         <p className="state">
@@ -358,7 +369,7 @@ export default function StateScreen({ release }) {
       )}
 
       <h2>Latency by tool</h2>
-      {!stats && !statsError && <Loading what="the tools' averages" />}
+      {!stats && !statsError && <Reading what="the tools' averages" />}
       {statsError && <Failure error={statsError} onRetry={() => setRefresh(refresh + 1)} />}
       {stats && stats.data?.queries?.length === 0 && <p className="state">No tool was called yet.</p>}
       {stats && stats.data?.queries?.length > 0 && (
@@ -415,7 +426,7 @@ export default function StateScreen({ release }) {
         </label>
       </div>
       {usage?.restricted && <p className="state">The use of the models is the whole installation&apos;s: not answered to a token restricted to its bundles.</p>}
-      {!usage && !usageError && <Loading what="the use of the models" />}
+      {!usage && !usageError && <Reading what="the use of the models" />}
       {usageError && <Failure error={usageError} onRetry={() => setRefresh(refresh + 1)} />}
       {usage?.data && <UseOfModels view={usage.data} status={s} updated={fresh(usage)} />}
     </View>

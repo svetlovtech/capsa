@@ -401,10 +401,14 @@ func (s *Store) writeRule() normRule {
 	return s.normRule
 }
 
-// ensureNormIndex builds the index of the normalised word search where the database has none. A second start
+// ensureNormIndex builds the index of the normalised word search where the database has none, at the store's pair of
+// BM25's parameters — an index at another pair is built again first, where the options named one. A second start
 // changes nothing.
 func (s *Store) ensureNormIndex(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS `+normWordsIndex+` ON chunks USING bm25 (text_norm) WITH (text_config = 'simple')`)
+	if err := s.ensureWordIndex(ctx, normWordsIndex, `text_norm`); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, s.wordIndexDefinition(`CREATE INDEX IF NOT EXISTS `+normWordsIndex, `text_norm`))
 	if err != nil {
 		return fmt.Errorf("the index of the normalised words: %w", mapErr(err))
 	}

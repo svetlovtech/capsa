@@ -21,7 +21,7 @@ import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
 import { Link, NavContext } from './router.jsx'
 import { Frontmatter, Reader, browseTo, splitFile, statusWord } from './reader.jsx'
 import { Gallery } from './gallery.jsx'
-import { Failure, Loading, View, When } from './ui.jsx'
+import { Failure, Reading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { RING, TAU, clamp, drawStar, fit, fitLayout, hueOf, nearEnds, nearKept, nearScore, nearSaid, nearestOf, newLayout, radiusOf, starAt, starPaint, tick } from './stars.js'
 import { moveOf } from './graph3d/view.js'
@@ -395,7 +395,7 @@ export function StarReader({ slug, path, star, lines, nearest = null, onClose, o
         </p>
       )}
       {st.error && <Failure error={st.error} onRetry={() => setSt((s) => ({ ...s, tick: s.tick + 1 }))} />}
-      {!st.data && !st.error && <Loading what="the concept" />}
+      {!st.data && !st.error && <Reading what="the concept" />}
       {st.data && (
         <>
           <Frontmatter raw={file.frontmatter} />
@@ -449,7 +449,7 @@ function MapHead({ me }) {
           </ul>
         </>
       )}
-      {!bundles.data && !bundles.error && <Loading what="the bundles" />}
+      {!bundles.data && !bundles.error && <Reading what="the bundles" />}
     </View>
   )
 }

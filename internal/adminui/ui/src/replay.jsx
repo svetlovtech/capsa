@@ -45,7 +45,7 @@ import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
 import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, lightsHeld, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
 import { ASKED, HIT, askOf, columnAt, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, listedEvents, loadReplay, newFrame, eventStrip, nextMiss, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
-import { Failure, Figure, Loading, View, When } from './ui.jsx'
+import { Failure, Figure, Reading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
 
@@ -676,7 +676,7 @@ function ReplayHead({ me }) {
           </ul>
         </>
       )}
-      {!bundles.data && !bundles.error && <Loading what="the bundles" />}
+      {!bundles.data && !bundles.error && <Reading what="the bundles" />}
     </View>
   )
 }
@@ -1866,7 +1866,7 @@ function Replay({ slug, admin }) {
       <p className="lede">Step through changes and search results for this bundle.</p>
       <ScreenSwitch screens={ACTIVITY_SCREENS} />
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
-      {!model && !q.error && <Loading what="the logs of the bundle" />}
+      {!model && !q.error && <Reading what="the logs of the bundle" />}
       {model && (
         <>
           <div className="state-actions replay-filters">

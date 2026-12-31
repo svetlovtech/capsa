@@ -387,6 +387,7 @@ code {
 
 .rail-foot .who-version {
   color: var(--color-muted);
+  white-space: nowrap;
 }
 
 .rail-foot .who-news {
@@ -995,6 +996,13 @@ code {
   font-size: var(--type-data);
 }
 
+/* A column of counts takes the width of its digits alone: the columns of
+   words beside it keep theirs (the Bases' titles folded at 800). */
+.table .count-col {
+  width: 1%;
+  white-space: nowrap;
+}
+
 /* The playground, a leg and the strip of figures are cards: a raised
    surface, a border, the one radius. */
 .playground {
@@ -1449,6 +1457,15 @@ code {
   font-weight: 400;
   color: var(--color-fg);
   font-variant-numeric: tabular-nums;
+}
+
+/* A figure whose value is a sentence — «words only», «as written» — is drawn
+   as words: the sans at the row's size, not a count's mono at 24px. */
+.figure-words {
+  font-family: inherit;
+  font-size: var(--type-card);
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .issue {
