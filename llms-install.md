@@ -57,7 +57,7 @@ The answer carries the entry with its token, for `opencode`, `claude-code`, `cur
 
 ## Keep it safe
 
-Four lines close an install; [docs/hardening.md](docs/hardening.md) says what each protects and how to reach it from another machine.
+Four lines close an install; [docs/hardening.md](docs/hardening.md) says what each protects and how to reach it remotely.
 
 - `docker compose ps`, `ss -ltn`: the console's port and the database's published one on `127.0.0.1` alone; a port elsewhere goes back to loopback or behind the guide's proxy.
 - `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply`: the least scopes, `--bundles` for one base.
@@ -72,14 +72,14 @@ capsa import --dir ~/notes/kb --slug kb
 capsa stats
 ```
 
-It becomes the bundle `kb`, stored in the database. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
+It becomes bundle `kb`, stored in the database. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
 
 ## The tools
 
-- `memory_search` (`read`): finds by meaning or by words; a listing.
+- `memory_search` (`read`): finds by meaning or words; a listing.
 - `memory_context` (`read`): hits, passages; neighbours when asked.
-- `memory_read` (`read`): a document's passage nearest a question.
-- `memory_get` (`read`): a concept, `outline`, `paths`, `sections`, `frontmatter`, `keys`; `inspect` is uncounted.
+- `memory_read` (`read`): each document's nearest passage.
+- `memory_get` (`read`): a concept, `outline`, `paths`, `sections`, `frontmatter`, `keys`; `inspect` uncounted.
 - `memory_file` (`read`): a stored file's facts and text.
 - `memory_links` (`read`): a concept's links, both ways.
 - `memory_list` (`read`): lists a bundle's concepts.
@@ -90,6 +90,7 @@ It becomes the bundle `kb`, stored in the database. `pending_chunks` reaches 0 o
 - `task_list` (`read`): lists a bundle's tasks.
 - `memory_grep` (`read`): a literal search.
 - `memory_whoami` (any token): its scopes.
+- `memory_start` (`read`): a session's start.
 - `memory_store` (`write`): stores; warns of near-duplicates; refuses lint errors.
 - `memory_edit` (`write`): edits one section.
 - `memory_deprecate` (`write`): retires a concept.

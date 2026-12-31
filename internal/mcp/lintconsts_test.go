@@ -48,6 +48,7 @@ const (
 	toolMemoryLinks     = "memory_links"
 	toolMemoryList      = "memory_list"
 	toolMemoryMap       = "memory_map"
+	toolMemoryStart     = "memory_start"
 	toolMemoryChanges   = "memory_changes"
 	toolMemoryWhoami    = "memory_whoami"
 	toolMemoryEdit      = "memory_edit"
