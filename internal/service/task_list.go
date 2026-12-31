@@ -402,10 +402,11 @@ func (c *TaskCounts) add(o *TaskCounts) {
 	c.Ready += o.Ready
 }
 
-// BoardTasks lists the ready tasks of a bundle — open, every dependency done, no live lease: what task_claim
-// next hands out — the first limit of them in path order from the cursor. The status filter is not the
-// board's: a ready task is open. next is the path the next page starts after, when open tasks follow the last
-// row kept.
+// BoardTasks lists the ready tasks of a bundle — open, every dependency done, no live lease — the first
+// limit of them in path order from the cursor. The board is the scope's, not the claim's queue: a ready row
+// addressed to another account stands on it, where task_claim next passes the row over. The status filter is
+// not the board's: a ready task is open. next is the path the next page starts after, when open tasks follow
+// the last row kept.
 func (s *Service) BoardTasks(ctx context.Context, tok *store.Token, slug string, in TaskFilter) ([]TaskView, string, error) { //nolint:gocritic // hugeParam: a TaskFilter by value: the question asked, never a state to change
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
