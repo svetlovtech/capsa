@@ -143,12 +143,19 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 		}
 		out.Bytes = lines
 		// A line is never cut under its figures: the lines that fit stay whole,
-		// the first ones; the rest are read by name.
-		out.Bundles = fitRows(s, bundles, func(kept []healthLine) any { c := out; c.Bundles = kept; return &c })
+		// the first ones; the rest are read by name. They are fitted under the answer without the
+		// lines of the bytes and with more_tools standing, as it stands when a line goes: the figures
+		// are this answer's own, and the ledger never costs a bundle its line.
+		under := func(kept []healthLine) any {
+			c := out
+			c.Bundles, c.Bytes, c.MoreTools = kept, nil, len(all) > 0
+			return &c
+		}
+		out.Bundles = fitRows(s, bundles, under)
 		if len(out.Bundles) < len(bundles) {
 			// The fields of the truncation are a part of the answer they are measured with: the bundles are fitted again under them.
 			out.Truncated, out.RestIn = true, healthRestNamed
-			out.Bundles = fitRows(s, bundles, func(kept []healthLine) any { c := out; c.Bundles = kept; return &c })
+			out.Bundles = fitRows(s, bundles, under)
 		}
 		// The lines of the bytes are fitted last, under everything the answer carries — the bundles kept and the fields of
 		// the truncation among them — so what stands fits the budget; eight lines are a ceiling, not a promise.
