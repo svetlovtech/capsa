@@ -344,12 +344,29 @@ func onePerConcept(hits []store.Hit, n int) []store.Hit {
 	return out
 }
 
-// diversify keeps at most maxPerConcept chunks of one concept among the first diversityWindow
-// hits, so one long document cannot fill the whole answer. A hit that is the first of its concept is
-// never skipped. A limit of zero or less answers no hit and makes nothing, and the slice is made
-// with the capacity the answer needs at most: the number of the hits the limit names, taken from
-// the hits and never from the limit alone.
+// diversify is the diversity rule over a leg's hits, a concept being the hit's base and its concept's id.
 func diversify(hits []store.Hit, limit int) []store.Hit {
+	return diversifyBy(hits, limit, conceptOf)
+}
+
+// conceptOfView is a concept of an answer's hits, as a caller outside the search reads them: the base's slug and
+// the concept's path.
+type conceptOfView struct{ bundle, path string }
+
+// Diversify is the diversity rule for a caller that ranks chunks of its own over the store and answers them as a
+// search does — an arm of `capsa eval run` beside the product's own arm: the rule is the search's own, diversifyBy,
+// to the letter, a concept being the hit's base and path. The hits come in their order, best first; a limit of zero
+// or less answers no hit.
+func Diversify(hits []Hit, limit int) []Hit {
+	return diversifyBy(hits, limit, func(h *Hit) conceptOfView { return conceptOfView{h.Bundle, h.Path} })
+}
+
+// diversifyBy is the diversity rule itself: it keeps at most maxPerConcept chunks of one concept among the first
+// diversityWindow hits, so one long document cannot fill the whole answer. A hit that is the first of its concept is
+// never skipped. A limit of zero or less answers no hit and makes nothing, and the slice is made with the capacity
+// the answer needs at most: the number of the hits the limit names, taken from the hits and never from the limit
+// alone. concept is the key of a hit's concept.
+func diversifyBy[H any, K comparable](hits []H, limit int, concept func(*H) K) []H {
 	if limit <= 0 {
 		return nil
 	}
@@ -357,15 +374,15 @@ func diversify(hits []store.Hit, limit int) []store.Hit {
 	if limit < len(hits) {
 		named = hits[:limit]
 	}
-	out := make([]store.Hit, 0, len(named))
-	perConcept := map[conceptKey]int{}
+	out := make([]H, 0, len(named))
+	perConcept := map[K]int{}
 	for i := range hits {
 		if len(out) >= limit {
 			break
 		}
 		h := &hits[i]
 		if len(out) < diversityWindow {
-			c := conceptOf(h)
+			c := concept(h)
 			if perConcept[c] >= maxPerConcept {
 				continue
 			}
