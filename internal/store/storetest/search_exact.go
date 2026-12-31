@@ -2,9 +2,9 @@ package storetest
 
 // The suite of the two the read of one named document asks of the searches alone — the exact path
 // (Filter.PathExact, where a prefix would admit a sibling: notes/ab beside notes/a) and the admission of
-// the never-current types (IncludeNotCurrentTypes: a named Task is read as the concept's own read admitted
-// it) — in both modes. The ordinary searches keep the exclusion: without the flag a Task's chunks answer
-// nothing.
+// the never-current types (IncludeNotCurrentTypes, beside IncludeNotCurrent for a task at open: a named Task is
+// read as the concept's own read admitted it) — in both modes. The ordinary searches keep the exclusion: without
+// the flags a Task's chunks answer nothing.
 
 import (
 	"testing"
@@ -29,8 +29,10 @@ func ExactPathAndNamedTasks(t *testing.T, open factory) {
 		seedVectors(t, r, c, "m", unitAt(0))
 		seeded[p] = c
 	}
+	// The ordinals are the caller's to number, as the service numbers a file's chunks: two at one ordinal meet the
+	// key of chunks (concept_id, ord).
 	task := seedConcept(t, r, ops, &concept{path: "tasks/one", typ: okf.TaskType, status: okf.TaskOpen,
-		chunks: []store.ChunkInput{{Text: "строка номер tasks/one"}, {Text: "строка номер tasks/two"}}})
+		chunks: []store.ChunkInput{{Ord: 0, Text: "строка номер tasks/one"}, {Ord: 1, Text: "строка номер tasks/two"}}})
 	seedVectors(t, r, task, "m", unitAt(0), unitAt(1))
 
 	for _, m := range datedModes(t, r) {
@@ -51,24 +53,36 @@ func ExactPathAndNamedTasks(t *testing.T, open factory) {
 		assert.Equal(t, seeded["notes/a"].ID, one[0].ConceptID, "%s: the one path's own chunk", m.name)
 	}
 
-	// A named task: the ordinary searches keep it out; the read of one document admits it, its chunks ranked.
+	// A named task at open: the ordinary searches keep it out, and each clause keeps it on its own — the status's
+	// (draft and stable alone, unless the rest is asked for) and the type's (never current knowledge, unless the
+	// read of one document admits it). Both admitted, as the concept's own read admits a named document, its
+	// chunks are ranked.
 	ordinary := store.Filter{}
 	for _, m := range datedModes(t, r) {
 		hits, err := m.run(&ordinary, 50)
 		require.NoError(t, err, m.name)
 		assert.NotContains(t, hitPaths(hits), "tasks/one", "%s: the ordinary search keeps the task out", m.name)
 	}
-	named := store.Filter{PathExact: "tasks/one", IncludeNotCurrentTypes: true}
+	keptOut := []struct {
+		name string
+		f    store.Filter
+	}{
+		{"the status admitted alone", store.Filter{PathExact: "tasks/one", IncludeNotCurrent: true}},
+		{"the type admitted alone", store.Filter{PathExact: "tasks/one", IncludeNotCurrentTypes: true}},
+		{"neither admitted", store.Filter{PathExact: "tasks/one"}},
+	}
+	for i := range keptOut {
+		k := &keptOut[i]
+		for _, m := range datedModes(t, r) {
+			hits, err := m.run(&k.f, 50)
+			require.NoError(t, err, m.name)
+			assert.Empty(t, hits, "%s: %s, the task stays out", m.name, k.name)
+		}
+	}
+	named := store.Filter{PathExact: "tasks/one", IncludeNotCurrent: true, IncludeNotCurrentTypes: true}
 	for _, m := range datedModes(t, r) {
 		hits, err := m.run(&named, 50)
 		require.NoError(t, err, m.name)
 		assert.Equal(t, []string{"tasks/one", "tasks/one"}, hitPaths(hits), "%s: the named task's chunks are ranked", m.name)
-	}
-	// Without the flag the exact path alone keeps the task out, as before.
-	unlifted := store.Filter{PathExact: "tasks/one"}
-	for _, m := range datedModes(t, r) {
-		hits, err := m.run(&unlifted, 50)
-		require.NoError(t, err, m.name)
-		assert.Empty(t, hits, "%s: the exclusion holds without the flag", m.name)
 	}
 }
