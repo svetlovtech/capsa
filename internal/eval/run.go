@@ -582,7 +582,7 @@ func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q *Ques
 	case opts.Arm != nil && IsPage(opts.Arm.Fusion):
 		return askPage(ctx, svc, tok, *q, limit, opts)
 	case opts.Arm != nil && opts.Arm.Fusion == ArmDualToken:
-		return askDualToken(ctx, opts.Words, q.Question, limit)
+		return askDualToken(ctx, opts.Words, tok, q.Question, limit)
 	case opts.Arm != nil && opts.Arm.Fusion == ArmPRFWords:
 		return askPRFWords(ctx, svc, tok, opts.Words, q.Question, limit)
 	default:

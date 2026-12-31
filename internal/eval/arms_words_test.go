@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/service"
@@ -24,6 +25,42 @@ func (wordsStub) TermDocs(context.Context, []string) (indexed int, docs map[stri
 	return 0, nil, nil
 }
 func (wordsStub) IndexWords(string) []string { return nil }
+
+// filterWords is the store as the dual arm reads it, keeping the filter it was asked under.
+type filterWords struct {
+	wordsStub
+	asked *store.Filter
+}
+
+func (w *filterWords) SearchFTSDual(_ context.Context, _ string, f *store.Filter, _ int) ([]store.Hit, error) {
+	w.asked = f
+	return nil, nil
+}
+
+// The dual search is asked under the run's token's restriction, as every leg of the service is: a restricted run's
+// token names its bundle, and the filter the arm hands the store names it; an unrestricted run's names none.
+func TestTheDualSearchAsksUnderTheTokensRestriction(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ids  []string
+	}{
+		{"unrestricted", nil},
+		{"restricted", []string{"the-corpus"}},
+	} {
+		w := &filterWords{}
+		tok := &store.Token{BundleIDs: tc.ids}
+		opts := &Options{Arm: &Fusion{Fusion: ArmDualToken}, Words: w}
+		_, err := askOne(t.Context(), nil, tok, &Question{Question: "a question"}, 5, opts, ModeFTS)
+		require.NoError(t, err, tc.name)
+		require.NotNil(t, w.asked, tc.name)
+		assert.Equal(t, tc.ids, w.asked.BundleIDs, tc.name)
+		if len(tc.ids) > 0 {
+			// The list is the arm's own: what it writes into it reaches no token.
+			w.asked.BundleIDs[0] = "another"
+			assert.Equal(t, []string{"the-corpus"}, tok.BundleIDs, tc.name)
+		}
+	}
+}
 
 // The two arms of the words ride `--arm` as the substring's do: by their name, without the cut, and an unknown name
 // is refused naming them among the others.

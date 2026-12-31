@@ -78,10 +78,19 @@ func makeDualWords(ctx context.Context, opts *Options) error {
 	return nil
 }
 
-// askDualToken is one question's search over the dual index: the store's statement, every bundle the run reads,
-// the hits as the service gives a word leg's — a chunk's place, heading and text, its score.
-func askDualToken(ctx context.Context, words Words, text string, limit int) (*service.Result, error) {
-	hits, err := words.SearchFTSDual(ctx, text, &store.Filter{}, limit)
+// wordFilter is the filter an arm of the words asks the store under: the token's restriction by base, as the
+// service stands it in the filter of every leg it asks — a restricted run reads its bundle alone, and a foreign
+// chunk never enters an arm's answer — and nothing else: the store's exclusion of what is not current knowledge
+// holds as on every read.
+func wordFilter(tok *store.Token) *store.Filter {
+	return &store.Filter{BundleIDs: slices.Clone(tok.BundleIDs)}
+}
+
+// askDualToken is one question's search over the dual index: the store's statement, every bundle the run reads —
+// the token's restriction among them, through wordFilter — and the hits as the service gives a word leg's: a
+// chunk's place, heading and text, its score.
+func askDualToken(ctx context.Context, words Words, tok *store.Token, text string, limit int) (*service.Result, error) {
+	hits, err := words.SearchFTSDual(ctx, text, wordFilter(tok), limit)
 	if err != nil {
 		return nil, fmt.Errorf("the dual word search: %w", err)
 	}
