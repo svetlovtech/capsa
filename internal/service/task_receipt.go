@@ -73,9 +73,11 @@ func (s *Service) ReceiptTask(ctx context.Context, tok *store.Token, slug, conce
 // incoming file alone, and as the two files carry it (receiptAsWritten): a write that changes the kind or the
 // reason is refused unless the token's account is the stored task's addressee, as ReceiptTask judges it; a write
 // that leaves both as they stand passes, so another writer edits the body of a task that carries a receipt. A
-// task addressed to nobody takes none. A new task is judged by the addressee its own file names — the only one
-// there is. ownsFields is the write of a task tool that owns the fields: not asked, since an assign clears a
-// receipt by its own rule. Nothing is written of a refusal.
+// file that names another addressee than the stored one beside any receipt is refused whatever the token: a
+// reassign clears the receipt with the addressee it answered, and no whole-file write carries an answer onto a
+// new addressee. A task addressed to nobody takes none. A new task is judged by the addressee its own file
+// names — the only one there is. ownsFields is the write of a task tool that owns the fields: not asked, since
+// an assign clears a receipt by its own rule. Nothing is written of a refusal.
 func mayWriteReceipt(tok *store.Token, stored *store.Concept, c *okf.Concept, ownsFields bool) error {
 	if ownsFields || c.Type != okf.TaskType && (stored == nil || stored.Type != okf.TaskType) {
 		return nil
@@ -88,6 +90,11 @@ func mayWriteReceipt(tok *store.Token, stored *store.Concept, c *okf.Concept, ow
 	} else if before, err := okf.ParseConcept(stored.Path, path.Dir(stored.Path), []byte(stored.Content)); err == nil {
 		knownKind, knownReason = receiptAsWritten(before.Frontmatter)
 		addressee = before.TaskAssign()
+	}
+	// A changed addressee beside a receipt — kept or changed — is the reassign the task tool clears by, judged
+	// before the unchanged pass below would let the kept one by.
+	if stored != nil && addressee != c.TaskAssign() && (kind != nil || reason != nil) {
+		return fmt.Errorf("%w: a reassign clears the receipt with the addressee it answered", ErrInvalidTask)
 	}
 	if equalValues(kind, knownKind) && equalValues(reason, knownReason) {
 		return nil

@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- **tasks** — a whole-file reassign carries no receipt: the addressee's own token putting a file that changes `x-capsa-assign` beside the receipt he gave — kept, or changed — was stored as a task addressed to the new addressee showing an answer she never gave; the guard now refuses it (`ErrInvalidTask`) on every whole-document write, the task tool's own assign clearing it as before, and the board and `task_list` carry no receipt onto the new addressee.
 - **adminui** — the rail's footer says a pseudo-version short — `0.13.1-4b28fd2f`, the release and eight of its commit, the whole of it in the title — and keeps it on one line: the footer broke inside the number at 1440 and at 800.
 - **adminui** — Search's lede says what this server does — by words alone when it has no embeddings provider — and a server without a provider draws no choice of methods; the lede promised word and vector side by side while Vector was refused.
 - **adminui** — a column of counts takes the width of its digits: the Bases' titles and descriptions folded to three lines at 800 while «Concepts» held a third of the table.
