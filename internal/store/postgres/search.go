@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode"
 
 	"github.com/pgvector/pgvector-go"
@@ -259,6 +260,38 @@ func scored(hits []store.Hit) []store.Hit {
 	}
 	orderHits(hits)
 	return hits
+}
+
+// errNormOff refuses a search that asks the normalised words' index where the words are not normalised.
+var errNormOff = errors.New("the query grown by terms asks the normalised words' index: CAPSA_FTS_NORM is off")
+
+// SearchFTSGrown is the word search asked with a query grown by terms that stand as the index's words already —
+// the terms a pseudo-relevance feedback chooses, made by the index's normaliser (IndexWords): the text is
+// normalised as every word search normalises it, and the terms join it as they stand, never normalised again — a stem
+// cut a second time is another word (`databas` would be asked as `databa`), and the chunk that holds it is lost. The
+// statement is the word search's own over the normalised words, on the same filter: the token's restriction stands
+// from the first bound. Nil without a term, for a bundle outside the restriction or for nothing asked; an error
+// where the normalisation is off.
+func (s *Store) SearchFTSGrown(ctx context.Context, text string, terms []string, f *store.Filter, limit int) ([]store.Hit, error) {
+	if !s.norm {
+		return nil, errNormOff
+	}
+	if !hasTerm(text) || len(terms) == 0 {
+		return nil, nil
+	}
+	allowed, ok := allowedBundles(f)
+	if !ok || limit <= 0 {
+		return nil, nil
+	}
+	if s.normErr != nil {
+		return nil, s.normErr
+	}
+	asked := s.normWords(text) + " " + strings.Join(terms, " ")
+	hits, err := s.wordsStatement(`k.text_norm`, normWordsIndex, asked, f, allowed, limit).hits(ctx, s.db, "grown word search")
+	if err != nil {
+		return nil, err
+	}
+	return scored(hits), nil
 }
 
 // SearchFTSAsWritten is the word search's standby, asked when SearchFTS answers no row: the plain index — BM25 over
