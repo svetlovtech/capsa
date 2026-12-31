@@ -159,6 +159,7 @@ func TestEvalSessionRun(t *testing.T) {
 		return len(ls)
 	}
 	require.Equal(t, 0, leases(), "a completed task holds no lease")
+	require.NoError(t, eval.ResetSessionTask(t.Context(), svc, tok, "smoke"), "a task that is done is written open, no lease to release")
 	_, err = svc.ClaimTask(t.Context(), tok, "smoke", eval.SessionTaskPath, "eval")
 	require.NoError(t, err)
 	require.Equal(t, 1, leases())
