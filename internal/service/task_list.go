@@ -3,6 +3,7 @@ package service
 // The listing of tasks: its views, and what a filter may ask
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -129,37 +130,50 @@ func (s *Service) ListTasksAddressed(ctx context.Context, tok *store.Token, in *
 // the lease when one is live, and how many notes the journal carries. Three
 // reads, whatever the rows.
 func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.TypedConcept) ([]TaskView, error) {
-	views, _, err := s.taskViewsWith(ctx, b, rows, false)
-	return views, err
+	return s.taskViewsWith(ctx, b, rows, true)
 }
 
-// taskViewsWith is taskViews carrying the newest note of each row's journal
-// when heads is set: the board's cards show it beside the count, a listing
-// shows the count alone.
-func (s *Service) taskViewsWith(ctx context.Context, b *store.Bundle, rows []store.TypedConcept, heads bool) ([]TaskView, map[int64]store.TaskNote, error) {
+// taskViewsWith is taskViews, without the journals when notes is false: the scope's counts need the
+// readiness alone, and the journal is no part of them. The dependencies come back indexed by their
+// source — a row's readiness is its own edges, found once, never a scan of every edge of the scope
+// per row, on a page as on the counts.
+func (s *Service) taskViewsWith(ctx context.Context, b *store.Bundle, rows []store.TypedConcept, notes bool) ([]TaskView, error) {
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	ids := conceptIDs(rows)
 	deps, err := repo.ListDependsOn(ctx, ids)
 	if err != nil {
-		return nil, nil, wrap("list dependencies", err)
+		return nil, wrap("list dependencies", err)
 	}
 	leases, err := repo.ListTaskLeases(ctx, b.ID)
 	if err != nil {
-		return nil, nil, wrap("list task leases", err)
+		return nil, wrap("list task leases", err)
 	}
-	counts, last, err := s.taskNotes(ctx, repo, ids, heads)
-	if err != nil {
-		return nil, nil, err
+	bySource := depsBySource(deps)
+	var counts map[int64]int
+	if notes {
+		if counts, _, err = s.taskNotes(ctx, repo, ids, false); err != nil {
+			return nil, err
+		}
 	}
 	live := liveLeases(leases)
 	views := make([]TaskView, 0, len(rows))
 	for i := range rows {
-		views = append(views, taskView(&rows[i], counts[rows[i].ID], deps, live))
+		views = append(views, taskView(&rows[i], counts[rows[i].ID], bySource[rows[i].Path], live))
 	}
-	return views, last, nil
+	return views, nil
+}
+
+// depsBySource is the edges by the task each starts at: a row's dependencies are its own, and the scope's
+// edges are walked once to find them — not once a row.
+func depsBySource(deps []store.DependencyEdge) map[string][]store.DependencyEdge {
+	out := make(map[string][]store.DependencyEdge, len(deps))
+	for i := range deps {
+		out[deps[i].SrcPath] = append(out[deps[i].SrcPath], deps[i])
+	}
+	return out
 }
 
 // conceptIDs is the rows' ids, for the reads that take them in one bound.
@@ -198,8 +212,9 @@ func liveLeases(leases []store.TaskLease) map[int64]store.TaskLease {
 	return live
 }
 
-// taskView is one row as the listing shows it: its fields, its dependencies
-// with the ones not done yet, whether it is ready, and the lease when one is live.
+// taskView is one row as the listing shows it: its fields, its own dependencies (the edges the row
+// makes, as depsBySource keeps them) with the ones not done yet, whether it is ready, and the lease
+// when one is live.
 func taskView(r *store.TypedConcept, notes int, deps []store.DependencyEdge, live map[int64]store.TaskLease) TaskView {
 	v := TaskView{Path: r.Path, Title: r.Title, Status: okf.TaskStatusOf(r.Status), Version: r.Version, DependsOn: []string{}, Notes: notes}
 	if r.Rank != nil {
@@ -208,9 +223,6 @@ func taskView(r *store.TypedConcept, notes int, deps []store.DependencyEdge, liv
 	v.Assign = r.Assignee
 	v.Receipt, v.ReceiptReason = receiptOf(r.Frontmatter)
 	for _, d := range deps {
-		if d.SrcPath != r.Path {
-			continue
-		}
 		v.DependsOn = append(v.DependsOn, d.DstPath)
 		if d.DstStatus != okf.TaskDone {
 			v.BlockedBy = append(v.BlockedBy, d.DstPath)
@@ -265,14 +277,40 @@ func taskStatuses(status string) []string {
 
 // TaskCounts is the board's counts of a listing's scope — the prefix and the addressee, every status: by
 // status and by the first folder of the path, and the ready ones. Small, and always in task_list's answer:
-// a page's rows need not repeat what they say.
+// a page's rows need not repeat what they say. ByFolder is bounded — the folders with the highest counts,
+// and their number in ByFolderOmitted when any was left out — so the counts are never what keeps a page
+// of rows from fitting.
 type TaskCounts struct {
 	ByStatus map[string]int `json:"by_status"`
 	ByFolder map[string]int `json:"by_folder"`
+	// ByFolderOmitted is how many of the scope's folders ByFolder does not name — left out by the cap,
+	// or by the byte budget after it. Absent when none was.
+	ByFolderOmitted int `json:"by_folder_omitted,omitempty"`
 	// Ready is how many of the scope's tasks are ready: open, every dependency done, no live lease —
 	// whatever account they are addressed to, the counts being the scope's. task_claim next takes the
 	// unassigned ones and the caller's alone, and passes a ready task addressed to another account.
 	Ready int `json:"ready"`
+}
+
+// CapFolders keeps the n folders with the highest counts in ByFolder — ties by folder name — and names the
+// rest by their number in ByFolderOmitted. The kept names come back, highest count first and ties by name,
+// so a caller that shrinks the map further drops from the end: the least counted, named last, go first.
+func (c *TaskCounts) CapFolders(n int) []string {
+	folders := make([]string, 0, len(c.ByFolder))
+	for f := range c.ByFolder {
+		folders = append(folders, f)
+	}
+	slices.SortFunc(folders, func(a, b string) int {
+		return cmp.Or(cmp.Compare(c.ByFolder[b], c.ByFolder[a]), strings.Compare(a, b))
+	})
+	if len(folders) > n {
+		for _, f := range folders[n:] {
+			delete(c.ByFolder, f)
+		}
+		c.ByFolderOmitted += len(folders) - n
+		folders = folders[:n]
+	}
+	return folders
 }
 
 // CountTasks counts the tasks of a bundle as the board does: every status under the filter's prefix and
@@ -297,6 +335,8 @@ func (s *Service) CountTasks(ctx context.Context, tok *store.Token, slug string,
 }
 
 // tasksOfScope is CountTasks over a bundle the caller opened: its rows read with every status, and counted.
+// The counts read no journal — the readiness alone is theirs — and the rows' dependencies come back indexed
+// by their source, as every view of a listing's does.
 func (s *Service) tasksOfScope(ctx context.Context, b *store.Bundle, repo store.Listings, in TaskFilter) (*TaskCounts, error) { //nolint:gocritic // hugeParam: a TaskFilter by value: the question asked, never a state to change
 	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
 		Prefix: NormalizePath(in.Prefix), Assignee: normalizeLogin(in.Assignee), Unassigned: in.Unassigned,
@@ -304,7 +344,7 @@ func (s *Service) tasksOfScope(ctx context.Context, b *store.Bundle, repo store.
 	if err != nil {
 		return nil, wrap("count tasks", err)
 	}
-	views, err := s.taskViews(ctx, b, rows)
+	views, err := s.taskViewsWith(ctx, b, rows, false)
 	if err != nil {
 		return nil, err
 	}

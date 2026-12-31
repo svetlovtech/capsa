@@ -73,7 +73,7 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 	}
 	at := func(budget int) *tools { return &tools{door: mcp.New(nil, &mcp.Options{MaxResultBytes: budget})} }
 	// A wide budget: the passages stand whole, and nothing says a cut.
-	got := at(32 << 10).withPassages(view(), hits, 0)
+	got := at(32<<10).withPassages(view(), hits, 0)
 	assert.False(t, got.Truncated)
 	for i := range got.Related {
 		assert.Equal(t, text, got.Related[i].Passage)
@@ -128,7 +128,7 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 	}
 
 	// A budget that leaves the room no marker: the passages go.
-	got = at(base + claimTaskFloor).withPassages(view(), hits, 0)
+	got = at(base+claimTaskFloor).withPassages(view(), hits, 0)
 	assert.True(t, got.Truncated)
 	for i := range got.Related {
 		assert.Empty(t, got.Related[i].Passage)
@@ -147,7 +147,7 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 		return &taskContextView{Mode: "hybrid", Related: slices.Clone(rows7), DependsOn: []contextTask{}, BlockedBy: []contextTask{}}
 	}
 	base7 := sdk.JSONBytes(view7())
-	got = at(base7 + claimTaskFloor + 5000).withPassages(view7(), wide, 0)
+	got = at(base7+claimTaskFloor+5000).withPassages(view7(), wide, 0)
 	assert.False(t, got.Truncated, "the allowance is beside the keys, not the block's whole")
 	assert.Greater(t, sdk.JSONBytes(got), claimPassageBytes, "the case stands over the allowance alone, or pins nothing")
 	for i := range got.Related {
@@ -157,7 +157,7 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 	// What the answer carries beside the context and the content is reserved first: a claim whose task
 	// takes meta of the budget gets the allowance the budget leaves under it, and the block keeps under
 	// base plus that allowance — the task's floor is never spent on passages.
-	got = at(base + claimTaskFloor + 1000 + 600).withPassages(view(), hits, 1000)
+	got = at(base+claimTaskFloor+1000+600).withPassages(view(), hits, 1000)
 	assert.True(t, got.Truncated)
 	assert.LessOrEqual(t, sdk.JSONBytes(got), base+600, "the meta the answer carries is out of the passages' room")
 	for i := range got.Related {
@@ -177,7 +177,7 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 		return &taskContextView{Mode: "hybrid", Related: slices.Clone(uRows), DependsOn: []contextTask{}, BlockedBy: []contextTask{}}
 	}
 	uRoom := sdk.JSONBytes(uView()) + 120
-	got = at(sdk.JSONBytes(uView()) + claimTaskFloor + 120).withPassages(uView(), uHits, 0)
+	got = at(sdk.JSONBytes(uView())+claimTaskFloor+120).withPassages(uView(), uHits, 0)
 	assert.True(t, got.Truncated)
 	blockAt, n := capWalk(uTexts, uView, uRoom)
 	require.Positive(t, n, "the case has a cap to find")
@@ -198,7 +198,7 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 	}
 	pBlockAt, _ := capWalk(pTexts, pView, 1<<30)
 	pRoom := sdk.JSONBytes(pBlockAt(5))
-	got = at(pRoom + claimTaskFloor).withPassages(pView(), pHits, 0)
+	got = at(pRoom+claimTaskFloor).withPassages(pView(), pHits, 0)
 	assert.True(t, got.Truncated)
 	assert.Equal(t, pTexts[0], got.Related[0].Passage, "the short passage stands whole at the only cap that fits")
 	assert.Equal(t, cutAt(pTexts[1], 5)+mcp.CutMarker(len(pTexts[1])-5), got.Related[1].Passage)

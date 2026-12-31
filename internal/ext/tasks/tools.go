@@ -146,13 +146,23 @@ const taskAssigneeMine = service.LoginMine
 // over every bundle is refused by a listing of one bundle, and the other way round.
 const taskScopeEvery = "*"
 
+// taskScopeBoardMark is the mark, beside a cursor's scope, of the page that the board's view made: `#` stands
+// outside the grammar of a login and of `unassigned`, so a cursor of the board is refused by the plain listing
+// of the same scope, and one of the plain listing by the board — a cursor continues the view that made it, or
+// nothing.
+const taskScopeBoardMark = "#board"
+
 // taskScopeKey is what a page's cursor is bound to beside the prefix and the status: the addressee, marked as
-// over every bundle where the listing names no bundle.
-func taskScopeKey(bundle, assignee string) string {
+// over every bundle where the listing names no bundle, and as the board's view when the listing asked for it.
+func taskScopeKey(bundle, assignee, view string) string {
+	key := assignee
 	if bundle == "" {
-		return taskScopeEvery + assignee
+		key = taskScopeEvery + assignee
 	}
-	return assignee
+	if view == taskViewBoard {
+		key += taskScopeBoardMark
+	}
+	return key
 }
 
 type taskListOutput struct {
@@ -504,26 +514,59 @@ func (t *tools) taskListAfter(in *taskListInput, assignee string) (bundle, after
 	if in.Cursor == "" {
 		return in.Bundle, "", nil
 	}
-	bundle, after, ok := t.door.PageBy(in.Cursor, taskScopeKey(in.Bundle, assignee), in.Prefix, in.Status)
+	bundle, after, ok := t.door.PageBy(in.Cursor, taskScopeKey(in.Bundle, assignee, in.View), in.Prefix, in.Status)
 	if !ok || in.Bundle != "" && bundle != in.Bundle {
 		return "", "", t.door.Invalid("task_list", taskCursorAnother)
 	}
 	return bundle, after, nil
 }
 
-// taskCursorAnother is the refusal of a cursor of another listing — another addressee, scope, status or prefix:
-// it is not continued. The listing that answers the empty page issues no cursor, and refuses one the same way.
-const taskCursorAnother = "the cursor belongs to another listing (another addressee, scope, status or prefix); start again without it"
+// taskCursorAnother is the refusal of a cursor of another listing — another addressee, scope, view, status or
+// prefix: it is not continued. The listing that answers the empty page issues no cursor, and refuses one the
+// same way.
+const taskCursorAnother = "the cursor belongs to another listing (another addressee, scope, view, status or prefix); start again without it"
+
+// taskCountsFolderCap is how many folders the answer's by_folder carries at most: the counts are the scope's,
+// whatever the page, and a key for every first path segment of a scope of many folders could outweigh the rows
+// — the highest counts are kept, ties by folder name, and the rest named by their number alone.
+const taskCountsFolderCap = 64
+
+// fitCounts is the counts a page answers, bounded: the folder cap first, then — while the envelope of the
+// page and its first row exceeds the byte budget — by_folder's least folders dropped, in the order the cap
+// kept them. FitRowsTo can give up only rows, so the counts leave the room the rows spend first: a page
+// whose counts alone stand over the budget would refuse every non-empty page of the scope.
+func (t *tools) fitCounts(in *taskListInput, assignee string, counts *service.TaskCounts, first []taskRow) *service.TaskCounts {
+	if counts == nil {
+		return nil
+	}
+	kept := counts.CapFolders(taskCountsFolderCap)
+	for len(kept) > 0 && !sdk.FitsBudget(t.taskListPage(in, assignee, first, counts), t.door.MaxResultBytes()) {
+		delete(counts.ByFolder, kept[len(kept)-1])
+		counts.ByFolderOmitted++
+		kept = kept[:len(kept)-1]
+	}
+	return counts
+}
 
 // taskListFitted is the page as answered: the service pages by the limit; the byte budget may cut the page
-// shorter, and the cursor follows the last row kept. A page with rows of which none fits is refused, naming the
-// budget and the first row: an empty page without a cursor reads as the listing's end, and the tasks after that row
-// would stay out of reach.
+// shorter, and the cursor follows the last row kept. The counts are fitted before the rows — the folder cap,
+// then the budget, so they are never what keeps a row out. A page with rows of which none fits is refused,
+// naming the budget and the first row — or the counts, when even shrunk they alone stand over the budget: an
+// empty page without a cursor reads as the listing's end, and the tasks after that row would stay out of reach.
 func (t *tools) taskListFitted(in *taskListInput, assignee string, views []service.TaskView, next string, counts *service.TaskCounts, keep map[string]bool) (*gomcp.CallToolResult, taskListOutput, error) {
 	var out taskListOutput
 	rows := taskRows(views, keep)
+	first := rows
+	if len(first) > 1 {
+		first = first[:1]
+	}
+	counts = t.fitCounts(in, assignee, counts, first)
 	kept := mcp.FitRowsTo(t.door.MaxResultBytes(), rows, func(rows []taskRow) any { return t.taskListPage(in, assignee, rows, counts) })
 	if len(kept) == 0 && len(rows) > 0 {
+		if counts != nil && !sdk.FitsBudget(t.taskListPage(in, assignee, nil, counts), t.door.MaxResultBytes()) {
+			return t.door.Fail("task_list", fmt.Errorf("the byte budget (%d bytes) cannot hold the scope's counts (%d folders left out already); narrow the prefix",
+				t.door.MaxResultBytes(), counts.ByFolderOmitted)), out, nil
+		}
 		return t.door.Fail("task_list", fmt.Errorf("the byte budget (%d bytes) cannot hold the first task of the page, %s; raise CAPSA_MCP_MAX_RESULT_BYTES",
 			t.door.MaxResultBytes(), views[0].Path)), out, nil
 	}
@@ -548,7 +591,7 @@ func (t *tools) taskListPage(in *taskListInput, assignee string, rows []taskRow,
 		if bundle == "" {
 			bundle = rows[len(rows)-1].Bundle
 		}
-		o.NextCursor = t.door.PageByCursor(taskScopeKey(in.Bundle, assignee), bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
+		o.NextCursor = t.door.PageByCursor(taskScopeKey(in.Bundle, assignee, in.View), bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
 	}
 	return &o
 }
