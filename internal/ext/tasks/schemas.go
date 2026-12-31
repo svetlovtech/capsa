@@ -26,7 +26,9 @@ const taskListSchema = `{
     "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled", "all"], "description": "Default: open"},
     "prefix": {"type": "string", "description": "A path prefix"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Tasks per page, 1 to 200; default 50"},
-    "cursor": {"type": "string", "description": "The previous page's next_cursor"}
+    "cursor": {"type": "string", "description": "The previous page's next_cursor"},
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "title", "status", "version", "depends_on", "blocked_by", "ready", "lease", "notes", "rank", "assign", "receipt", "receipt_reason"]}, "description": "The keys each row answers; leave out for the whole row"},
+    "view": {"type": "string", "enum": ["board"], "description": "board: the board's ready tasks alone, the first of them in path order — the scope's readiness, any addressee: a ready task addressed to another account stands there and task_claim next passes it; counts are in every answer"}
   },
   "anyOf": [{"required": ["bundle"]}, {"required": ["assignee"]}],
   "additionalProperties": false
@@ -43,7 +45,7 @@ const taskClaimSchema = `{
     "session": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "Your session's id, if your shell showed it (OPENCODE_SESSION_ID); else leave out"},
     "harness": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "The agent you run as, if you know it; the client's own name wins"},
     "machine": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "This machine's name, if your shell showed it (hostname); else leave out"},
-    "context": {"type": "boolean", "description": "Also answer what the memory holds on the task: the concepts nearest to its title and its dependencies (one search)"}
+    "context": {"type": "boolean", "description": "Also answer what the memory holds on the task: the concepts nearest to its title, each with the passage the search matched, and its dependencies (one search)"}
   },
   "required": ["bundle"],
   "additionalProperties": false

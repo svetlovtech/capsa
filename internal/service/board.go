@@ -244,10 +244,11 @@ func taskTitles(rows []store.TypedConcept) map[string]string {
 func laneTasks(rows []store.TypedConcept, deps []store.DependencyEdge, leases []store.TaskLease, now time.Time) [][]boardTask {
 	on := leasesByConcept(leases)
 	live := liveLeases(leases)
+	bySource := depsBySource(deps)
 	groups := make([][]boardTask, len(boardLanes))
 	sorted := taskColumn(rows)
 	for i := range sorted {
-		t := boardTaskOf(&sorted[i], deps, live, on, now)
+		t := boardTaskOf(&sorted[i], bySource[sorted[i].Path], live, on, now)
 		ci := slices.Index(boardLanes, t.lane)
 		if ci >= 0 {
 			groups[ci] = append(groups[ci], t)
@@ -269,11 +270,12 @@ func leasesByConcept(leases []store.TaskLease) map[int64]*store.TaskLease {
 }
 
 // boardTaskOf is one row with its view, its lease, its health and its lane. The card names the
-// lease on the task, a ran-out one too: its holder is known until the task is taken again.
+// lease on the task, a ran-out one too: its holder is known until the task is taken again. deps
+// are the row's own edges, as depsBySource keeps them.
 func boardTaskOf(r *store.TypedConcept, deps []store.DependencyEdge, live map[int64]store.TaskLease, on map[int64]*store.TaskLease, now time.Time) boardTask {
 	t := boardTask{row: *r, view: taskView(r, 0, deps, live)}
 	for _, d := range deps {
-		if d.SrcPath == r.Path && isClosedStatus(okf.TaskStatusOf(d.DstStatus)) {
+		if isClosedStatus(okf.TaskStatusOf(d.DstStatus)) {
 			t.blockedByAClosed = true
 		}
 	}

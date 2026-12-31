@@ -36,9 +36,9 @@ var (
 	taskListTool = &gomcp.Tool{
 		Name:  "task_list",
 		Title: "List tasks",
-		Description: "To see what is open: a bundle's open tasks in path order, the board's order task_claim next follows, lowest first; " +
-			"ready ones task_claim takes, blocked ones with blocked_by; other statuses with status; assignee (a login or mine): every bundle when bundle is left out. " +
-			"memory_search never shows them. Follow next_cursor.",
+		Description: "To see what is open: a bundle's tasks in path order, the order task_claim next follows; " +
+			"ready ones, blocked ones with blocked_by; other statuses with status; assignee (a login or mine): every bundle without bundle; " +
+			"fields picks keys, view board: ready ones, counts always. memory_search never shows them. Follow next_cursor.",
 		Annotations: &mcp.ReadOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
@@ -129,6 +129,12 @@ type taskListInput struct {
 	// Assignee is the account the tasks are addressed to: a login, mine for the caller's, or unassigned for the
 	// tasks addressed to nobody.
 	Assignee string `json:"assignee"`
+	// Fields names the keys a row answers; absent, the row is whole.
+	Fields []string `json:"fields"`
+	// View is the board's: "board" answers the board's ready tasks alone — the scope's readiness, any
+	// addressee, where task_claim next passes a ready task addressed to another account —, the first of
+	// them in path order; the counts stand in every answer.
+	View string `json:"view"`
 }
 
 // taskAssigneeMine is task_list's assignee that names the caller's own account.
@@ -140,18 +146,92 @@ const taskAssigneeMine = service.LoginMine
 // over every bundle is refused by a listing of one bundle, and the other way round.
 const taskScopeEvery = "*"
 
+// taskScopeBoardMark is the mark, beside a cursor's scope, of the page that the board's view made: `#` stands
+// outside the grammar of a login and of `unassigned`, so a cursor of the board is refused by the plain listing
+// of the same scope, and one of the plain listing by the board — a cursor continues the view that made it, or
+// nothing.
+const taskScopeBoardMark = "#board"
+
 // taskScopeKey is what a page's cursor is bound to beside the prefix and the status: the addressee, marked as
-// over every bundle where the listing names no bundle.
-func taskScopeKey(bundle, assignee string) string {
+// over every bundle where the listing names no bundle, and as the board's view when the listing asked for it.
+func taskScopeKey(bundle, assignee, view string) string {
+	key := assignee
 	if bundle == "" {
-		return taskScopeEvery + assignee
+		key = taskScopeEvery + assignee
 	}
-	return assignee
+	if view == taskViewBoard {
+		key += taskScopeBoardMark
+	}
+	return key
 }
 
 type taskListOutput struct {
-	Tasks      []service.TaskView `json:"tasks"`
-	NextCursor string             `json:"next_cursor,omitempty"`
+	Tasks      []taskRow `json:"tasks"`
+	NextCursor string    `json:"next_cursor,omitempty"`
+	// Counts is the board's counts of the listing's scope — the prefix and the addressee, every status: by
+	// status, by the first folder of the path, and the ready ones. Always in the answer, whatever the page.
+	Counts *service.TaskCounts `json:"counts"`
+}
+
+// TaskRowKeys are a task row's keys, in the type's order: what `fields` may name.
+var TaskRowKeys = []string{"bundle", "path", "title", "status", "version", "depends_on", "blocked_by", "ready", "lease", "notes", "rank",
+	"assign", "receipt", "receipt_reason"}
+
+// taskRow is a row of a page as answered: the service's view, whole, or projected to the keys `fields` named
+// — in the order of TaskRowKeys, which is the type's own. The schema stays the whole row's: a partial object
+// validates because the catalog's schema carries no `required`.
+type taskRow struct {
+	service.TaskView
+	keep map[string]bool
+}
+
+func (r taskRow) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
+	b, err := mcp.Project(r.TaskView, TaskRowKeys, r.keep)
+	if err != nil {
+		return nil, fmt.Errorf("task row: %w", err)
+	}
+	return b, nil
+}
+
+// taskRows is the service's views as the page's rows, projected by keep (nil: whole).
+func taskRows(views []service.TaskView, keep map[string]bool) []taskRow {
+	out := make([]taskRow, len(views))
+	for i := range views {
+		out[i] = taskRow{TaskView: views[i], keep: keep}
+	}
+	return out
+}
+
+// taskViewBoard is task_list's view that answers the board: the ready tasks alone.
+const taskViewBoard = "board"
+
+// taskFieldsUnknown is the refusal of a key `fields` named that a task row has not.
+const taskFieldsUnknown = "fields names a key a task row has not: %q; the keys are %s"
+
+// taskViewUnknown is the refusal of a view that is not the board's.
+const taskViewUnknown = "unknown view %q: board answers the ready tasks alone"
+
+// taskBoardNeedsBundle is the refusal of the board's view over every bundle: its cards are a bundle's.
+const taskBoardNeedsBundle = "view board names a bundle: its cards are one bundle's"
+
+// taskFields is the projection `fields` asked for, or a refusal: a key a row has not is refused before
+// anything is read.
+func (t *tools) taskFields(fields []string) (map[string]bool, *gomcp.CallToolResult) {
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	known := map[string]bool{}
+	for _, key := range TaskRowKeys {
+		known[key] = true
+	}
+	keep := map[string]bool{}
+	for _, key := range fields {
+		if !known[key] {
+			return nil, t.door.Invalid("task_list", taskFieldsUnknown, key, strings.Join(TaskRowKeys, ", "))
+		}
+		keep[key] = true
+	}
+	return keep, nil
 }
 
 type taskClaimInput struct {
@@ -321,6 +401,16 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 	if res != nil {
 		return res, out, nil
 	}
+	keep, res := t.taskFields(in.Fields)
+	if res != nil {
+		return res, out, nil
+	}
+	if in.View != "" && in.View != taskViewBoard {
+		return t.door.Invalid("task_list", taskViewUnknown, in.View), out, nil
+	}
+	if in.View == taskViewBoard && in.Bundle == "" {
+		return t.door.Invalid("task_list", taskBoardNeedsBundle), out, nil
+	}
 	assignee, asked := t.taskAssignee(&in, tok)
 	if asked && assignee == "" {
 		// mine from a token of the installation: the caller has no account, and no task is addressed to one — the
@@ -329,21 +419,34 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 		if in.Cursor != "" {
 			return t.door.Invalid("task_list", taskCursorAnother), out, nil
 		}
-		return nil, taskListOutput{Tasks: []service.TaskView{}}, nil
+		return nil, taskListOutput{Tasks: []taskRow{}, Counts: &service.TaskCounts{ByStatus: map[string]int{}, ByFolder: map[string]int{}}}, nil
 	}
 	// An addressee and no bundle: every bundle the token reads, each by its own order.
 	if assignee != "" && in.Bundle == "" {
-		return t.taskListAddressed(ctx, tok, &in, assignee)
+		return t.taskListAddressed(ctx, tok, &in, assignee, keep)
 	}
 	_, after, res := t.taskListAfter(&in, assignee)
 	if res != nil {
 		return res, out, nil
 	}
-	rows, next, err := t.door.Service().ListTasks(ctx, tok, in.Bundle, taskListFilter(&in, assignee, after))
+	filter := taskListFilter(&in, assignee, after)
+	counts, err := t.door.Service().CountTasks(ctx, tok, in.Bundle, filter)
 	if err != nil {
 		return t.door.Fail("task_list", err), out, nil
 	}
-	return t.taskListFitted(&in, assignee, rows, next)
+	var (
+		rows []service.TaskView
+		next string
+	)
+	if in.View == taskViewBoard {
+		rows, next, err = t.door.Service().BoardTasks(ctx, tok, in.Bundle, filter)
+	} else {
+		rows, next, err = t.door.Service().ListTasks(ctx, tok, in.Bundle, filter)
+	}
+	if err != nil {
+		return t.door.Fail("task_list", err), out, nil
+	}
+	return t.taskListFitted(&in, assignee, rows, next, counts, keep)
 }
 
 // taskAssigneeUnassigned is task_list's assignee that asks for the tasks addressed to nobody.
@@ -383,7 +486,7 @@ func taskListFilter(in *taskListInput, assignee, after string) service.TaskFilte
 
 // taskListAddressed is task_list with an addressee and no bundle: every bundle the token reads, the bundles in
 // the order of their slugs and each in path order, one page; its cursor names the bundle the page stopped in.
-func (t *tools) taskListAddressed(ctx context.Context, tok *store.Token, in *taskListInput, assignee string) (*gomcp.CallToolResult, taskListOutput, error) {
+func (t *tools) taskListAddressed(ctx context.Context, tok *store.Token, in *taskListInput, assignee string, keep map[string]bool) (*gomcp.CallToolResult, taskListOutput, error) {
 	var out taskListOutput
 	bundle, after, res := t.taskListAfter(in, assignee)
 	if res != nil {
@@ -391,11 +494,16 @@ func (t *tools) taskListAddressed(ctx context.Context, tok *store.Token, in *tas
 	}
 	filter := taskListFilter(in, assignee, after)
 	filter.CursorBundle = bundle
+	// The counts are the scope's, never a page's: the cursor is not theirs.
+	counts, err := t.door.Service().CountTasksAddressed(ctx, tok, &service.TaskFilter{Prefix: in.Prefix, Assignee: filter.Assignee, Unassigned: filter.Unassigned})
+	if err != nil {
+		return t.door.Fail("task_list", err), out, nil
+	}
 	rows, _, next, err := t.door.Service().ListTasksAddressed(ctx, tok, &filter)
 	if err != nil {
 		return t.door.Fail("task_list", err), out, nil
 	}
-	return t.taskListFitted(in, assignee, rows, next)
+	return t.taskListFitted(in, assignee, rows, next, counts, keep)
 }
 
 // taskListAfter is where the page starts: the bundle and the row after which its cursor names. A cursor of
@@ -406,31 +514,66 @@ func (t *tools) taskListAfter(in *taskListInput, assignee string) (bundle, after
 	if in.Cursor == "" {
 		return in.Bundle, "", nil
 	}
-	bundle, after, ok := t.door.PageBy(in.Cursor, taskScopeKey(in.Bundle, assignee), in.Prefix, in.Status)
+	bundle, after, ok := t.door.PageBy(in.Cursor, taskScopeKey(in.Bundle, assignee, in.View), in.Prefix, in.Status)
 	if !ok || in.Bundle != "" && bundle != in.Bundle {
 		return "", "", t.door.Invalid("task_list", taskCursorAnother)
 	}
 	return bundle, after, nil
 }
 
-// taskCursorAnother is the refusal of a cursor of another listing — another addressee, scope, status or prefix:
-// it is not continued. The listing that answers the empty page issues no cursor, and refuses one the same way.
-const taskCursorAnother = "the cursor belongs to another listing (another addressee, scope, status or prefix); start again without it"
+// taskCursorAnother is the refusal of a cursor of another listing — another addressee, scope, view, status or
+// prefix: it is not continued. The listing that answers the empty page issues no cursor, and refuses one the
+// same way.
+const taskCursorAnother = "the cursor belongs to another listing (another addressee, scope, view, status or prefix); start again without it"
+
+// taskCountsFolderCap is how many folders the answer's by_folder carries at most: the counts are the scope's,
+// whatever the page, and a key for every first path segment of a scope of many folders could outweigh the rows
+// — the highest counts are kept, ties by folder name, and the rest named by their number alone.
+const taskCountsFolderCap = 64
+
+// fitCounts is the counts a page answers, bounded: the folder cap first, then — while the envelope of the
+// page and its first row exceeds the byte budget — by_folder's least folders dropped, in the order the cap
+// kept them. FitRowsTo can give up only rows, so the counts leave the room the rows spend first: a page
+// whose counts alone stand over the budget would refuse every non-empty page of the scope.
+func (t *tools) fitCounts(in *taskListInput, assignee string, counts *service.TaskCounts, first []taskRow) *service.TaskCounts {
+	if counts == nil {
+		return nil
+	}
+	kept := counts.CapFolders(taskCountsFolderCap)
+	for len(kept) > 0 && !sdk.FitsBudget(t.taskListPage(in, assignee, first, counts), t.door.MaxResultBytes()) {
+		delete(counts.ByFolder, kept[len(kept)-1])
+		counts.ByFolderOmitted++
+		kept = kept[:len(kept)-1]
+	}
+	return counts
+}
 
 // taskListFitted is the page as answered: the service pages by the limit; the byte budget may cut the page
-// shorter, and the cursor follows the last row kept. A page with rows of which none fits is refused, naming the
-// budget and the first row: an empty page without a cursor reads as the listing's end, and the tasks after that row
-// would stay out of reach.
-func (t *tools) taskListFitted(in *taskListInput, assignee string, rows []service.TaskView, next string) (*gomcp.CallToolResult, taskListOutput, error) {
+// shorter, and the cursor follows the last row kept. The counts are fitted before the rows — the folder cap,
+// then the budget, so they are never what keeps a row out. Counts that stand over the budget even shrunk
+// refuse the page — an empty page's too, whose envelope is the counts alone. A page with rows of which none
+// fits is refused, naming the budget and the first row: an empty page without a cursor reads as the
+// listing's end, and the tasks after that row would stay out of reach.
+func (t *tools) taskListFitted(in *taskListInput, assignee string, views []service.TaskView, next string, counts *service.TaskCounts, keep map[string]bool) (*gomcp.CallToolResult, taskListOutput, error) {
 	var out taskListOutput
-	kept := mcp.FitRowsTo(t.door.MaxResultBytes(), rows, func(rows []service.TaskView) any { return t.taskListPage(in, assignee, rows) })
+	rows := taskRows(views, keep)
+	first := rows
+	if len(first) > 1 {
+		first = first[:1]
+	}
+	counts = t.fitCounts(in, assignee, counts, first)
+	kept := mcp.FitRowsTo(t.door.MaxResultBytes(), rows, func(rows []taskRow) any { return t.taskListPage(in, assignee, rows, counts) })
+	if counts != nil && !sdk.FitsBudget(t.taskListPage(in, assignee, nil, counts), t.door.MaxResultBytes()) {
+		return t.door.Fail("task_list", fmt.Errorf("the byte budget (%d bytes) cannot hold the scope's counts (%d folders left out already); narrow the prefix",
+			t.door.MaxResultBytes(), counts.ByFolderOmitted)), out, nil
+	}
 	if len(kept) == 0 && len(rows) > 0 {
 		return t.door.Fail("task_list", fmt.Errorf("the byte budget (%d bytes) cannot hold the first task of the page, %s; raise CAPSA_MCP_MAX_RESULT_BYTES",
-			t.door.MaxResultBytes(), rows[0].Path)), out, nil
+			t.door.MaxResultBytes(), views[0].Path)), out, nil
 	}
-	out = *t.taskListPage(in, assignee, kept)
+	out = *t.taskListPage(in, assignee, kept, counts)
 	if out.Tasks == nil {
-		out.Tasks = []service.TaskView{}
+		out.Tasks = []taskRow{}
 	}
 	if len(kept) == len(rows) && next == "" {
 		out.NextCursor = ""
@@ -438,10 +581,10 @@ func (t *tools) taskListFitted(in *taskListInput, assignee string, rows []servic
 	return nil, out, nil
 }
 
-// taskListPage is a page as answered: its rows, and the cursor of the last one kept — bound to the listing's
-// addressee, and over every bundle made for the bundle the last row is in.
-func (t *tools) taskListPage(in *taskListInput, assignee string, rows []service.TaskView) *taskListOutput {
-	o := taskListOutput{Tasks: rows}
+// taskListPage is a page as answered: its rows, the counts, and the cursor of the last row kept — bound to the
+// listing's addressee, and over every bundle made for the bundle the last row is in.
+func (t *tools) taskListPage(in *taskListInput, assignee string, rows []taskRow, counts *service.TaskCounts) *taskListOutput {
+	o := taskListOutput{Tasks: rows, Counts: counts}
 	if len(rows) > 0 {
 		// The cursor names the bundle the page stopped in: the listing's own, or — over every bundle, where a
 		// row names its — the last row's.
@@ -449,7 +592,7 @@ func (t *tools) taskListPage(in *taskListInput, assignee string, rows []service.
 		if bundle == "" {
 			bundle = rows[len(rows)-1].Bundle
 		}
-		o.NextCursor = t.door.PageByCursor(taskScopeKey(in.Bundle, assignee), bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
+		o.NextCursor = t.door.PageByCursor(taskScopeKey(in.Bundle, assignee, in.View), bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
 	}
 	return &o
 }
@@ -508,6 +651,15 @@ func (t *tools) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in ta
 	return nil, out, nil
 }
 
+// claimedMetaBytes is what a claim's answer carries beside the content and the context: the task's own
+// fields and its journal, measured as claimed() measures them — the paging keys at their longest — so
+// the window the content's cut leaves and the one the passages' cut leaves agree.
+func claimedMetaBytes(task *service.ClaimedTask, notes []taskNoteView) int {
+	return sdk.JSONBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
+		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, Session: task.Session, Harness: task.Harness,
+		Machine: task.Machine, ClaimedAt: task.ClaimedAt, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
+}
+
 // claimed is the answer's view of a claimed task, its content in a window
 // that leaves room for the context beside it (nil: none).
 func (t *tools) claimed(task *service.ClaimedTask, block *taskContextView) *claimedTask {
@@ -517,9 +669,7 @@ func (t *tools) claimed(task *service.ClaimedTask, block *taskContextView) *clai
 	out := &claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
 		Holder: task.Holder, Session: task.Session, Harness: task.Harness, Machine: task.Machine, ClaimedAt: task.ClaimedAt,
 		LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes}
-	overhead := sdk.JSONBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
-		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, Session: task.Session, Harness: task.Harness,
-		Machine: task.Machine, ClaimedAt: task.ClaimedAt, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
+	overhead := claimedMetaBytes(task, notes)
 	// The context beside the task is part of the answer too: its bytes are
 	// the window's to leave.
 	if block != nil {

@@ -310,6 +310,10 @@ type Config struct {
 	// (CAPSA_RERANK_TIMEOUT_SECONDS; 0: the default of 30 s). A call that runs out
 	// of it is a failing reranker: the search's own order stands.
 	RerankTimeout time.Duration
+	// RerankCacheTTL is how long the reranker's scores of a query over its candidates are answered again
+	// without a call (CAPSA_RERANK_CACHE_MIN; 60 minutes by default, 0: no cache). The key carries the
+	// candidates' versions, so a write is never answered from the cache.
+	RerankCacheTTL time.Duration
 	// RerankCandidates is how many concepts the reranker sees, the best chunk of each (0 = 20).
 	RerankCandidates int
 	// ConnectionPage is the most changes one pass of a connection reads from its provider (0 = 100; 1 to 1000).
@@ -662,6 +666,7 @@ func defaultConfig() Config {
 		RerankAPI:                  strings.TrimSpace(os.Getenv("CAPSA_RERANK_API")),
 		RerankWords:                true,
 		RerankTimeout:              rerank.DefaultTimeout,
+		RerankCacheTTL:             defaultRerankCacheMinutes * time.Minute,
 		RerankCandidates:           defaultRerankCandidates,
 		ConnectionPage:             defaultConnectionPage,
 		InstructionsFile:           strings.TrimSpace(os.Getenv("CAPSA_INSTRUCTIONS_FILE")),
@@ -1011,6 +1016,18 @@ func (c *Config) readRerank() error {
 		return fmt.Errorf("CAPSA_RERANK_TIMEOUT_SECONDS must be at most %d, got %d", maxTimeoutSeconds, timeout)
 	}
 	c.RerankTimeout = time.Duration(timeout) * time.Second
+	// The cache's span is read with the bound of a call, without a reranker too: 0 turns the cache off.
+	minutes, err := intEnv("CAPSA_RERANK_CACHE_MIN", defaultRerankCacheMinutes)
+	if err != nil {
+		return err
+	}
+	switch {
+	case minutes < 0:
+		return fmt.Errorf("CAPSA_RERANK_CACHE_MIN must be 0 or more, got %d", minutes)
+	case int64(minutes) > maxRerankCacheMinutes:
+		return fmt.Errorf("CAPSA_RERANK_CACHE_MIN must be at most %d, got %d", maxRerankCacheMinutes, minutes)
+	}
+	c.RerankCacheTTL = time.Duration(minutes) * time.Minute
 	if c.RerankBaseURL == "" {
 		// No reranker: the switches order nothing, so a value of theirs refuses no start.
 		return nil
@@ -1230,6 +1247,10 @@ func (c *Config) Validate() error {
 	// Zero is the default: a Config built by hand needs no timeout.
 	if c.RerankTimeout < 0 {
 		return fmt.Errorf("CAPSA_RERANK_TIMEOUT_SECONDS must be at least 1, got %d", int(c.RerankTimeout.Seconds()))
+	}
+	// Zero is off; a negative span is a mistake, as a negative timeout is.
+	if c.RerankCacheTTL < 0 {
+		return fmt.Errorf("CAPSA_RERANK_CACHE_MIN must be 0 or more, got %d", int(c.RerankCacheTTL.Minutes()))
 	}
 	if err := c.validateMCP(); err != nil {
 		return err
@@ -1491,6 +1512,13 @@ func (c *Config) instructionsText() (string, error) {
 
 // defaultRerankCandidates is what the benchmark settled on.
 const defaultRerankCandidates = 20
+
+// defaultRerankCacheMinutes is how long the reranker's cache answers a query over its candidates without a
+// call (CAPSA_RERANK_CACHE_MIN), and maxRerankCacheMinutes the most a setting may name: thirty days.
+const (
+	defaultRerankCacheMinutes = 60
+	maxRerankCacheMinutes     = 30 * 24 * 60
+)
 
 // VectorWidth is the width the vector indexes are built at: the configured provider's, none without a provider.
 func (c *Config) VectorWidth() uint {

@@ -122,20 +122,21 @@ Then, over that tree, `feat(mcp): memory_get reads a folder as a stream: a prefi
 Then, over that tree, `feat(mcp): a path_prefix that matches nothing answers near_prefixes` (#1568) landed: +274 B on all/all, all/read, all/write, memory+lint/all, memory+lint/read, memory+lint/write, memory+tasks/all, memory+tasks/read, memory+tasks/write, memory/all, memory/read, memory/write; +137 B on core/all, core/read, core/write (measured on the merged tree by the hand, between two landings).
 Then, over that tree, `feat(mcp): unchanged — the same token reading the same version again gets the marker, not the file` landed: +242 B on every set and profile — `force` in the input schema of `memory_get`, `unchanged` and `read_at` in its output (measured on the branch before its landing, 2026-12-31).
 Then, over that tree, `feat(service): the ledger of the answers' bytes — by tool, by token, by bundle, a day` (#1576) landed: +325 B on all/all, all/read, all/write, memory+lint/all, memory+lint/read, memory+lint/write (measured on the merged tree by the hand, between two landings).
+Then, over that tree, `feat(mcp): task_list takes fields and answers the board's counts, task_claim with context answers passages` (#1567) landed: +804 B on all/all, all/write, memory+tasks/all, memory+tasks/write; +733 B on all/read, memory+tasks/read (measured on the merged tree by the hand, between two landings).
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 362 09 | 362 09 |
-| `all` | `write` | 22 | 590 56 | 590 56 |
-| `all` | `all` | 22 | 590 56 | 590 56 |
+| `all` | `read` | 11 | 369 42 | 369 42 |
+| `all` | `write` | 22 | 598 60 | 598 60 |
+| `all` | `all` | 22 | 598 60 | 598 60 |
 | `memory` | `read` | 8 | 275 23 | 275 23 |
 | `memory` | `write` | 15 | 428 99 | 428 99 |
 | `memory` | `all` | 15 | 428 99 | 428 99 |
 | `memory+lint` | `read` | 10 | 340 18 | 340 18 |
 | `memory+lint` | `write` | 17 | 493 94 | 493 94 |
 | `memory+lint` | `all` | 17 | 493 94 | 493 94 |
-| `memory+tasks` | `read` | 9 | 297 14 | 297 14 |
-| `memory+tasks` | `write` | 20 | 525 61 | 525 61 |
-| `memory+tasks` | `all` | 20 | 525 61 | 525 61 |
+| `memory+tasks` | `read` | 9 | 304 47 | 304 47 |
+| `memory+tasks` | `write` | 20 | 533 65 | 533 65 |
+| `memory+tasks` | `all` | 20 | 533 65 | 533 65 |
 | `core` | `read` | 4 | 169 54 | 169 54 |
 | `core` | `write` | 6 | 238 64 | 238 64 |
 | `core` | `all` | 6 | 238 64 | 238 64 |
