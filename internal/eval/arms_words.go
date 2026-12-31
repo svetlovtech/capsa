@@ -57,8 +57,111 @@ type Words interface {
 	IndexWords(text string) []string
 }
 
+// WordsOf is how the run reaches the store of every database its search asks — the service's own selection, a base's
+// database of its own among them, never a store opened by the configuration alone: ask stands on each in turn, its
+// error ends the walk. The caller gives it in Options.WordsOf; the run binds it to its token once the import wrote the
+// corpus (bindWords).
+type WordsOf func(ctx context.Context, tok *store.Token, ask func(Words) error) error
+
+// everyWords is Words over the databases the run's search asks: the dual index made and filled on each before a
+// question is asked; a question asked on each and the answers made one — best first, a tie keeping the earlier
+// database's hit, the limit's first, as the service makes the legs' answers one —; the terms' document frequency
+// summed over them; and the normaliser the first database's: one rule makes the index's words of the query and of
+// its candidates, wherever the chunk stands.
+type everyWords struct {
+	of   WordsOf
+	tok  *store.Token
+	norm Words
+}
+
+// each stands ask on the store of every database the search asks, and keeps the first as the normaliser's.
+func (e *everyWords) each(ctx context.Context, ask func(Words) error) error {
+	return e.of(ctx, e.tok, func(w Words) error {
+		if e.norm == nil {
+			e.norm = w
+		}
+		return ask(w)
+	})
+}
+
+func (e *everyWords) EnsureDualWords(ctx context.Context) error {
+	return e.each(ctx, func(w Words) error { return w.EnsureDualWords(ctx) })
+}
+
+func (e *everyWords) FillDualWords(ctx context.Context) (int, error) {
+	var total int
+	err := e.each(ctx, func(w Words) error {
+		n, err := w.FillDualWords(ctx)
+		total += n
+		return err
+	})
+	return total, err
+}
+
+func (e *everyWords) SearchFTSDual(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error) {
+	var out []store.Hit
+	err := e.each(ctx, func(w Words) error {
+		hits, err := w.SearchFTSDual(ctx, text, f, limit)
+		out = append(out, hits...)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(out, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+	return out[:min(len(out), max(limit, 0))], nil
+}
+
+func (e *everyWords) TermDocs(ctx context.Context, terms []string) (int, map[string]int, error) {
+	var indexed int
+	docs := make(map[string]int, len(terms))
+	err := e.each(ctx, func(w Words) error {
+		n, d, err := w.TermDocs(ctx, terms)
+		if err != nil {
+			return err
+		}
+		indexed += n
+		for t, c := range d {
+			docs[t] += c
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	return indexed, docs, nil
+}
+
+func (e *everyWords) IndexWords(text string) []string {
+	if e.norm == nil {
+		return nil
+	}
+	return e.norm.IndexWords(text)
+}
+
 // errNoWords: an arm of the words without the store's doors.
 var errNoWords = errors.New("capsa eval: the arms of the words read the store's own index: open the database")
+
+// bindWords is the arms' door bound to the run's token, once the import wrote the corpus and before a question is
+// asked: the store of every database the run's search asks (WordsOf), or the one given ready (Words). For the
+// dual-token arm alone the dual index is made and filled on each — never by a start and never by the ledger.
+// Nothing runs for another arm.
+func bindWords(ctx context.Context, opts *Options, tok *store.Token) error {
+	if opts.Arm == nil || !IsWordArm(opts.Arm.Fusion) {
+		return nil
+	}
+	if opts.WordsOf != nil {
+		e := &everyWords{of: opts.WordsOf, tok: tok}
+		if err := e.each(ctx, func(Words) error { return nil }); err != nil {
+			return fmt.Errorf("the databases of the search: %w", err)
+		}
+		if e.norm == nil {
+			return errNoWords
+		}
+		opts.Words = e
+	}
+	return makeDualWords(ctx, opts)
+}
 
 // makeDualWords is the dual index's stand before the dual-token arm asks a question: made by the run alone, after
 // the import wrote the chunks — never by a start and never by the ledger. Nothing runs for another arm.

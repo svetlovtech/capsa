@@ -106,6 +106,39 @@ func (s *Service) holdRows(ctx context.Context, rows []store.BundleDatabase, rea
 	return batch, nil
 }
 
+// WalkSearchStores is how a read that names no base and asks the stores themselves — never through the search —
+// reaches the databases the search would ask: the home's alone with the setting off or when no base of the
+// caller's is registered, else every database with a base of the caller's in it, the home's among them, each once
+// in the registry's order, their stores held a batch at a time as the search holds them. A database that cannot
+// be opened is left out, as a read's is. An error of run on a database ends the walk with it, after the databases
+// before it were asked. read names the caller in the log's line of a database left out.
+func (s *Service) WalkSearchStores(ctx context.Context, tok *store.Token, read string, run func(repo store.Store) error) error {
+	if s.baseStores == nil {
+		return run(s.repo)
+	}
+	dbs, err := s.storesOfEveryBase(ctx, tok)
+	if err != nil {
+		return err
+	}
+	if len(dbs.rows) == 0 {
+		return run(dbs.repos[0])
+	}
+	for start := 0; start < len(dbs.rows); start += maxHeldStores {
+		batch, err := s.holdRows(ctx, dbs.rows[start:min(start+maxHeldStores, len(dbs.rows))], read)
+		if err != nil {
+			return err
+		}
+		for _, repo := range batch.repos {
+			if err := run(repo); err != nil {
+				batch.release()
+				return err
+			}
+		}
+		batch.release()
+	}
+	return nil
+}
+
 // walkDatabases is how a pass runs over the installation: run on the home's store, then on the store of every base that
 // has a database — one after another, never together, each database once in the registry's order. The registry is read
 // once, in the home. A store of a base is held while the pass runs on it (holdStore) and let go after: a walk over more

@@ -394,8 +394,8 @@ type evalRun struct {
 	several bool
 	// literal reads the substring arm's matches; nil when no arm needs it.
 	literal eval.Literal
-	// words is the store the arms of the words read; nil when no arm needs it.
-	words eval.Words
+	// words is how the arms of the words reach the store — the databases their search asks; nil when no arm needs it.
+	words eval.WordsOf
 }
 
 // evalRunPrepared refuses what the usage rules out before anything is read or
@@ -426,26 +426,12 @@ func (c *cli) evalRunPrepared(cmd *cobra.Command, in *evalRunFlags) (*evalRun, f
 	if err := r.openService(c); err != nil {
 		return nil, nil, err
 	}
+	if r.words, err = c.wordsResolver(r.fused, r.svc); err != nil {
+		return nil, nil, err
+	}
 	var closeLiteral func()
 	if r.literal, closeLiteral, err = c.substringLiteral(cmd, r.fused, in.limit); err != nil {
 		return nil, nil, err
-	}
-	words, closeWords, err := c.wordsDoors(cmd, r.fused)
-	if err != nil {
-		if closeLiteral != nil {
-			closeLiteral()
-		}
-		return nil, nil, err
-	}
-	r.words = words
-	if closeWords != nil {
-		closedLiteral := closeLiteral
-		closeLiteral = func() {
-			if closedLiteral != nil {
-				closedLiteral()
-			}
-			closeWords()
-		}
 	}
 	// Every arm in this one process: a question's vector is made once, and the
 	// import is the first arm's alone.
@@ -681,23 +667,27 @@ func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit in
 	return literal, func() { _ = st.Close() }, nil
 }
 
-// wordsDoors opens the store the arms of the words read through: the dual
-// index is made and filled by the run itself, after its import — never by a
-// start. The answered function closes the store; nil when no arm needs it.
-// An arm of the words is refused here, where the normalisation is off: the
-// store refuses it after, and the import would have written the corpus.
-func (c *cli) wordsDoors(cmd *cobra.Command, fused []eval.Fusion) (eval.Words, func(), error) {
+// wordsResolver is how the arms of the words reach the store: the databases their search asks — the service's own
+// selection, walked after the import wrote the corpus, a base's database of its own among them — never a store the
+// command opens by the configuration alone, which is the home's: an import that writes a base into a database of its
+// own leaves the home without a chunk of the corpus. nil when no arm needs it. An arm of the words is refused here,
+// where the normalisation is off: the store refuses it after, and the import would have written the corpus.
+func (c *cli) wordsResolver(fused []eval.Fusion, svc *service.Service) (eval.WordsOf, error) {
 	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsWordArm(a.Fusion) }) {
-		return nil, nil, nil
+		return nil, nil
 	}
 	if !c.cfg.FTSNorm {
-		return nil, nil, errors.New("an arm of the words asks the index the normaliser of the words makes: CAPSA_FTS_NORM is off")
+		return nil, errors.New("an arm of the words asks the index the normaliser of the words makes: CAPSA_FTS_NORM is off")
 	}
-	st, _, _, err := c.openStore(cmd.Context(), &c.cfg)
-	if err != nil {
-		return nil, nil, fmt.Errorf("open the database: %w", err)
-	}
-	return st, func() { _ = st.Close() }, nil
+	return func(ctx context.Context, tok *store.Token, ask func(eval.Words) error) error {
+		return svc.WalkSearchStores(ctx, tok, "eval", func(st store.Store) error {
+			w, ok := st.(eval.Words)
+			if !ok {
+				return errors.New("the store has no door of the words")
+			}
+			return ask(w)
+		})
+	}, nil
 }
 
 // write asks every arm in this one process; a list prints as a list.
@@ -775,7 +765,7 @@ func (r *evalRun) options(noImport bool, a *eval.Fusion, p *eval.Prior, g *eval.
 		Corpus: in.corpus, Questions: r.questions, Slug: r.slug, Mode: in.mode, Limit: in.limit, NoImport: noImport, Wrap: in.wrap,
 		AllowSecrets: in.allowSecrets, Restrict: in.restrict,
 		Actor: "cli:eval", Reranker: r.asked, Version: buildVersion(), Commit: buildCommit(), Configuration: r.recorded, Split: r.split, Gate: g, Arm: a,
-		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, Words: r.words, Shape: shape, Cases: in.cases,
+		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, WordsOf: r.words, Shape: shape, Cases: in.cases,
 		// The chunks the import left pending are embedded before a question is asked;
 		// the word search waits for no vector, so its note is not printed.
 		IndexStep: func(ctx context.Context) (eval.IndexStep, error) {

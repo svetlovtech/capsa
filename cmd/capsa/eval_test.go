@@ -1018,7 +1018,9 @@ func TestEvalRunJudgesAPassage(t *testing.T) {
 }
 
 // The two arms of the words ride `--mode fts` in one process, each apart: the dual index is made by the run after
-// its import and the word leg's feedback asks the leg twice — a document an arm answers, over the smoke corpus.
+// its import and the word leg's feedback asks the leg twice — a document an arm, over the smoke corpus. The corpus
+// stands in a database of its own (the setting's default), and each arm answers its gold document from there: the
+// arms read the databases their search asks, never the home alone, where no chunk of the corpus is.
 func TestEvalRunUnderTheArmsOfTheWords(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
@@ -1035,5 +1037,11 @@ func TestEvalRunUnderTheArmsOfTheWords(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, name, arm["fusion"], "a document an arm, in the order asked")
 		assert.Equal(t, modeFTS, arm["mode"])
+		// The positive question's gold document is among the arm's answer, from the corpus's own database: R@5 is
+		// a hundred times the share of the answerable questions found within five hits.
+		assert.EqualValues(t, 1, docs[i]["answerable"], name)
+		metrics, ok := docs[i]["metrics"].(map[string]any)
+		require.True(t, ok, name)
+		assert.Equal(t, 100.0, metrics["R@5"], "%s: the gold document retrieved", name)
 	}
 }

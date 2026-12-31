@@ -242,9 +242,12 @@ type Options struct {
 	// Literal, with the substring arm (armSubstring), is where the arm reads
 	// the engine's literal matches from (arms_substr.go). nil: none.
 	Literal Literal
-	// Words, with an arm of the words (arms_words.go), is the store as the arm reads it: the dual index, the
-	// terms' document frequency and the index's normaliser. nil: none — the arm is refused without it.
+	// Words, with an arm of the words (arms_words.go), is the store as the arm reads it, given ready: the dual index,
+	// the terms' document frequency and the index's normaliser. nil: none — the arm is refused without it or WordsOf.
 	Words Words
+	// WordsOf, with an arm of the words, is how the run reaches the store of every database its search asks — the
+	// service's own selection —, bound to the run's token after the import wrote the corpus. nil: none.
+	WordsOf WordsOf
 	// Shape, with a shape arm (arms_shape.go), counts what the arm did; the
 	// folder share is read for every arm with it or without. nil: none.
 	Shape *Shape
@@ -318,9 +321,6 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	if opts.Baseline != "" {
 		return runBaseline(ctx, svc, opts, rep)
 	}
-	if err := makeDualWords(ctx, opts); err != nil {
-		return nil, err
-	}
 	return runArm(ctx, svc, opts, rep)
 }
 
@@ -359,7 +359,7 @@ func refuseArm(opts *Options) error {
 		return errNoLiteral
 	}
 	// So is an arm of the words without the store's doors.
-	if opts.Arm != nil && IsWordArm(opts.Arm.Fusion) && opts.Words == nil {
+	if opts.Arm != nil && IsWordArm(opts.Arm.Fusion) && opts.Words == nil && opts.WordsOf == nil {
 		return errNoWords
 	}
 	// So is a full-context arm with no window to fill.
@@ -459,6 +459,10 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 	// filter of every leg asked, as it does for a token made with --bundles.
 	if opts.Restrict {
 		tok.BundleIDs = []string{rep.bundleID}
+	}
+	// The arms of the words read the databases this token's search asks: bound here, after the import.
+	if err := bindWords(ctx, opts, tok); err != nil {
+		return nil, err
 	}
 	// A prior is fed first: the dev half's answers, for its counter or its
 	// clock. Use and age are refused without a split before the import costs.

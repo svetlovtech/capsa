@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -60,6 +61,113 @@ func TestTheDualSearchAsksUnderTheTokensRestriction(t *testing.T) {
 			assert.Equal(t, []string{"the-corpus"}, tok.BundleIDs, tc.name)
 		}
 	}
+}
+
+// fakeWords is one database as the arms of the words read it: where it stands in the walk, what its dual search
+// answers, how many chunks it indexes, and the words its normaliser makes.
+type fakeWords struct {
+	name     string
+	hits     []store.Hit
+	indexed  int
+	docs     map[string]int
+	words    []string
+	ensured  int
+	filled   int
+	refusing error
+}
+
+func (f *fakeWords) EnsureDualWords(context.Context) error {
+	f.ensured++
+	return f.refusing
+}
+func (f *fakeWords) FillDualWords(context.Context) (int, error) {
+	f.filled++
+	return len(f.hits), f.refusing
+}
+func (f *fakeWords) SearchFTSDual(context.Context, string, *store.Filter, int) ([]store.Hit, error) {
+	return f.hits, f.refusing
+}
+func (f *fakeWords) TermDocs(context.Context, []string) (int, map[string]int, error) {
+	return f.indexed, f.docs, f.refusing
+}
+func (f *fakeWords) IndexWords(string) []string { return f.words }
+
+// walkOf is a WordsOf over the databases given, in their order; the walk is counted.
+func walkOf(databases ...*fakeWords) (WordsOf, *int) {
+	walks := new(int)
+	return func(_ context.Context, tok *store.Token, ask func(Words) error) error {
+		*walks++
+		for _, d := range databases {
+			if err := ask(d); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, walks
+}
+
+// The arms' door over several databases: the dual index is made and filled on each, a question is asked on each and
+// the answers are made one — best first whatever the database, a tie keeping the earlier database's hit, the limit's
+// first —, the terms' document frequency is summed, and the normaliser is the first database's.
+func TestTheArmsOfTheWordsReadEveryDatabaseOfTheSearch(t *testing.T) {
+	home := &fakeWords{name: "home", hits: []store.Hit{{Path: "a", Score: 3}, {Path: "c", Score: 1}}, indexed: 10,
+		docs: map[string]int{"stem": 1}, words: []string{"queri"}}
+	base := &fakeWords{name: "base", hits: []store.Hit{{Path: "b", Score: 3}, {Path: "d", Score: 2}}, indexed: 30,
+		docs: map[string]int{"stem": 2}, words: []string{"other"}}
+	of, walks := walkOf(home, base)
+	tok := &store.Token{}
+	e := &everyWords{of: of, tok: tok}
+	require.NoError(t, e.EnsureDualWords(t.Context()))
+	total, err := e.FillDualWords(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 4, total, "each database's fill counts for the walk")
+	assert.Equal(t, 1, home.ensured, "the home's index is made")
+	assert.Equal(t, 1, base.ensured, "and the base's, in a database of its own")
+
+	hits, err := e.SearchFTSDual(t.Context(), "a question", nil, 3)
+	require.NoError(t, err)
+	require.Len(t, hits, 3, "the limit's first over every database")
+	assert.Equal(t, []string{"a", "b", "d"}, []string{hits[0].Path, hits[1].Path, hits[2].Path}, "best first, a tie keeping the earlier database's")
+
+	indexed, docs, err := e.TermDocs(t.Context(), []string{"stem"})
+	require.NoError(t, err)
+	assert.Equal(t, 40, indexed, "the chunks of every database")
+	assert.Equal(t, map[string]int{"stem": 3}, docs, "a term's documents summed")
+	assert.Equal(t, []string{"queri"}, e.IndexWords("query"), "the first database's normaliser")
+	assert.Equal(t, 4, *walks, "a door is a walk; the normaliser's is not")
+}
+
+// An error of one database ends the walk with it, and nothing of the databases after it is asked; a walk that stands
+// on no database is a door the run refuses.
+func TestTheArmsOfTheWordsStopAtADatabasesError(t *testing.T) {
+	first := &fakeWords{name: "first", refusing: errors.New("the server closed the connection")}
+	second := &fakeWords{name: "second"}
+	of, _ := walkOf(first, second)
+	e := &everyWords{of: of}
+	err := e.EnsureDualWords(t.Context())
+	require.ErrorContains(t, err, "the server closed the connection")
+	assert.Equal(t, 0, second.ensured, "the database after the failing one is not asked")
+
+	none, _ := walkOf()
+	opts := &Options{Arm: &Fusion{Fusion: ArmPRFWords}, WordsOf: none}
+	err = bindWords(t.Context(), opts, &store.Token{})
+	require.ErrorIs(t, err, errNoWords, "a walk over no database")
+}
+
+// The run refuses an arm of the words without a door — ready or through the service — before the import costs anything,
+// and another arm never walks.
+func TestAnArmOfTheWordsIsRefusedWithoutADoor(t *testing.T) {
+	for _, opts := range []*Options{
+		{Arm: &Fusion{Fusion: ArmDualToken}},
+		{Arm: &Fusion{Fusion: ArmPRFWords}},
+	} {
+		require.ErrorIs(t, refuseArm(opts), errNoWords)
+	}
+	of, walks := walkOf(&fakeWords{})
+	require.NoError(t, refuseArm(&Options{Arm: &Fusion{Fusion: ArmDualToken}, WordsOf: of}))
+	other := &Options{Arm: &Fusion{Fusion: "another-arm"}, WordsOf: of}
+	require.NoError(t, bindWords(t.Context(), other, &store.Token{}))
+	assert.Equal(t, 0, *walks, "no walk for another arm")
 }
 
 // The two arms of the words ride `--arm` as the substring's do: by their name, without the cut, and an unknown name
