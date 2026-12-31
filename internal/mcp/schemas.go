@@ -381,18 +381,32 @@ const moveSchema = `{
   "additionalProperties": false
 }`
 
-// mergeSchema is memory_merge's input: a bundle and the two paths of one bundle's documents — the one kept and the one
-// dropped, named as memory_get names a path — and the kept path's expected version, as every write takes one.
+// mergeSchema is memory_merge's input: the single form as it was — a bundle and the two paths of one bundle's
+// documents, the one kept and the one dropped, named as memory_get names a path, with the kept path's expected
+// version, as every write takes one — or `items`, a batch of pairs, each one merge as the single form takes it.
 const mergeSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
     "keep": {"type": "string"},
     "drop": {"type": "string"},
-    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the kept path's stored version; absent: no check"}
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the kept path's stored version; absent: no check"},
+    "items": {"type": "array", "minItems": 1, "maxItems": 16, "description": "A batch, 1 to 16 pairs: each one merge as the single form takes it — keep and drop, the kept path's expected_version with it — made in the items' order, each its own sequence of writes and audit rows. A refused pair refuses itself alone and the others stand. Takes no keep, drop or expected_version of its own at the top level", "items": {
+      "type": "object",
+      "properties": {
+        "keep": {"type": "string"},
+        "drop": {"type": "string"},
+        "expected_version": {"type": "integer", "minimum": 1, "description": "As the single form takes it"}
+      },
+      "required": ["keep", "drop"],
+      "additionalProperties": false
+    }}
   },
-  "required": ["bundle", "keep", "drop"],
-  "additionalProperties": false
+  "required": ["bundle"],
+  "additionalProperties": false,
+  "allOf": [{"if": {"required": ["items"]}, "then": {
+    "properties": {"keep": false, "drop": false, "expected_version": false}
+  }, "else": {"required": ["keep", "drop"], "properties": {"items": false}}}]
 }`
 
 // expectedVersion is memory_store's `expected_version` property: absent is no check, 0 is create-only,
