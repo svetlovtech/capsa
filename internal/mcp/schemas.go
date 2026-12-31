@@ -414,6 +414,20 @@ const digestSchema = `{
   "additionalProperties": false
 }`
 
+// diffSchema is memory_diff's input: the bundle, the path, the two versions — from 0 the one before to, to 0
+// the latest — and the cursor a page answered with.
+const diffSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string", "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
+    "path": {"type": "string", "maxLength": 4096, "description": "Required: the concept's path"},
+    "from": {"type": "integer", "minimum": 0, "description": "The older version; 0: the one before to — nothing, for a first version"},
+    "to": {"type": "integer", "minimum": 0, "description": "The newer version; 0: the latest"},
+    "cursor": {"type": "string", "maxLength": 8192, "description": "next_cursor when has_more: the rest of the sections, asked with the same bundle, path, from and to"}
+  },
+  "additionalProperties": false
+}`
+
 // changesSchema is memory_changes' input: the feed of what changed, oldest first, from a cursor — an
 // integer over one log, or the position's text (cursor) over several — or from a time (since_time, for a
 // client that kept no cursor). None given is a baseline at the head; two are refused by the service, as is a

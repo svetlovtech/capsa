@@ -246,7 +246,7 @@ var bare = map[string]bool{
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
 	toolMemorySearch: true, toolMemoryContext: true, toolMemoryRead: true, toolMemoryGet: true, toolFile: true, toolMemoryLinks: true, toolMemoryList: true, toolMemoryMap: true,
-	toolMemoryChanges: true, toolMemoryDigest: true, toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true, toolMemoryStart: true,
+	toolMemoryChanges: true, toolMemoryDigest: true, toolMemoryDiff: true, toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true, toolMemoryStart: true,
 }
 
 // A token sees exactly the tools its scopes allow, in the registration order, each
@@ -254,10 +254,10 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		tokenReader: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami, toolMemoryStart},
-		tokenWriter: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
+		tokenReader: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryDiff, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami, toolMemoryStart},
+		tokenWriter: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryDiff, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami, toolMemoryStart},
-		tokenAdmin: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
+		tokenAdmin: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryDiff, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami, toolMemoryStart},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -497,7 +497,7 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore, toolMemoryWhoami, toolMemoryStart}
+	memory := []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryDiff, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore, toolMemoryWhoami, toolMemoryStart}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
@@ -505,7 +505,7 @@ func TestToolGroups(t *testing.T) {
 		"memory only":    {groupMemory, memory},
 		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:17:17]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami, toolMemoryStart)},
 		groupCore:        {groupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
-		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
+		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryDiff, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami, toolMemoryStart}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1028,7 +1028,7 @@ func TestHealthTool(t *testing.T) {
 
 	// A read tool at its house place: after okf_lint, before the tasks.
 	_, listing := e.rpc("tools/list", "")
-	assert.Equal(t, []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami, toolMemoryStart},
+	assert.Equal(t, []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryDiff, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami, toolMemoryStart},
 		mustNames(t, e))
 	for _, tool := range listing.Result.Tools {
 		if tool.Name != toolMemoryHealth {

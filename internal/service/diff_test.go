@@ -88,6 +88,6 @@ func TestDiffSectionsEmptyAndInvalid(t *testing.T) {
 		{"Setup", DiffAdded, "", "\nrun it.\n\n"},
 		{"Setup > Steps", DiffAdded, "", "\n1. one\n"},
 	}, rows)
-	_, err := diffSections("", diffFile)
+	_, err := diffSections("no frontmatter", diffFile)
 	require.ErrorIs(t, err, ErrInvalidConcept)
 }

@@ -59,7 +59,7 @@ func (s *Service) DiffVersions(ctx context.Context, tok *store.Token, slug, conc
 	if to <= 0 {
 		to = c.Version
 	}
-	if from < 0 || from >= to {
+	if from <= 0 || from >= to {
 		from = to - 1 // the version before to; a first version is compared with nothing
 	}
 	after, err := diffContent(ctx, repo, c, to)
@@ -165,15 +165,19 @@ func diffTree(content string) (*diffNode, error) {
 	return root, nil
 }
 
-// diffSections is the difference of two files by their heading trees: the sections of equal heading —
+// diffSections is the difference of two files by their heading trees — an empty earlier file is no file, the
+// nothing a first version was written over: the sections of equal heading —
 // the whole chain — are compared by their own text, and the rest are added or removed. A changed or a
 // removed section stands where the earlier version had it; an added one where the later version has it,
 // before the kept section it precedes. Under a renamed heading every section is added or removed, as its
 // chain changed with it.
 func diffSections(before, after string) ([]SectionDiff, error) {
-	a, err := diffTree(before)
-	if err != nil {
-		return nil, err
+	var err error
+	a := &diffNode{} // nothing stands before a first version: every section is added
+	if before != "" {
+		if a, err = diffTree(before); err != nil {
+			return nil, err
+		}
 	}
 	b, err := diffTree(after)
 	if err != nil {
