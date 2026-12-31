@@ -72,7 +72,7 @@ capsa import --dir ~/notes/kb --slug kb
 capsa stats
 ```
 
-It becomes the bundle `kb`, mounted into the container. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
+It becomes the bundle `kb`, stored in the database. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
 
 ## The tools
 
