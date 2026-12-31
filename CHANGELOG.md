@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 ### Added
+- **mcp** — `task_claim` with `context: true` answers the passage of each nearest concept: `context.related[]` carries `passage`, the chunk the search matched as `memory_search` answers it as `text`, so the second turn of search and read is not needed. The other keys of the context are fitted to 2 000 bytes as before; the passages stand whole within 4 000 bytes beside them and are cut to one cap when they do not fit, the task's content keeping 2 000 bytes of the budget.
 - **adminui** — the API page carries its groups as a contents: a group a link with its count of routes, and each group's title is the anchor — sixteen groups and 135 routes were one scroll with no way to the sixth.
 - **adminui** — the console's loading copy is in one voice: every screen says «Reading …» (eighty-six said «Loading …»).
 

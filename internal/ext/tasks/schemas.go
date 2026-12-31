@@ -43,7 +43,7 @@ const taskClaimSchema = `{
     "session": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "Your session's id, if your shell showed it (OPENCODE_SESSION_ID); else leave out"},
     "harness": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "The agent you run as, if you know it; the client's own name wins"},
     "machine": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "This machine's name, if your shell showed it (hostname); else leave out"},
-    "context": {"type": "boolean", "description": "Also answer what the memory holds on the task: the concepts nearest to its title and its dependencies (one search)"}
+    "context": {"type": "boolean", "description": "Also answer what the memory holds on the task: the concepts nearest to its title, each with the passage the search matched, and its dependencies (one search)"}
   },
   "required": ["bundle"],
   "additionalProperties": false

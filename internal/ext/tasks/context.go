@@ -5,7 +5,10 @@ package tasks
 
 import (
 	"context"
+	"slices"
+	"unicode/utf8"
 
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/sdk"
@@ -17,6 +20,17 @@ import (
 // from their end, blocked_by before depends_on (the ones not done).
 const claimContextBytes = 2000
 
+// claimPassageBytes is how much of the byte budget a claim's answer spends on the passages of its context,
+// beside claimContextBytes: the chunk the search matched of each nearest concept, as memory_search's text.
+// Whole when they all stand in it; else every passage is cut to one cap of bytes, the longest that fits, and
+// ends with the marker of what was left out. The room is never more than the budget leaves over the context's
+// other keys, the task's own fields and claimTaskFloor of its content.
+const claimPassageBytes = 4000
+
+// claimTaskFloor is what the task's content keeps of the budget whatever the context takes: the passages are
+// cut before the work is.
+const claimTaskFloor = 2000
+
 // contextUnreadReason is what a context says when it could not be read: the
 // claim is made and its lease stands, and an error would read as a claim
 // that failed.
@@ -24,8 +38,9 @@ const contextUnreadReason = "the context could not be read"
 
 // taskContextView is the context of a claim as the answer carries it: the
 // mode of the search that answered and why it fell back, the concepts
-// nearest to the task's title, and the task's dependencies — every one, and
-// the ones not done yet. truncated says the byte budget cut something.
+// nearest to the task's title — each with the passage the search matched —,
+// and the task's dependencies — every one, and the ones not done yet.
+// truncated says the byte budget cut something.
 type taskContextView struct {
 	Mode      string        `json:"mode"`
 	Fallback  string        `json:"fallback_reason,omitempty"`
@@ -35,9 +50,10 @@ type taskContextView struct {
 	BlockedBy []contextTask `json:"blocked_by"`
 }
 
-// contextHit is a concept the search answered: a way in — memory_get or
-// memory_search with fields brings the text — never the answer itself: no
-// text, no heading.
+// contextHit is a concept the search answered: where it is, and the passage
+// the search matched — the chunk's text, as memory_search's text, cut to the
+// passages' room with the marker saying how many bytes were left out. Absent
+// when the chunk is empty.
 type contextHit struct {
 	Bundle      string  `json:"bundle"`
 	Path        string  `json:"path"`
@@ -47,6 +63,7 @@ type contextHit struct {
 	Status      string  `json:"status"`
 	TrustTier   string  `json:"trust_tier"`
 	Score       float32 `json:"score"`
+	Passage     string  `json:"passage,omitempty"`
 }
 
 // contextTask is a dependency of the task as the context names it.
@@ -66,7 +83,75 @@ func (t *tools) claimContext(ctx context.Context, tok *store.Token, task *servic
 		t.door.Log().Warn("capsa: the context of a claim was not read", "bundle", task.Bundle, "path", task.Path, "error", err)
 		return &taskContextView{Fallback: contextUnreadReason, Related: []contextHit{}, DependsOn: []contextTask{}, BlockedBy: []contextTask{}}
 	}
-	return fitContext(contextView(c))
+	// The passages come after the fit of the other keys: they are cut by their own rule.
+	return t.withPassages(fitContext(contextView(c)), c.Related)
+}
+
+// withPassages is the context carrying the passage of each of its concepts — the chunk the search matched,
+// hits[i] being the hit the row i was made of (fitContext keeps the first rows). Whole when the block stands in
+// the passages' room; else every passage longer than one cap is cut to it, all to the same cap — the longest
+// that fits, never through a character — and ends with the marker of what was left out; truncated says so. A
+// room that holds no marker leaves the passages out.
+func (t *tools) withPassages(v *taskContextView, hits []service.Hit) *taskContextView {
+	base := sdk.JSONBytes(v)
+	texts := make([]string, len(v.Related))
+	for i := range v.Related {
+		texts[i] = hits[i].Text
+		v.Related[i].Passage = texts[i]
+	}
+	room := max(base, min(claimPassageBytes, t.door.MaxResultBytes()-base-claimTaskFloor))
+	if sdk.JSONBytes(v) <= room {
+		return v
+	}
+	v.Truncated = true
+	longest := 0
+	for _, text := range texts {
+		longest = max(longest, len(text))
+	}
+	capped := func(n int) *taskContextView {
+		c := *v
+		c.Related = slices.Clone(v.Related)
+		for i := range c.Related {
+			if part := cutAt(texts[i], n); len(part) < len(texts[i]) {
+				c.Related[i].Passage = part + mcp.CutMarker(len(texts[i])-len(part))
+			}
+		}
+		return &c
+	}
+	// The longest cap that fits: the block only grows with it — a digit the marker loses as the cap grows
+	// makes room for at most that byte, and the last step down covers it.
+	lo, hi := 0, longest
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if sdk.JSONBytes(capped(mid)) <= room {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	for lo > 0 && sdk.JSONBytes(capped(lo)) > room {
+		lo--
+	}
+	if sdk.JSONBytes(capped(lo)) > room {
+		// Not even the markers stand in the room: the passages go, and the way in stays.
+		for i := range v.Related {
+			v.Related[i].Passage = ""
+		}
+		return v
+	}
+	*v = *capped(lo)
+	return v
+}
+
+// cutAt is the longest prefix of text that is at most n bytes and ends at a character's start.
+func cutAt(text string, n int) string {
+	if len(text) <= n {
+		return text
+	}
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	return text[:n]
 }
 
 // contextView is the service's context as the answer carries it.

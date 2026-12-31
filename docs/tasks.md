@@ -116,8 +116,12 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
   request, and answers `lease_expires_at`; the note's row says `renewed`. A
   note by any other token, and under a lease that ran out, renews nothing.
 - `task_claim` with `context: true` answers, on a fresh claim, the concepts
-  nearest to the task's title and its dependencies: one search by the title
-  alone, unlogged, fitted to 2 000 bytes. A renewal answers no context.
+  nearest to the task's title — each with the passage the search matched, the
+  chunk's text as `memory_search` answers it — and its dependencies: one
+  search by the title alone, unlogged. The other keys are fitted to 2 000
+  bytes and the passages to 4 000 beside them, the nearest whole first and
+  every passage cut to one cap when they do not fit, `truncated` saying so. A
+  renewal answers no context.
 - A task may carry an addressee: `task_create` takes `assign`, the login of
   an account of the installation that holds a grant on the bundle; `task_update` with `action: assign` sets it,
   and an empty `assign` clears it. The answers of `task_create` and of every action of `task_update` carry
