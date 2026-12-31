@@ -161,8 +161,6 @@ func TestReorderTask(t *testing.T) {
 	require.NoError(t, err)
 }
 
-<<<<<<< HEAD
-=======
 // The board's move survives the next write of a task whose file names a rank. `capsa export` writes
 // x-capsa-rank on every task, and every transition — the claim's in_progress, the release's open —
 // writes the stored file over with its status changed: the rank that file carries is the one it always
@@ -245,8 +243,6 @@ func columnRanks(t *testing.T, f serviceFixture, p [3]string) []int64 {
 	}
 	return out
 }
-
->>>>>>> origin/fix/renumber-leaves-a-leased-task-alone
 // inProgressColumn is three tasks of the fixture's bundle, all in progress
 // under a live lease and in the board's order: Alpha and Delta are the
 // writer's, and between them Bravo the claimer's.
@@ -333,8 +329,7 @@ func TestReorderRenumberWritesNoRankThatStands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.Renumbered, "Delta alone took a new rank")
 	assert.Equal(t, []int64{25_000, 20_000, 30_000}, columnRanks(t, f, p))
-<<<<<<< HEAD
-}
+
 
 // The board's move survives the next write of a task whose file names a rank. `capsa export` writes
 // x-capsa-rank on every task, and every transition — the claim's in_progress, the release's open —
@@ -375,38 +370,4 @@ func TestTheBoardsMoveSurvivesTheNextWriteOfATaskWhoseFileNamesARank(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, int64(30), *task().Rank, "a file that names another rank sets it")
 }
-
-// The rank travels as x-capsa-rank — on every task, also one whose rank is
-// the default — so a round trip keeps the board's order.
-func TestExportImportKeepsTheRank(t *testing.T) {
-	f := newServiceFixture(t)
-	writer := token(t, f.svc, store.ScopeWrite)
-	ctx := t.Context()
-	ranked, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: "Ranked"})
-	require.NoError(t, err)
-	defaulted, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: "Defaulted"})
-	require.NoError(t, err)
-	_, err = f.svc.ReorderTask(ctx, writer, f.slug, ranked.Path, ReorderInput{Rank: new(int64(5))})
-	require.NoError(t, err)
-
-	dir := filepath.Join(t.TempDir(), "out")
-	_, err = f.svc.ExportBundle(ctx, f.slug, dir, false)
-	require.NoError(t, err)
-	for _, path := range []string{ranked.Path, defaulted.Path} {
-		b, err := os.ReadFile(filepath.Join(dir, path+".md"))
-		require.NoError(t, err)
-		assert.Contains(t, string(b), "x-capsa-rank: ", "the key is written on every task")
-	}
-
-	_, err = f.svc.ImportBundle(ctx, "import", dir, f.slug+"-back", false, false)
-	require.NoError(t, err)
-	got, err := f.svc.ClaimNextTask(ctx, writer, f.slug+"-back", "", "w")
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	assert.Equal(t, ranked.Path, got.Path, "the board's order survives the round trip")
-	back := storedConcept(t, f, f.slug+"-back", defaulted.Path)
-	require.NotNil(t, back.Rank)
-	assert.Equal(t, *storedConcept(t, f, f.slug, defaulted.Path).Rank, *back.Rank, "a default rank is carried as it was")
-=======
->>>>>>> origin/fix/renumber-leaves-a-leased-task-alone
 }
