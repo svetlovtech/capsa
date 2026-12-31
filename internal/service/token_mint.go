@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -69,8 +70,17 @@ type mint struct {
 	tools []string
 }
 
+// noTokenForAccount is an owner's one refusal for an account no token is made for: an unknown login and an
+// administrator's account answer it alike, so the line tells no account's existence or role. An
+// administrator's own path names the account as it is.
+func noTokenForAccount() error {
+	return fmt.Errorf("%w: no token is made for that account", ErrForbidden)
+}
+
 // readMint reads a mint as asked for: the account it is made for — oneself, for a session that names none —
-// before the request, as an unknown account is answered before a request at fault.
+// before the request, as an unknown account is answered before a request at fault. To a session that is not
+// an administrator's an unknown login answers as an administrator's account does in mintForAnother
+// (noTokenForAccount): the line tells no account's existence or role.
 func (t *tokens) readMint(ctx context.Context, minter *store.Session, asked *MintRequest) (*mint, error) {
 	login := asked.For
 	if login == "" {
@@ -78,6 +88,9 @@ func (t *tokens) readMint(ctx context.Context, minter *store.Session, asked *Min
 	}
 	acc, err := t.accounts.userByLogin(ctx, login)
 	if err != nil {
+		if minter != nil && minter.Role != store.RoleAdmin && errors.Is(err, store.ErrNotFound) {
+			return nil, noTokenForAccount()
+		}
 		return nil, wrap("mint token", err)
 	}
 	req, err := t.readTokenRequest(ctx, asked)
@@ -153,11 +166,13 @@ func (t *tokens) mintForAccount(ctx context.Context, minter *store.Session, acto
 
 // mintForAnother asks who may make a token for another account: an administrator for any but another
 // administrator — equal powers — and an owner for a member of their base, on the bases named and each one
-// owned, where the member is at read or at write and not an owner, and no administrator — an owner's token
-// is never above what the owner holds. It answers the token's tool groups and whether they were resolved:
-// named, they stand as named, each one held by the owner on every base named; named none, what the owner's
-// grants on the bases named share — so the token is never given a group the owner lacks — or no list, where
-// those grants limit nothing.
+// owned, where the member is at read or at write and not an owner, and no administrator's account — an
+// owner's token is never above what the owner holds, and to an owner an unknown login and an
+// administrator's account answer one refusal (noTokenForAccount), the existence and the role of an account
+// not told apart. It answers the token's tool groups and whether they were resolved: named, they stand as
+// named, each one held by the owner on every base named; named none, what the owner's grants on the bases
+// named share — so the token is never given a group the owner lacks — or no list, where those grants limit
+// nothing.
 func mintForAnother(minter *store.Session, acc *store.User, ids, tools []string) (list []string, resolved bool, err error) {
 	if minter == nil || minter.Role == store.RoleAdmin {
 		if acc.Role == store.RoleAdmin {
@@ -166,7 +181,7 @@ func mintForAnother(minter *store.Session, acc *store.User, ids, tools []string)
 		return tools, false, nil
 	}
 	if acc.Role == store.RoleAdmin {
-		return nil, false, fmt.Errorf("%w: an administrator's account gives all, and no token for it is made by an owner", ErrForbidden)
+		return nil, false, noTokenForAccount() // an owner's line: the account's existence and role alike untold
 	}
 	if len(ids) == 0 {
 		return nil, false, fmt.Errorf("%w: an owner names the base a token for a member is made for", ErrForbidden)

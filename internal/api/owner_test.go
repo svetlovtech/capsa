@@ -122,7 +122,7 @@ func TestAnOwnerManagesTheirBaseOnTheAdminAPI(t *testing.T) {
 		{"a level outside the three", own + "/members/kim", `{"level":"root"}`, http.StatusBadRequest},
 		{"a tool group outside the catalog", own + "/members/kim", `{"level":"read","groups":["nope"]}`, http.StatusBadRequest},
 		{"a login outside the grammar", own + "/members/bad%20login!", `{"level":"read"}`, http.StatusBadRequest},
-		{"an unknown login", own + "/members/nobody", `{"level":"read"}`, http.StatusNotFound},
+		{"an unknown login", own + "/members/nobody", `{"level":"read"}`, http.StatusForbidden},
 		{"a base that is no bundle", "/api/admin/bundles/ghost/members/kim", `{"level":"read"}`, http.StatusNotFound},
 		{"a body that is no JSON", own + "/members/kim", `{level: read`, http.StatusUnprocessableEntity},
 	} {
@@ -346,6 +346,66 @@ func TestAnOwnerManagesTheirBaseOnTheAdminAPI(t *testing.T) {
 			assert.NotContains(t, answer, secret, "a secret in an answer")
 		}
 	}
+}
+
+// An owner's lines learn no account beyond the members of their base: an unknown login and an
+// administrator's account answer one refusal on the member's write and on a token made for an account —
+// one status, one detail, the login in neither text — while a member's login answers as itself. An
+// administrator's own hand keeps the answers as they are: an unknown login is 404, an administrator's
+// account named.
+func TestAnOwnersLinesLearnNoAccountsBeyondTheirBase(t *testing.T) {
+	var logs bytes.Buffer
+	st := teststore.Store(t)
+	svc := service.New(st, nil, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{})
+	storesOf[svc] = st
+	mux := http.NewServeMux()
+	NewHandler(svc).Register(mux)
+	h := http.Handler(mux)
+	add(t, svc, userAlice)
+	_, err := svc.CreateBundle(t.Context(), "cli:test", "own", "", "")
+	require.NoError(t, err)
+	_, err = svc.Console().AddUserAs(t.Context(), "cli:test", "ox", alicePassword, service.RoleUser, []string{"own:owner"})
+	require.NoError(t, err)
+	_, err = svc.Console().AddUserAs(t.Context(), "cli:test", "amy", alicePassword, service.RoleUser, []string{"own:write"})
+	require.NoError(t, err)
+	ox := signIn(t, mux, "ox", "127.0.0.11:4000")
+	admin := signIn(t, mux, userAlice, "127.0.0.12:4000")
+	as := func(cookie, method, path, body string) resp {
+		return get(t, h, carrying(from(t, method, path, body), cookie))
+	}
+	putMember := func(login string) resp {
+		return as(ox, http.MethodPut, "/api/admin/bundles/own/members/"+login, `{"level":"read"}`)
+	}
+	mintFor := func(login, name string) resp {
+		return as(ox, http.MethodPost, "/api/admin/tokens", `{"for":"`+login+`","name":"`+name+`"}`)
+	}
+
+	unknown, admins := putMember("nobody"), putMember(userAlice)
+	require.Equal(t, http.StatusForbidden, unknown.status, unknown.raw)
+	require.Equal(t, unknown.status, admins.status, admins.raw)
+	require.Equal(t, unknown.body, admins.body, "one refusal for the two: no account told apart")
+	assert.NotContains(t, unknown.raw, "nobody")
+	assert.NotContains(t, admins.raw, userAlice)
+
+	unknownT, adminsT := mintFor("nobody", "probe-unknown"), mintFor(userAlice, "probe-admin")
+	require.Equal(t, http.StatusForbidden, unknownT.status, unknownT.raw)
+	require.Equal(t, unknownT.status, adminsT.status, adminsT.raw)
+	require.Equal(t, unknownT.body, adminsT.body, "one refusal for the two: no account told apart")
+	assert.NotContains(t, unknownT.raw, "nobody")
+	assert.NotContains(t, adminsT.raw, userAlice)
+
+	// A member's login answers as itself: the grant is written, a token is made for the member.
+	assert.Equal(t, http.StatusOK, putMember("amy").status)
+	r := as(ox, http.MethodPost, "/api/admin/tokens", `{"for":"amy","name":"for-amy","bundles":["own"]}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	assert.Equal(t, "amy", r.obj()["user_login"])
+
+	// An administrator's own hand keeps the answers as they are.
+	assert.Equal(t, http.StatusNotFound, as(admin, http.MethodPut, "/api/admin/bundles/own/members/nobody", `{"level":"read"}`).status)
+	refused := as(admin, http.MethodPut, "/api/admin/bundles/own/members/"+userAlice, `{"level":"read"}`)
+	assert.Equal(t, http.StatusForbidden, refused.status)
+	assert.Contains(t, refused.raw, userAlice, "an administrator's refusal names the account")
+	assert.Equal(t, http.StatusNotFound, as(admin, http.MethodPost, "/api/admin/tokens", `{"for":"nobody","name":"admins-probe"}`).status)
 }
 
 // The deletion of a base in a database of its own, through the routes and the wiring a start of capsa makes
