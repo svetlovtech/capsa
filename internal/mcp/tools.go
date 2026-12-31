@@ -293,7 +293,16 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 	if tok == nil {
 		return fail("memory_whoami", errNoToken), out, nil
 	}
-	out.Name, out.Scopes, out.AllBundles, out.ExpiresAt = tok.Name, tok.Scopes, tok.BundleIDs == nil, tok.ExpiresAt
+	answer, err := s.whoamiAnswer(ctx, tok)
+	if err != nil {
+		return fail("memory_whoami", err), out, nil
+	}
+	return nil, answer, nil
+}
+
+// whoamiAnswer is memory_whoami's answer for a token: memory_start carries the same object.
+func (s *Server) whoamiAnswer(ctx context.Context, tok *store.Token) (whoamiOutput, error) {
+	out := whoamiOutput{Name: tok.Name, Scopes: tok.Scopes, AllBundles: tok.BundleIDs == nil, ExpiresAt: tok.ExpiresAt}
 	out.Bundles, out.Version = []string{}, s.opts.Version
 	// The rights as read at this request: the token comes cut to its account's, and the groups are
 	// those of the catalog it is shown — no group whose plugin is off among them. The plugins' state is
@@ -302,16 +311,24 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 	out.CatalogHash = s.catalogHash(tok)                                      //nolint:contextcheck // held in memory, as two lines above says
 	// A restricted token is shown slugs, which are what the tools take; the
 	// stored restriction is a list of ids.
+	bundles, err := s.whoamiBundles(ctx, tok)
+	out.Bundles = bundles
+	return out, err
+}
+
+// whoamiBundles is the slugs of the bundles the token reads: a restricted token's foreign ones are left out.
+func (s *Server) whoamiBundles(ctx context.Context, tok *store.Token) ([]string, error) {
 	bundles, err := s.svc.ListBundles(ctx)
 	if err != nil {
-		return fail("memory_whoami", err), out, nil
+		return nil, err
 	}
+	slugs := []string{}
 	for i := range bundles {
 		if tok.AllowsBundle(bundles[i].ID) {
-			out.Bundles = append(out.Bundles, bundles[i].Slug)
+			slugs = append(slugs, bundles[i].Slug)
 		}
 	}
-	return nil, out, nil
+	return slugs, nil
 }
 
 // catalogHash is what decides the catalog a token is shown: the server's version, its instructions,

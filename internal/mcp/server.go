@@ -441,6 +441,14 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups, ext []
 	}
 	// memory_whoami is not gated: it is every valid token's, whatever the groups — after the table.
 	addTool(&order, bounds, sdk, whoamiTool, s.whoami)
+	// memory_start stands after it for a catalog that holds the memory group — its maps are that group's — and
+	// for every scope set that reads: its queue and its health are gated as the tools they carry, at the call.
+	if eff.has(groupMemory) {
+		skipped[startTool.Name] = scRead.name()
+		bounds.read(startTool)
+	} else {
+		addTool(&order, bounds, sdk, startTool, s.start)
+	}
 	return order, skipped, bounds
 }
 
