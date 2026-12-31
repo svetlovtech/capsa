@@ -88,12 +88,19 @@ func Journal(t *testing.T, newStore factory) {
 		assert.NotNil(t, none, "an empty page is an empty list, never a nil one")
 	})
 
-	t.Run("the retention deletes the rows before a time, the oldest first", func(t *testing.T) {
+	t.Run("the retention deletes the folded rows before a time, the oldest first", func(t *testing.T) {
 		// A row with a key is pruned as any other: the key is its row's, with no retention of its own.
 		keyed := store.JournalEntry{At: older.Add(time.Second), TokenID: "tok-2", Actor: "agent", Kind: store.JournalTool, Name: "memory_get",
 			Bundle: "ops", Target: "ops/gone", Status: store.JournalIsError, Ms: 1}
 		require.NoError(t, r.Journal(ctx, keyed))
+		// A journal never folded keeps every row: nothing is deleted before the ledger has counted it.
 		n, err := r.PruneJournal(ctx, at.Add(-time.Hour), 100)
+		require.NoError(t, err)
+		assert.Zero(t, n, "nothing is folded yet")
+		folded, err := r.FoldJournal(ctx, 1000, time.Now())
+		require.NoError(t, err)
+		assert.Equal(t, 4, folded, "the tools' rows are the fold's, a route's never")
+		n, err = r.PruneJournal(ctx, at.Add(-time.Hour), 100)
 		require.NoError(t, err)
 		assert.Equal(t, 2, n, "the row with a key goes with the oldest one")
 		rows, _, _, err := r.JournalPage(ctx, 0, 10, "", "", "")
