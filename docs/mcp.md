@@ -118,17 +118,18 @@ of its own — 5 bytes more in every set that lists the tool, within every ceili
 `memory_search` answered facets and took several queries in one call: `facets` and `groups` in its output
 schema, `queries` and `facets` in its input and its anyOf of the two, 2 558 bytes more on the tool's entry
 in every set and profile — and every set lists the tool:
+Then, over that tree, `feat(service): the ledger of the answers' bytes — by tool, by token, by bundle, a day` (#1576) landed: +325 B on all/all, all/read, all/write, memory+lint/all, memory+lint/read, memory+lint/write (measured on the merged tree by the hand, between two landings).
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 347 01 | 347 01 |
-| `all` | `write` | 22 | 575 48 | 575 48 |
-| `all` | `all` | 22 | 575 48 | 575 48 |
+| `all` | `read` | 11 | 350 26 | 350 26 |
+| `all` | `write` | 22 | 578 73 | 578 73 |
+| `all` | `all` | 22 | 578 73 | 578 73 |
 | `memory` | `read` | 8 | 263 40 | 263 40 |
 | `memory` | `write` | 15 | 417 16 | 417 16 |
 | `memory` | `all` | 15 | 417 16 | 417 16 |
-| `memory+lint` | `read` | 10 | 325 10 | 325 10 |
-| `memory+lint` | `write` | 17 | 478 86 | 478 86 |
-| `memory+lint` | `all` | 17 | 478 86 | 478 86 |
+| `memory+lint` | `read` | 10 | 328 35 | 328 35 |
+| `memory+lint` | `write` | 17 | 482 11 | 482 11 |
+| `memory+lint` | `all` | 17 | 482 11 | 482 11 |
 | `memory+tasks` | `read` | 9 | 285 31 | 285 31 |
 | `memory+tasks` | `write` | 20 | 513 78 | 513 78 |
 | `memory+tasks` | `all` | 20 | 513 78 | 513 78 |
