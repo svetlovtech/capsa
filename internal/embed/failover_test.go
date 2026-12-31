@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -72,6 +73,28 @@ func (e *endpoint) asked() (calls int, models, keys string) {
 	return e.calls, strings.Join(e.models, ","), strings.Join(e.keys, ",")
 }
 
+// unanswered is an endpoint nothing answers: it takes every connection and drops it at once — a transport error, as
+// a refused connection is, retryable the same — and its address stays taken until the test ends. A closed listener
+// hands its port back, and the kernel gives a released port to the next bind(0): a Go listener scans the odd ports
+// of the lower half of the ephemeral range and passes over a port with a TIME_WAIT socket on it — one per loopback
+// answer a server closes, for 60 s, on a port of that same half — so in a suite that answers on loopback the scan
+// walks up to the next free port, the one just released. A "down" primary set free was answered by the mirror that
+// had been given its port, under the primary's key, and no fallback was told of (1 in 7,000 on a quiet host, 5.6 %
+// for TestFailoverAnswersWhenThePrimaryIsDown under -count=30000; Linux 6.14, 2026-12-31).
+func unanswered(t *testing.T) *endpoint {
+	t.Helper()
+	e := &endpoint{}
+	e.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}))
+	t.Cleanup(e.Close)
+	return e
+}
+
 // clients builds the two clients of a failover the way the configuration does: one model, dimensions and flags; the
 // second with its own key and a single attempt. backoff is short so the retries do not slow the tests.
 func clients(t *testing.T, primary, secondary *endpoint, primaryStatus int) (fo *Failover, told *[]string) {
@@ -91,8 +114,7 @@ func clients(t *testing.T, primary, secondary *endpoint, primaryStatus int) (fo 
 
 // The primary is down: the fallback answers, with the same model and texts and under its own key, and says so by host.
 func TestFailoverAnswersWhenThePrimaryIsDown(t *testing.T) {
-	down := newEndpoint(t, 0)
-	down.Close() // nothing listens: a connection error, retryable
+	down := unanswered(t) // nothing answers: the exchange does not complete, retryable
 	mirror := newEndpoint(t, 0)
 	fo, told := clients(t, down, mirror, 0)
 
@@ -111,8 +133,7 @@ func TestFailoverAnswersWhenThePrimaryIsDown(t *testing.T) {
 // The second endpoint is announced as it is asked — its texts went out to it whatever comes back — and said to have
 // answered only when it did: a fallback that refuses the batch was asked, and the texts reached it all the same.
 func TestFailoverTellsWhenTheFallbackIsAsked(t *testing.T) {
-	down := newEndpoint(t, 0)
-	down.Close() // nothing listens: a connection error, retryable
+	down := unanswered(t) // nothing answers: the exchange does not complete, retryable
 	mirror := newEndpoint(t, http.StatusInternalServerError)
 	fo, told := clients(t, down, mirror, 0)
 	var asked []string
@@ -232,9 +253,7 @@ func TestFailoverSendsTheSameRequest(t *testing.T) {
 
 // Without a fallback the client is what it was: the primary's attempts, then its error; a single attempt only when configured so.
 func TestNoFailoverIsToday(t *testing.T) {
-	down := newEndpoint(t, 0)
-	url := down.URL
-	down.Close()
+	url := unanswered(t).URL
 	p, err := NewOpenAI(&OpenAIConfig{BaseURL: url, Model: modelTheModel, Dim: 3})
 	require.NoError(t, err)
 	p.backoff = time.Millisecond
@@ -248,4 +267,31 @@ func TestNoFailoverIsToday(t *testing.T) {
 	assert.Equal(t, 1, once.attempts)
 	// A client error is not retryable; a 200 with too few vectors is.
 	assert.False(t, Retryable(errors.New("anything else")))
+}
+
+// A primary "down" is down for the whole test: its address is taken while the test runs, so no listener made after
+// it — the mirror's — is given that port and answers in its place; and nothing answers there: the class is the one a
+// refused connection has, the exchange retryable, and the fallback the one that answers.
+func TestADownEndpointKeepsItsAddress(t *testing.T) {
+	down := unanswered(t)
+	_, err := net.Listen("tcp", strings.TrimPrefix(down.URL, "http://"))
+	require.Error(t, err, "the address is taken until the test ends")
+
+	p, err := NewOpenAI(&OpenAIConfig{BaseURL: down.URL, APIKey: "primary-key", Model: modelTheModel, Dim: 3})
+	require.NoError(t, err)
+	p.backoff = time.Millisecond
+	_, err = p.Embed(t.Context(), []string{textOne}, Query)
+	require.Error(t, err)
+	assert.Equal(t, ClassUnreachable, Classify(err), "an exchange that did not complete, as a refused connection")
+	assert.True(t, Retryable(err))
+
+	mirror := newEndpoint(t, 0)
+	fo, told := clients(t, down, mirror, 0)
+	vecs, err := fo.Embed(t.Context(), []string{textOne}, Query)
+	require.NoError(t, err)
+	require.Len(t, vecs, 1)
+	calls, _, keys := mirror.asked()
+	assert.Equal(t, 1, calls, "the fallback is asked once")
+	assert.Equal(t, "Bearer mirror-key", keys, "under its own key")
+	assert.Equal(t, []string{"mirror.example"}, *told, "the log line's identifier is the host")
 }
