@@ -262,10 +262,10 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	groupsAll:        {62790, 6690, 27230, 23670, 1860}, // 2026-12-31: #1576 — feat(service): the ledger of the answers' bytes — by tool, by token, by bundle, a day: the merged tree measures total 59081 B; the ceiling 58854 → 59204 (the margin main carried). 2026-12-31: memory_read — feat(mcp): memory_read answers the passage of each named document that best meets a question — rejoined every set but the core's after the merge of main, its bundle described: the merged tree measures total 60956 B, descriptions 6484 B, input 26431 B, annotations 1802 B, the output schemas under the ceiling they keep; the ceilings total 59204 → 62790, descriptions 6410 → 6690, input 26130 → 27230, annotations 1790 → 1860 (measured plus 3 %, to the next ten).
-	groupMemory:      {46140, 4660, 21830, 16390, 1260}, // 2026-12-31: feat(mcp): unchanged — the same token reading the same version again gets the marker, not the file: this tree measures total 42914 B; the ceiling 42751 → 42993 (the margin main carried). 2026-12-31: memory_read rejoined the set, its bundle described: the merged tree measures total 44789 B, descriptions 4516 B, input 21187 B, output 15904 B, annotations 1217 B; the ceilings total 42993 → 46140, descriptions 4380 → 4660, input 20730 → 21830, output 15400 → 16390, annotations 1190 → 1260 (measured plus 3 %, to the next ten).
-	groupsMemoryLint: {52830, 5240, 22960, 20410, 1420}, // 2026-12-31: #1576 — feat(service): the ledger of the answers' bytes — by tool, by token, by bundle, a day: the merged tree measures total 49409 B; the ceiling 49293 → 49633 (the margin main carried). 2026-12-31: memory_read rejoined the set, its bundle described: the merged tree measures total 51284 B, descriptions 5084 B, input 22282 B, annotations 1373 B, the output schemas under the ceiling they keep; the ceilings total 49633 → 52830, descriptions 4950 → 5240, input 21860 → 22960, annotations 1350 → 1420 (measured plus 3 %, to the next ten).
-	"memory+tasks":   {56100, 6100, 26100, 19650, 1700}, // 2026-12-31: #1568 — feat(mcp): a path_prefix that matches nothing answers near_prefixes: the merged tree measures total 52344 B; the ceiling 52312 → 52611 (the margin main carried). 2026-12-31: memory_read rejoined the set, its bundle described: the merged tree measures total 54461 B, descriptions 5916 B, input 25336 B, output 19069 B, annotations 1646 B; the ceilings total 52611 → 56100, descriptions 5830 → 6100, input 25000 → 26100, output 18660 → 19650, annotations 1630 → 1700 (measured plus 3 %, to the next ten).
+	groupsAll:        {60033, 6410, 26920, 23670, 1790}, // 2026-12-31: #1567 — feat(mcp): task_list takes fields and answers the board's counts, task_claim with context : the merged tree measures total 59885 B; the ceiling 59204 → 60033 (the margin main carried). 2026-12-31: #1567 — feat(mcp): task_list takes fields and answers the board's counts, task_claim with context : the merged tree measures input 26133 B; the ceiling 26130 → 26920 (measured plus 3 %, to
+	groupMemory:      {42993, 4380, 20730, 15400, 1190}, // 2026-12-31: feat(mcp): unchanged — the same token reading the same version again gets the marker, not the file: this tree measures total 42914 B; the ceiling 42751 → 42993 (the margin main carried). 2026-12-31: #1568 — feat(mcp): a path_prefix that matches nothing answers near_prefixes: the merged tree measures total 42672 B; the ceiling 42462 → 42751 (the margin main carried). 2026-12-31: #1577 — feat(mcp): memory_get reads a folder as a stream: a prefix and a cursor, whole files to th: the merged tree measures total 42398 B; the ceiling 41780 → 42462 (the margin main carri
+	groupsMemoryLint: {49633, 4950, 21860, 20410, 1350}, // 2026-12-31: #1576 — feat(service): the ledger of the answers' bytes — by tool, by token, by bundle, a day: the merged tree measures total 49409 B; the ceiling 49293 → 49633 (the margin main carried). 2026-12-31: #1576 — feat(service): the ledger of the answers' bytes — by tool, by token, by bundle, a day: the merged tree measures output 19809 B; the ceiling 19660 → 20410 (measured plus 3 %, to the
+	"memory+tasks":   {53440, 5830, 25790, 19290, 1630}, // 2026-12-31: #1567 — feat(mcp): task_list takes fields and answers the board's counts, task_claim with context : the merged tree measures total 53390 B; the ceiling 52611 → 53440 (the margin main carried). 2026-12-31: #1567 — feat(mcp): task_list takes fields and answers the board's counts, task_claim with context : the merged tree measures output 18724 B; the ceiling 18660 → 19290 (measured plus 3 %, t
 	groupCore:        {23914, 1670, 11890, 9270, 460},   // 2026-12-31: feat(mcp): unchanged — the same token reading the same version again gets the marker, not the file: this tree measures total 23879 B; the ceiling 23672 → 23914 (the margin main carried). 2026-12-31: #1568 — feat(mcp): a path_prefix that matches nothing answers near_prefixes: the merged tree measures total 23637 B; the ceiling 23520 → 23672 (the margin main carried). 2026-12-31: #1577 — feat(mcp): memory_get reads a folder as a stream: a prefix and a cursor, whole files to th: the merged tree measures input 11534 B; the ceiling 11280 → 11890 (measured plus 3 %, to
 }
 
@@ -273,7 +273,7 @@ var catalogCeilings = map[string]catalogCeiling{
 // holds for the ones that will register too — the built-ins', then the
 // plugins' through the registry.
 func everyTool() []*gomcp.Tool {
-	return append([]*gomcp.Tool{searchTool, contextTool, readTool, getTool, fileTool, linksTool, listTool, putTool, attachTool, deprecateTool, moveTool, mergeTool, restoreTool, whoamiTool, editTool, changesTool,
+	return append([]*gomcp.Tool{searchTool, contextTool, getTool, fileTool, linksTool, listTool, putTool, attachTool, deprecateTool, moveTool, mergeTool, restoreTool, whoamiTool, editTool, changesTool,
 		lintTool, healthTool}, pluginTools()...)
 }
 
@@ -329,7 +329,6 @@ func TestCatalogRatchet(t *testing.T) {
 	for tool, when := range map[*gomcp.Tool]string{
 		searchTool:    "at the start of any task",
 		contextTool:   "When a search's hits must be read at once",
-		readTool:      "When the documents are known",
 		getTool:       "when a search names its path",
 		listTool:      "To see what a folder holds",
 		changesTool:   "To refetch what moved",
@@ -417,12 +416,10 @@ func TestParameterRatchet(t *testing.T) {
 		lintTool.Name:       {keyBundle: "never together with content"},
 		taskTools()[2].Name: {keyDescription: "goes in body"},
 		getTool.Name:        {keyBundle: "search's hit or memory_whoami names it"},
-		readTool.Name:       {keyBundle: "search's hit or memory_whoami names it"},
 	}
 	table := map[string][2]string{
 		toolMemorySearch:    {"include_deprecated", ""},      // a query, or several in one call: the schema says one or the other (anyOf), as task_list says bundle or assignee
 		toolMemoryContext:   {"include_deprecated", "query"}, // the search's choosing arguments, mirrored
-		toolMemoryRead:      {"", "bundle paths query"},      // the bundle is described, as memory_get's is; the documents, the question and the passage's bytes are one shape
 		toolMemoryGet:       {keyPath, keyBundle},            // the bundle is described; a document, or several: paths stands for path, so path is the handler's to require
 		toolFile:            {hintBundlePath, "bundle path"}, // an asset by its path; a concept's path is memory_get's
 		toolMemoryLinks:     {hintBundlePath, hintBundlePath},
@@ -476,8 +473,8 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 32, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items + memory_attach's bundle + memory_links' bundle and path + memory_restore's bundle and path + memory_context's include_deprecated + memory_move's bundle, path and to + memory_merge's bundle, keep and drop + memory_file's bundle and path, one fewer: task_list's bundle is described, one fewer again: memory_get's bundle is described, none more: memory_read's bundle is described
-	assert.Equal(t, 16, withBundle, "the tools that require bundle")         // 9 + task_note + memory_attach + memory_links + memory_restore + memory_move + memory_merge + memory_file + memory_read, task_list requiring bundle or assignee
+	assert.Equal(t, 32, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items + memory_attach's bundle + memory_links' bundle and path + memory_restore's bundle and path + memory_context's include_deprecated + memory_move's bundle, path and to + memory_merge's bundle, keep and drop + memory_file's bundle and path, one fewer: task_list's bundle is described, one fewer again: memory_get's bundle is described
+	assert.Equal(t, 15, withBundle, "the tools that require bundle")         // 9 + task_note + memory_attach + memory_links + memory_restore + memory_move + memory_merge + memory_file, task_list requiring bundle or assignee
 }
 
 // catalogKept is the file the catalog's exact bytes are kept in: the instructions, and tools/list for

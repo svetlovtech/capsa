@@ -115,9 +115,26 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
 - `task_note` by the holder of a live lease renews it too, in the note's own
   request, and answers `lease_expires_at`; the note's row says `renewed`. A
   note by any other token, and under a lease that ran out, renews nothing.
+- `task_list` answers the board's counts in every page — `counts`: by status, by the
+  first folder of the path, and the ready ones — over the listing's scope (its
+  prefix and addressee) and every status, whatever the page's filter says;
+  `by_folder` carries at most 64 folders, the highest counts first and ties by
+  name, `by_folder_omitted` naming how many stood outside the cap or the byte
+  budget; `fields` picks the keys a row answers, and `view: "board"` answers the
+  board's ready tasks alone, the first of them in path order — the scope's
+  readiness: a ready task addressed to another account stands there, and
+  `task_claim next` passes it. The page's cursor is bound to the listing's
+  addressee, status, prefix, view and scope: one sent with another of them is
+  refused, never continued.
 - `task_claim` with `context: true` answers, on a fresh claim, the concepts
-  nearest to the task's title and its dependencies: one search by the title
-  alone, unlogged, fitted to 2 000 bytes. A renewal answers no context.
+  nearest to the task's title — each with the passage the search matched, the
+  chunk's text as `memory_search` answers it — and its dependencies: one
+  search by the title alone, unlogged. The other keys are fitted to 2 000
+  bytes and the passages to 4 000 beside them; when the passages do not fit,
+  every one is cut to a single cap — the longest that fits — with the marker
+  of what was left out, `truncated` saying so — and where the room holds not
+  even the key's bytes, the key goes with the passages. A
+  renewal answers no context.
 - A task may carry an addressee: `task_create` takes `assign`, the login of
   an account of the installation that holds a grant on the bundle; `task_update` with `action: assign` sets it,
   and an empty `assign` clears it. The answers of `task_create` and of every action of `task_update` carry

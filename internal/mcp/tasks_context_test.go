@@ -140,10 +140,15 @@ func TestTaskClaimContextAnswersTheNearestAndTheDependencies(t *testing.T) {
 		assert.Equal(t, claimContextSlug, hit["bundle"])
 		assert.NotEqual(t, okf.TaskType, hit["type"], "%s: never a task", hit[keyPath])
 		assert.NotEqual(t, "tasks/waiting", hit[keyPath], "never the task itself")
-		for _, key := range []string{"bundle", "path", "type", "title", "status", "trust_tier", "score"} {
+		for _, key := range []string{"bundle", "path", "type", "title", "status", "trust_tier", "score", "passage"} {
 			assert.Contains(t, hit, key)
 		}
-		assert.NotContains(t, hit, "text", "a way in, not the answer")
+		// The passage is the chunk the search matched — memory_search's text —, the concept's own line.
+		passage, _ := hit["passage"].(string)
+		path := hit[keyPath].(string)
+		assert.Contains(t, claimContextFar[path+".md"]+claimContextNear[path+".md"], passage, "%s: its passage, whole", path)
+		assert.NotEmpty(t, passage)
+		assert.NotContains(t, hit, "text")
 		assert.NotContains(t, hit, "heading")
 	}
 
