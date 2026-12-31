@@ -178,6 +178,16 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 
 **The default page of `memory_search` is ten hits, and not five.** A default moves by measurement, as the house's rule says of the default set (§3): a wrong call in at least 2 of 6 runs, and at least 3 % of the profile's tokens saved. Read on the measure of 2026-12-30. The stand — 343 answerable questions of 380, asked through the product in three modes: the page cut at its elbow (where the answer's scores fall most between two files; four to twelve files kept, eight where no knee) moved no question at R@1 or at R@5 in any mode — hybrid 63.3 / 78.1 before and after, the vectors 66.2 / 77.3, the words 55.1 / 72.0 — while its answer fell to 12.6 hits and 13.6 kB a question on the hybrid, against the fifty's 52.7 kB. Live, on one bundle: twenty listing hits weigh 10 455 bytes, ten 5 364 and five 2 872 — the same top five in the three — and the agents named their own `limit` in 333 of 361 searches. A search's answer is 28 per cent of the bytes the agents read, and each is read some twenty times more by the turns after it (p50 43 a session): a page halved is a half saved at every later turn. Ten is the cautious half — the way to five stays open by measure: the live figure is one search on one bundle, and the stand's elbow kept four files at the least. The HTTP doors answer the service's eight and `memory_context` five documents, as they did: both are under ten, and no measure moves them. `capsa eval` names its own `--limit`.
 
+**The answers' bytes are kept.** The catalog's exact bytes are kept to a file (§3a); the answers' are too, in
+[`internal/mcp/testdata/answers_bytes.json`](../internal/mcp/testdata/answers_bytes.json): for every tool of
+the default catalog a fixed call on the tests' fixture — a search, a get and a batch of five, a list, a
+claim with its note and the rest — with the bytes of its answer, the JSON a client reads. `TestAnswersBytes`
+makes the calls again and holds each answer to its kept bytes: it may grow by a tenth, or by 256 bytes where
+a tenth is less, and no further. A change that grows an answer past that re-keeps the file with
+`CAPSA_ANSWERS_KEEP=1 go test -run TestAnswersBytes ./internal/mcp/` and the pull request says why; a tool
+new to the listing fails until its call is in the file, and a call is kept beside its bytes, so one changed
+for a lighter one is refused as another call.
+
 ## 5. Pagination
 
 | Listing | Cursor | Page |
