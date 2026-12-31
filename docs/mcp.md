@@ -126,21 +126,21 @@ Then, over that tree, `feat(mcp): task_list takes fields and answers the board's
 (measured on the merged tree by the hand, between two landings).
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 370 94 | 370 94 |
-| `all` | `write` | 22 | 600 12 | 600 12 |
-| `all` | `all` | 22 | 600 12 | 600 12 |
-| `memory` | `read` | 8 | 275 23 | 275 23 |
-| `memory` | `write` | 15 | 428 99 | 428 99 |
-| `memory` | `all` | 15 | 428 99 | 428 99 |
-| `memory+lint` | `read` | 10 | 341 70 | 341 70 |
-| `memory+lint` | `write` | 17 | 495 46 | 495 46 |
-| `memory+lint` | `all` | 17 | 495 46 | 495 46 |
-| `memory+tasks` | `read` | 9 | 304 47 | 304 47 |
-| `memory+tasks` | `write` | 20 | 533 65 | 533 65 |
-| `memory+tasks` | `all` | 20 | 533 65 | 533 65 |
-| `core` | `read` | 4 | 169 54 | 169 54 |
-| `core` | `write` | 6 | 238 64 | 238 64 |
-| `core` | `all` | 6 | 238 64 | 238 64 |
+| `all` | `read` | 12 | 37 985 | 37 985 |
+| `all` | `write` | 23 | 60 903 | 60 903 |
+| `all` | `all` | 23 | 60 903 | 60 903 |
+| `memory` | `read` | 9 | 28 414 | 28 414 |
+| `memory` | `write` | 16 | 43 790 | 43 790 |
+| `memory` | `all` | 16 | 43 790 | 43 790 |
+| `memory+lint` | `read` | 11 | 35 061 | 35 061 |
+| `memory+lint` | `write` | 18 | 50 437 | 50 437 |
+| `memory+lint` | `all` | 18 | 50 437 | 50 437 |
+| `memory+tasks` | `read` | 10 | 31 338 | 31 338 |
+| `memory+tasks` | `write` | 21 | 54 256 | 54 256 |
+| `memory+tasks` | `all` | 21 | 54 256 | 54 256 |
+| `core` | `read` | 4 | 16 954 | 16 954 |
+| `core` | `write` | 6 | 23 864 | 23 864 |
+| `core` | `all` | 6 | 23 864 | 23 864 |
 | — | `instructions` | — | 2 391 |
 | — | `instructions, eight rules` | — | 1 879 |
 | — | `instructions, seven rules` | — | 1 388 |

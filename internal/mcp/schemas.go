@@ -400,6 +400,16 @@ const changesSchema = `{
   "additionalProperties": false
 }`
 
+// mapSchema is memory_map's input: a bundle's slug. The depth is the tool's own, two — nothing to choose.
+const mapSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"}
+  },
+  "required": ["bundle"],
+  "additionalProperties": false
+}`
+
 const whoamiSchema = `{
   "type": "object",
   "properties": {},
