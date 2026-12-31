@@ -55,6 +55,9 @@ type Words interface {
 	SearchFTSDual(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error)
 	// SearchFTSGrown is the word search asked with the query grown by terms that stand as the index's words already.
 	SearchFTSGrown(ctx context.Context, text string, terms []string, f *store.Filter, limit int) ([]store.Hit, error)
+	// CountChunksWithoutNorm is how many chunks of the database wait for their normalised words: while one stands, the
+	// word search reads a chunk's text as written.
+	CountChunksWithoutNorm(ctx context.Context) (int, error)
 	TermDocs(ctx context.Context, terms []string) (int, map[string]int, error)
 	IndexWords(text string) []string
 }
@@ -127,6 +130,23 @@ func (e *everyWords) SearchFTSGrown(ctx context.Context, text string, terms []st
 	return e.merged(ctx, limit, func(w Words) ([]store.Hit, error) { return w.SearchFTSGrown(ctx, text, terms, f, limit) })
 }
 
+// CountChunksWithoutNorm is summed over the databases: one chunk waiting in one of them keeps that database's word
+// search on the text.
+func (e *everyWords) CountChunksWithoutNorm(ctx context.Context) (waiting int, err error) {
+	err = e.each(ctx, func(w Words) error {
+		n, err := w.CountChunksWithoutNorm(ctx)
+		if err != nil {
+			return fmt.Errorf("a database: %w", err)
+		}
+		waiting += n
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return waiting, nil
+}
+
 func (e *everyWords) TermDocs(ctx context.Context, terms []string) (indexed int, docs map[string]int, err error) {
 	docs = make(map[string]int, len(terms))
 	err = e.each(ctx, func(w Words) error {
@@ -156,10 +176,13 @@ func (e *everyWords) IndexWords(text string) []string {
 // errNoWords: an arm of the words without the store's doors.
 var errNoWords = errors.New("capsa eval: the arms of the words read the store's own index: open the database")
 
+// errWordsWaiting: the arm of the feedback where a chunk of a database waits for its normalised words.
+var errWordsWaiting = errors.New("capsa eval: chunks wait for their normalised words, and the word search reads their text as written; make them (capsa index) and run again")
+
 // bindWords is the arms' door bound to the run's token, once the import wrote the corpus and before a question is
 // asked: the store of every database the run's search asks (WordsOf), or the one given ready (Words). For the
-// dual-token arm alone the dual index is made and filled on each — never by a start and never by the ledger.
-// Nothing runs for another arm.
+// dual-token arm alone the dual index is made and filled on each — never by a start and never by the ledger —, and
+// for the prf-words arm alone no chunk may wait for its normalised words. Nothing runs for another arm.
 func bindWords(ctx context.Context, opts *Options, tok *store.Token) error {
 	if opts.Arm == nil || !IsWordArm(opts.Arm.Fusion) {
 		return nil
@@ -174,7 +197,33 @@ func bindWords(ctx context.Context, opts *Options, tok *store.Token) error {
 		}
 		opts.Words = e
 	}
+	if err := makeWords(ctx, opts); err != nil {
+		return err
+	}
 	return makeDualWords(ctx, opts)
+}
+
+// makeWords is the stand of the words before the prf-words arm asks a question: no chunk of any database waits for
+// its normalised words. While one stands, the word search — the arm's first pass — reads every chunk's text as
+// written, the plain index's score, and the grown query asks the normalised words' index: two measures, which the
+// arm's blend would make one answer of. The run is refused before a question is asked, naming how many wait. The
+// service's pass makes the words (capsa index runs it), as a write did under the setting. Nothing is asked for
+// another arm.
+func makeWords(ctx context.Context, opts *Options) error {
+	if opts.Arm == nil || opts.Arm.Fusion != ArmPRFWords {
+		return nil
+	}
+	if opts.Words == nil {
+		return errNoWords
+	}
+	waiting, err := opts.Words.CountChunksWithoutNorm(ctx)
+	if err != nil {
+		return fmt.Errorf("the chunks waiting for their normalised words: %w", err)
+	}
+	if waiting > 0 {
+		return fmt.Errorf("%w: %d chunks", errWordsWaiting, waiting)
+	}
+	return nil
 }
 
 // makeDualWords is the dual index's stand before the dual-token arm asks a question: made by the run alone, after
@@ -203,15 +252,21 @@ func wordFilter(tok *store.Token) *store.Filter {
 	return &store.Filter{BundleIDs: slices.Clone(tok.BundleIDs)}
 }
 
+// wordWidth is how many chunks an arm of the words asks the store for, to answer limit hits under the diversity rule
+// as the service asks a word leg (candidateWidth): four times the limit, never under the reranker's candidates by
+// default — the least pool a search without a reranker reads. A page of the limit is cut from it afterwards.
+func wordWidth(limit int) int { return max(4*limit, 20) }
+
 // askDualToken is one question's search over the dual index: the store's statement, every database the run reads —
-// the token's restriction among them, through wordFilter — and the hits as the service gives a word leg's: a
-// chunk's place, heading and text, its score.
+// the token's restriction among them, through wordFilter —, asked wordWidth wide and cut to the limit by the
+// product's diversity rule, as the word search's own answer is: one chunk of a concept among the first eight hits,
+// so one long document fills no page that other documents could. The hits are as the service gives a word leg's.
 func askDualToken(ctx context.Context, words Words, tok *store.Token, text string, limit int) (*service.Result, error) {
-	hits, err := words.SearchFTSDual(ctx, text, wordFilter(tok), limit)
+	hits, err := words.SearchFTSDual(ctx, text, wordFilter(tok), wordWidth(limit))
 	if err != nil {
 		return nil, fmt.Errorf("the dual word search: %w", err)
 	}
-	return &service.Result{Mode: dualMode, Hits: wordHits(hits)}, nil
+	return &service.Result{Mode: dualMode, Hits: service.Diversify(wordHits(hits), limit)}, nil
 }
 
 // wordHits is the store's hits as the service gives a word leg's: a chunk's place, heading and text, its score.
@@ -225,14 +280,13 @@ func wordHits(hits []store.Hit) []service.Hit {
 }
 
 // askPRFWords is one question's search with the pseudo-relevance feedback of the word leg: the first pass is the
-// word search as the run's mode asks it, and growWords asks the second.
+// word search as the run's mode asks it, asked for the feedback's sample whatever the limit — PRFChunks chunks at
+// the least, for a page narrower than k would choose other terms, or none —, and growWords asks the second and cuts
+// the answer to the limit.
 func askPRFWords(ctx context.Context, svc *service.Service, tok *store.Token, words Words, text string, limit int) (*service.Result, error) {
-	first, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: service.ModeWord, SkipRerank: true})
+	first, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: max(limit, PRFChunks), Mode: service.ModeWord, SkipRerank: true})
 	if err != nil {
 		return nil, fmt.Errorf("the search: %w", err)
-	}
-	if first.Mode != ModeFTS {
-		return nil, fmt.Errorf("%w: the words answered as %s", errLegFellBack, first.Mode)
 	}
 	return growWords(ctx, words, tok, text, first, limit)
 }
@@ -240,9 +294,32 @@ func askPRFWords(ctx context.Context, svc *service.Service, tok *store.Token, wo
 // growWords is the second pass of the pseudo-relevance feedback over the first pass's answer: the candidates are the
 // words of its top k chunks as the index's normaliser made them, their document frequency is the store's, the terms
 // chosen (chooseExpansion) join the question — as they stand, never normalised again (SearchFTSGrown): a stem cut a
-// second time is another word —, under the first pass's filter, and the answer blends the two passes. With no term
-// to join, the first pass is the answer.
+// second time is another word —, under the first pass's filter, and the answer blends the two passes, cut to the
+// limit by the product's diversity rule after the blend. With no term to join, the first pass is the answer. A first
+// pass a fallback answered — the words as written, whose score is the plain index's, or the nearest words, which have
+// no text to read — is the answer as it stands, in its own mode and blended with nothing: the two indexes are not one
+// measure. Either way the answer is the first pass's page of the limit asked, as a search's is: the service cuts the
+// same page from the same candidates.
 func growWords(ctx context.Context, words Words, tok *store.Token, text string, first *service.Result, limit int) (*service.Result, error) {
+	if first.Mode != ModeFTS {
+		return nil, fmt.Errorf("%w: the words answered as %s", errLegFellBack, first.Mode)
+	}
+	if first.Fallback == "" {
+		grown, err := joinTerms(ctx, words, tok, text, first, limit)
+		if err != nil || grown != nil {
+			return grown, err
+		}
+	}
+	return cutWords(first, limit), nil
+}
+
+// joinTerms is the second pass itself: the candidates are the words of the first pass's top k chunks as the index's
+// normaliser made them, their document frequency is the store's, and the terms chosen (chooseExpansion) join the
+// question — as they stand, never normalised again (SearchFTSGrown): a stem cut a second time is another word —,
+// under the first pass's filter, wordWidth wide. It answers nil when no term joins. Otherwise the answer is the two
+// passes blended over their union — the product's diversity rule applied after the blend, so a document the first
+// pass's page held one chunk of does not take it back through the second's.
+func joinTerms(ctx context.Context, words Words, tok *store.Token, text string, first *service.Result, limit int) (*service.Result, error) {
 	first.Mode = prfMode
 	top := first.Hits[:min(PRFChunks, len(first.Hits))]
 	texts := make([]string, 0, len(top))
@@ -258,33 +335,40 @@ func growWords(ctx context.Context, words Words, tok *store.Token, text string, 
 	}
 	expansion := chooseExpansion(words.IndexWords(text), texts, TermDocs{Chunks: indexed, Docs: docs}, PRFChunks, PRFTerms)
 	if len(expansion) == 0 {
-		return first, nil
+		return nil, nil
 	}
-	hits, err := words.SearchFTSGrown(ctx, text, expansion, wordFilter(tok), limit)
+	hits, err := words.SearchFTSGrown(ctx, text, expansion, wordFilter(tok), wordWidth(limit))
 	if err != nil {
 		return nil, fmt.Errorf("the word search, grown by the terms: %w", err)
 	}
-	return &service.Result{Mode: prfMode, Hits: blendPasses(first.Hits, wordHits(hits), limit)}, nil
+	return &service.Result{Mode: prfMode, Hits: service.Diversify(blendPasses(first.Hits, wordHits(hits)), limit)}, nil
+}
+
+// cutWords is an answer cut to the hits asked: a page of that limit, as a search's is cut from the candidates.
+func cutWords(res *service.Result, limit int) *service.Result {
+	res.Hits = res.Hits[:min(max(limit, 0), len(res.Hits))]
+	return res
 }
 
 // blendPasses is the answer of the two passes over their union, by the chunk's place: a hit's score is its
 // first-pass score and prfSecondWeight of its second-pass one — a hit of the second pass alone stands at that
-// share — best first, a tie keeping the first pass's order, then the second's; the limit's first.
-func blendPasses(first, second []service.Hit, limit int) []service.Hit {
+// share —, best first, a tie keeping the first pass's order, then the second's. The caller cuts it: with the
+// diversity rule, after the blend. Neither pass's own hits are written on.
+func blendPasses(first, second []service.Hit) []service.Hit {
 	out := slices.Clone(first)
 	at := make(map[string]int, len(first))
 	for i := range out {
 		at[chunkKey(&out[i])] = i
 	}
 	for i := range second {
-		h := &second[i]
+		h := second[i]
 		h.Score = float32(prfSecondWeight * float64(h.Score))
-		if j, ok := at[chunkKey(h)]; ok {
+		if j, ok := at[chunkKey(&h)]; ok {
 			out[j].Score += h.Score
 			continue
 		}
-		out = append(out, *h)
+		out = append(out, h)
 	}
 	slices.SortStableFunc(out, func(a, b service.Hit) int { return cmp.Compare(b.Score, a.Score) })
-	return out[:min(len(out), limit)]
+	return out
 }
