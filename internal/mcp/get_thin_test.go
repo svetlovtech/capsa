@@ -138,7 +138,9 @@ func TestScoresAreWrittenAtTwoDecimals(t *testing.T) {
 		t.Helper()
 		n, ok := score.(float64)
 		require.True(t, ok, "a score is a number: %v", score)
-		assert.Equal(t, 0.0, n*100-math.Trunc(n*100), "two decimals: %v", score)
+		// n*100 is not an exact integer for every two-decimal value in a float64 (0.29*100 is 28.999999999999996):
+		// the check is against the nearest integer, within a tolerance.
+		assert.InDelta(t, math.Round(n*100), n*100, 1e-9, "two decimals: %v", score)
 	}
 	for _, mode := range []string{"word", "vector", "hybrid"} {
 		got := e.must(toolMemorySearch, `{"query":"alpha","bundle":"ops","mode":"`+mode+`"}`)
