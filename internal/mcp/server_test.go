@@ -2175,7 +2175,7 @@ func TestMemoryEditFrontmatter(t *testing.T) {
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(editSchema), &schema))
-	assert.Equal(t, []string{"bundle", "path"}, schema.Required, "a frontmatter key is set without a section")
+	assert.Equal(t, []string{"bundle"}, schema.Required, "a frontmatter key is set without a section; a path is the single form's alone — an item of items carries its own")
 	assert.Equal(t, [2]int{1, 1}, [2]int{schema.Properties["set"].MinProperties, schema.Properties["set"].MaxProperties})
 	assert.Equal(t, [2]int{1, 256}, [2]int{schema.Properties["clear"].MinLength, schema.Properties["clear"].MaxLength})
 	// A key's bound is written where a value's is: no schema keyword names it for a property's name,

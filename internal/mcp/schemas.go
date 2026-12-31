@@ -482,11 +482,9 @@ const grepSchema = `{
   "additionalProperties": false
 }`
 
-// editSchema is memory_edit's input: the service's Edit model field by field.
-const editSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"},
+// editProperties is memory_edit's one edit, the service's Edit model field by field: at the top level the single
+// form takes it, and an item of `items` takes the same, the bundle said once for the batch.
+const editProperties = `
     "path": {"type": "string"},
     "section": {"type": "string", "description": "` + descSection + `; with append, the heading to add"},
     "content": {"type": "string", "description": "The section's new text; not with delete or rename"},
@@ -500,10 +498,30 @@ const editSchema = `{
     "clear": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Remove this frontmatter key and the lines of its block value; the key must exist. Alone: no section operation"},
     "move": {"type": "string", "enum": ["up", "down", "under"], "description": "Move the section's block, subsections included: up or down, trading places with a sibling; under: the last child of the heading in under. Relative: up twice moves twice. Alone: no other operation"},
     "under": {"type": "string", "description": "With move under: the new parent's heading, as section names one; the moved heading takes its level plus one"},
-    "expected_version": {"type": "integer", "minimum": 1, "description": "` + descExpectedVersion + `"}` + `
+    "expected_version": {"type": "integer", "minimum": 1, "description": "` + descExpectedVersion + `"}
+`
+
+// editSchema is memory_edit's input: the single form as it was, or `items` — a batch of edits, each one edit as
+// the single form takes it (docs/mcp.md §6).
+const editSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+` + editProperties + `,
+    "items": {"type": "array", "minItems": 1, "maxItems": 16, "description": "A batch, 1 to 16: each item one edit exactly as the single form takes it, its path with it, made in the items' order — each its own write, its own audit row, its own expected_version. A refused item refuses itself alone and the others stand. Takes no edit of its own at the top level", "items": {
+      "type": "object",
+      "properties": {
+` + editProperties + `
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    }}
   },
-  "required": ["bundle", "path"],
-  "additionalProperties": false
+  "required": ["bundle"],
+  "additionalProperties": false,
+  "allOf": [{"if": {"required": ["items"]}, "then": {
+    "properties": {"path": false, "section": false, "content": false, "append": false, "delete": false, "rename": false, "find": false, "replace_with": false, "all": false, "set": false, "clear": false, "move": false, "under": false, "expected_version": false}
+  }, "else": {"required": ["path"], "properties": {"items": false}}}]
 }`
 
 const lintSchema = `{
