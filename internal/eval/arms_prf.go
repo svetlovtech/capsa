@@ -32,8 +32,8 @@ type TermDocs struct {
 // chooseExpansion is the terms that join the query: among the words of the top k chunks — each chunk's words as the
 // index's normaliser made them, apart by spaces — the ones whose share of the indexed chunks stands in the band,
 // ranked by how many of the k chunks hold them, then by the share (the rarer first), then by name; never a term the
-// query holds already; at most m, in that order. A chunk of the list beyond k is not read. Nothing is chosen when
-// the store says no chunk is indexed.
+// query holds already; at most m, in that order. A term counts for a chunk once, however many times it stands in it. A
+// chunk of the list beyond k is not read. Nothing is chosen when the store says no chunk is indexed.
 func chooseExpansion(query, top []string, td TermDocs, k, m int) []string {
 	if td.Chunks < 1 || m < 1 {
 		return nil
@@ -44,11 +44,14 @@ func chooseExpansion(query, top []string, td TermDocs, k, m int) []string {
 	}
 	type seen struct{ chunks, docs int }
 	count := make(map[string]seen)
+	within := make(map[string]bool) // the terms of the chunk being read
 	for _, text := range top[:min(k, len(top))] {
+		clear(within)
 		for t := range strings.FieldsSeq(text) {
-			if own[t] {
+			if own[t] || within[t] {
 				continue
 			}
+			within[t] = true
 			c := count[t]
 			c.chunks++
 			c.docs = td.Docs[t]

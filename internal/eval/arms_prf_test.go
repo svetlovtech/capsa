@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,4 +39,10 @@ func TestChooseExpansionTakesTheBandAndTheCount(t *testing.T) {
 	assert.Empty(t, chooseExpansion(nil, []string{"unheard"}, TermDocs{Chunks: 1000, Docs: map[string]int{}}, 5, 10))
 	// A term of the top that is unknown to the store is left out as one of no document.
 	assert.Equal(t, []string{"burrow"}, chooseExpansion([]string{"warren"}, []string{"burrow unheard"}, td, 5, 10))
+	// A term counts for a chunk once: one that stands thrice in a single chunk ranks behind one that two chunks hold.
+	thrice := strings.Repeat("burrow ", 3) + "meadow"
+	assert.Equal(t, []string{"meadow"}, chooseExpansion(nil, []string{thrice, "meadow"}, td, 5, 1),
+		"a chunk's repeats count once, so the term of two chunks is first")
+	assert.Equal(t, []string{"meadow", "burrow"}, chooseExpansion(nil, []string{thrice, "meadow"}, td, 5, 10),
+		"one chunk for it, whatever its repeats")
 }
