@@ -35,7 +35,7 @@ type callRow struct {
 // written is when the row was made: the call's end — the row is written as the call answers — and the grace is
 // counted from it, never from the call's start. A call longer than the grace would else be foldable before its row
 // committed, and a fold that took a row sequenced after it would pass it by for good.
-func (r callRow) written() time.Time {
+func (r *callRow) written() time.Time {
 	return r.at.Add(time.Duration(r.ms) * time.Millisecond)
 }
 
@@ -79,7 +79,6 @@ func ledgerPage(ctx context.Context, tx *sql.Tx, limit int, wm int64, folded boo
 	if err := rows.Err(); err != nil {
 		return nil, mapErr(err)
 	}
-	n := 0
 	cutoff, n := now.Add(-foldGrace), 0
 	for n < len(page) && !page[n].written().After(cutoff) {
 		n++
