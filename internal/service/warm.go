@@ -16,10 +16,12 @@ const (
 )
 
 // WarmResult is what one warm-up did: counts alone — a line of the file reaches no answer and no log line.
+// The keys are snake_case, as every type the shape walk reaches holds: the counts go to a log's attributes
+// today, and the tags keep the shape the type would answer with, were it ever encoded.
 type WarmResult struct {
-	Lines    int // the queries the file names: a line one, a line asked twice warmed once
-	Embedded int // those the provider answered: every line when the call stood
-	Skipped  int // the lines left out: one over the cap of its bytes, and one past the cap of the file
+	Lines    int `json:"lines"`    // the queries the file names: a line one, a line asked twice warmed once
+	Embedded int `json:"embedded"` // those the provider answered: every line when the call stood
+	Skipped  int `json:"skipped"`  // the lines left out: one over the cap of its bytes, and one past the cap of the file
 }
 
 // ParseWarmQueries reads the bytes of the warm-up file: a line a query, trimmed; an empty line and one that
