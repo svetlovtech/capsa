@@ -46,7 +46,7 @@ func TestTheTasksPassesLeaveTheListWithTheEntry(t *testing.T) {
 
 	s := &server{embed: embedtest.NewFake(store.VectorDim)}
 	assert.Equal(t, []string{"expire-sessions", "deliver-webhooks", "sync-connections", "close-idle-base-stores", "fold-query-log",
-		"prune-query-log", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins",
+		"prune-query-log", "fold-journal", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins",
 		"relink-at-start", "note-no-user", "make-normalised-words", "move-blobs", "index"}, passNames(s.allPasses(true)), "the others stand in their order")
 }
 

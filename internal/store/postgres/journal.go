@@ -19,14 +19,14 @@ import (
 // journalColumns is what a page selects of a row, in the order the page scans them. A row that names no bundle, or reads
 // no concept, answers an empty string for the one it lacks. The targets come as the text of a JSON list —
 // array_to_json's, `[]` when the column is empty — for the driver answers an array as bytes.
-const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, '') AS bundle, COALESCE(target, '') AS target, array_to_json(targets)::text AS targets, status, ms`
+const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, '') AS bundle, COALESCE(target, '') AS target, array_to_json(targets)::text AS targets, status, ms, bytes`
 
 // journalPageSQL reads one page of the journal and the head — the newest number a row took — in one statement,
 // so the two are one snapshot. cond is made of this file's constants; every value is a parameter. An empty page
 // answers one row of NULLs beside the head: the page's columns come back empty, and seq comes back NULL,
 // which is how journalRows tells that row from a call's.
 const journalPageSQL = `SELECT p.seq, p.at, COALESCE(p.token_id, ''), COALESCE(p.actor, ''), COALESCE(p.kind, ''),
-	COALESCE(p.name, ''), COALESCE(p.bundle, ''), COALESCE(p.target, ''), COALESCE(p.targets, '[]'), COALESCE(p.status, ''), COALESCE(p.ms, 0), h.value
+	COALESCE(p.name, ''), COALESCE(p.bundle, ''), COALESCE(p.target, ''), COALESCE(p.targets, '[]'), COALESCE(p.status, ''), COALESCE(p.ms, 0), COALESCE(p.bytes, 0), h.value
 FROM (SELECT COALESCE((SELECT seq FROM journal ORDER BY seq DESC LIMIT 1), 0) AS value) AS h
 LEFT JOIN (
 	SELECT ` + journalColumns + ` FROM journal WHERE `
@@ -40,9 +40,9 @@ func (s *Store) Journal(ctx context.Context, e store.JournalEntry, _ ...store.Se
 	if targets == nil {
 		targets = []string{} // an empty list, never a NULL: the column's own rule
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO journal (at, token_id, actor, kind, name, bundle, target, targets, status, ms)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $10::text[], $8, $9)`,
-		e.At.UTC(), e.TokenID, e.Actor, e.Kind, e.Name, e.Bundle, e.Target, e.Status, e.Ms, targets); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO journal (at, token_id, actor, kind, name, bundle, target, targets, status, ms, bytes)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $10::text[], $8, $9, $11)`,
+		e.At.UTC(), e.TokenID, e.Actor, e.Kind, e.Name, e.Bundle, e.Target, e.Status, e.Ms, targets, max(e.Bytes, 0)); err != nil {
 		return fmt.Errorf("journal: %w", mapErr(err))
 	}
 	return nil
@@ -114,7 +114,7 @@ func (s *Store) journalRows(ctx context.Context, statement string, args ...any) 
 			seq     sql.NullInt64
 			targets string
 		)
-		if err := r.Scan(&seq, &at, &e.TokenID, &e.Actor, &e.Kind, &e.Name, &e.Bundle, &e.Target, &targets, &e.Status, &e.Ms, &head); err != nil {
+		if err := r.Scan(&seq, &at, &e.TokenID, &e.Actor, &e.Kind, &e.Name, &e.Bundle, &e.Target, &targets, &e.Status, &e.Ms, &e.Bytes, &head); err != nil {
 			return nil, 0, fmt.Errorf("journal: %w", mapErr(err))
 		}
 		if seq.Valid {
@@ -150,19 +150,39 @@ func keysOf(text string) ([]string, error) {
 	return keys, nil
 }
 
-// PruneJournal deletes up to limit rows older than before, the oldest first, and answers how many it took.
+// PruneJournal deletes up to limit rows older than before, the oldest first, and answers how many it took. A
+// tool's row is deleted under the ledger's watermark alone: a row up to it is a row a fold counted, so none is
+// deleted before the fold has counted it, and a journal never folded keeps every row a tool wrote. A route's row is
+// no fold's — it carries no bytes — and its age alone deletes it (answer_ledger.go).
 func (s *Store) PruneJournal(ctx context.Context, before time.Time, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
-	n, err := s.db.ExecContext(ctx, `DELETE FROM journal WHERE seq IN (
-		SELECT seq FROM journal WHERE at < $1 ORDER BY at LIMIT $2)`, before.UTC(), limit)
+	var gone int64
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		wm, _, folded, err := ledgerWatermark(ctx, tx)
+		if err != nil {
+			return err
+		}
+		// The watermark stands for counted rows alone: a fold moves it in the transaction that grows the ledger, so a
+		// row at or under it is counted, whatever a fold that lands after this read does to the rows after it.
+		under, args := `kind <> 'tool'`, []any{before.UTC()}
+		if folded {
+			under, args = `(kind <> 'tool' OR seq <= $2)`, append(args, wm)
+		}
+		args = append(args, limit)
+		deleted, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM journal WHERE seq IN (
+			SELECT seq FROM journal WHERE at < $1 AND %s ORDER BY at LIMIT $%d)`, under, len(args)), args...)
+		if err != nil {
+			return mapErr(err)
+		}
+		if gone, err = deleted.RowsAffected(); err != nil {
+			return mapErr(err)
+		}
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("prune journal: %w", mapErr(err))
-	}
-	gone, err := n.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("prune journal: %w", mapErr(err))
+		return 0, fmt.Errorf("prune journal: %w", err)
 	}
 	return int(gone), nil
 }
