@@ -13,9 +13,11 @@ import (
 )
 
 // memory_health shows counts and no finding a line: a finding is okf_lint's
-// answer, and nothing is fixed here. Its review is a list the same way: a
-// candidate's path, type, status and version, the rule of each of its reasons
-// and their figures — never a title, a description or a line of a body.
+// answer. Its review is a list the same way: a candidate's path, type, status
+// and version, the rule of each of its reasons and their figures — never a
+// title, a description or a line of a body. The two mechanical reasons are
+// applied by a fix: a dry run answers the edits — a link whole and what it
+// becomes — and an apply with confirm writes them, each concept its own write.
 
 // Where the rest of a cut answer is read: a bundle's summary in the console,
 // the bundles of the installation by name.
@@ -27,6 +29,9 @@ const (
 // listingReview names a review's page in a cursor.
 const listingReview = "review"
 
+// healthFixDryRun is the fix that answers the edits and writes nothing; the other word is okf_lint's fixApply.
+const healthFixDryRun = "dry-run"
+
 // defaultReviewPage is how many candidates a review's page holds when no
 // limit comes.
 const defaultReviewPage = 50
@@ -34,11 +39,11 @@ const defaultReviewPage = 50
 var healthTool = &gomcp.Tool{
 	Name:  "memory_health",
 	Title: "The memory's health",
-	Description: "Before a cleanup, show a bundle's hygiene: islands, giants, dangling targets, stale; " +
-		"detail adds unknown keys and rows by folder, type, writer; review ranks what to look at first; " +
+	Description: "Before a cleanup, a bundle's hygiene counts, detail adding its rows; " +
+		"review ranks what to look at first; fix applies a mechanical reason: dry-run changes nothing, apply writes with confirm; " +
 		"no bundle, a line a bundle it may read and its tools' answered bytes. " +
-		"No finding a line (okf_lint); changes nothing.",
-	Annotations: &readOnly,
+		"No finding a line (okf_lint).",
+	Annotations: &additive,
 	InputSchema: json.RawMessage(healthSchema),
 }
 
@@ -52,6 +57,9 @@ type healthInput struct {
 	Detail bool   `json:"detail"`
 	Cursor string `json:"cursor"`
 	Limit  int    `json:"limit"`
+	// Fix applies the review's mechanical reason: dry-run answers the edits, apply writes them under Confirm.
+	Fix     string `json:"fix"`
+	Confirm bool   `json:"confirm"`
 }
 
 // healthOutput is the tool's answer in one of its two shapes: the summary of
@@ -68,6 +76,9 @@ type healthOutput struct {
 	// Review is the page of the bundle's review: the concepts that carry a
 	// finding of one of its reasons, the rare and the grave first.
 	Review *reviewPage `json:"review,omitempty"`
+	// Fix is the plan or the result of a fix, when fix was asked: the edits of the reason's page — a concept, its
+	// version and what changes in it — the concepts left out, and whether more follow.
+	Fix *service.FixReport `json:"fix,omitempty"`
 	// Embeddings is the embeddings provider's state: whether one is configured and the breaker of its
 	// failures that time can change — open while a search answers by the words without asking it.
 	Embeddings *service.EmbeddingsHealth `json:"embeddings,omitempty"`
@@ -125,6 +136,9 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 	}
 	embeddings := s.svc.Embeddings()
 	out.Embeddings = &embeddings
+	if in.Fix != "" {
+		return s.healthFix(ctx, tok, &in, &out)
+	}
 	if in.Review == "" && (in.Cursor != "" || in.Limit != 0) {
 		return invalid("memory_health", "cursor and limit are a review's page; name a reason in review, or all"), out, nil
 	}
@@ -197,6 +211,51 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 		return res, healthOutput{}, nil
 	}
 	return nil, out, nil
+}
+
+// healthFix answers a fix of the review's mechanical reason: the plan (fix dry-run) or the plan written (fix apply,
+// under confirm, by a token that may write). The answer is the fix alone beside the provider's state — the hygiene and
+// the review are another call's. The rows are fitted to the byte budget from the end; the cursor is none: a page is
+// the first limit concepts, and the next call goes on from what stands, the written ones no longer candidates.
+func (s *Server) healthFix(ctx context.Context, tok *store.Token, in *healthInput, out *healthOutput) (*gomcp.CallToolResult, healthOutput, error) {
+	switch {
+	case in.Fix != healthFixDryRun && in.Fix != fixApply:
+		return invalid("memory_health", "fix is %s or %s", healthFixDryRun, fixApply), *out, nil
+	case in.Review == "" || in.Review == service.ReviewAll:
+		return invalid("memory_health", "a fix is of one mechanical reason: name %s or %s in review", service.ReviewLinksToDeprecated, service.ReviewDanglingLink), *out, nil
+	case in.Cursor != "":
+		return invalid("memory_health", "a fix takes no cursor: its page is the first limit concepts, and the next call goes on from what stands"), *out, nil
+	}
+	if in.Fix == fixApply {
+		if !in.Confirm {
+			return invalid("memory_health", "fix: apply writes; confirm: true is needed — fix: dry-run answers the edits first"), *out, nil
+		}
+		if _, res := s.require(ctx, store.ScopeWrite); res != nil {
+			return res, *out, nil
+		}
+	}
+	limit := in.Limit
+	if limit == 0 {
+		limit = service.FixPageMax
+	}
+	rep, err := s.svc.FixReview(ctx, tok, in.Bundle, in.Review, in.Fix == fixApply, limit)
+	if err != nil {
+		return fail("memory_health", err), *out, nil
+	}
+	out.Fix = rep
+	rows := fitRows(s, rep.Rows, func(kept []service.FixRow) any {
+		c := *out
+		fixed := *rep
+		fixed.Rows, fixed.More = kept, rep.More || len(kept) < len(rep.Rows)
+		c.Fix = &fixed
+		return &c
+	})
+	if len(rows) < len(rep.Rows) {
+		fixed := *rep
+		fixed.Rows, fixed.More = rows, true
+		out.Fix = &fixed
+	}
+	return nil, *out, nil
 }
 
 // reviewAfter is where a review's page starts: the position its cursor names,

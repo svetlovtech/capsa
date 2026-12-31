@@ -4,7 +4,7 @@
     {"tool": "memory_search", "call": "{\"bundle\":\"ops\",\"query\":\"alpha\"}", "bytes": 1180},
     {"tool": "memory_context", "call": "{\"bundle\":\"ops\",\"query\":\"rollback\"}", "bytes": 3680},
     {"tool": "memory_read", "call": "{\"bundle\":\"ops\",\"paths\":[\"runbooks/restore\",\"notes/b\"],\"query\":\"backup\"}", "bytes": 1101},
-    {"tool": "memory_get", "call": "{\"bundle\":\"ops\",\"path\":\"runbooks/restore\"}", "bytes": 520},
+    {"tool": "memory_get", "call": "{\"bundle\":\"ops\",\"path\":\"runbooks/restore\"}", "bytes": 519},
     {"tool": "memory_get", "call": "{\"bundle\":\"ops\",\"paths\":[\"notes/a\",\"notes/b\",\"notes/c\",\"notes/old\",\"notes/restore-old\"]}", "bytes": 8789},
     {"tool": "memory_links", "call": "{\"bundle\":\"ops\",\"path\":\"notes/a\"}", "bytes": 147},
     {"tool": "memory_store", "call": "{\"bundle\":\"ops\",\"path\":\"notes/new\",\"content\":\"---\\ntype: Note\\ntitle: New\\n---\\n# New\\n\\nA new note.\\n\"}", "bytes": 455},
@@ -25,9 +25,9 @@
     {"tool": "task_update", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\",\"action\":\"complete\"}", "bytes": 79},
     {"tool": "memory_map", "call": "{\"bundle\":\"ops\"}", "bytes": 373},
     {"tool": "memory_start", "call": "{\"queue\":true,\"health\":true}", "bytes": 710},
-    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2072},
-    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4078},
-    {"tool": "memory_digest", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 3832},
+    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2073},
+    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4081},
+    {"tool": "memory_digest", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 3835},
     {"tool": "memory_diff", "call": "{\"bundle\":\"ops\",\"path\":\"runbooks/restore\"}", "bytes": 368}
   ]
 }

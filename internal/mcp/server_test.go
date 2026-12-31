@@ -246,7 +246,7 @@ var bare = map[string]bool{
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
 	toolMemorySearch: true, toolMemoryContext: true, toolMemoryRead: true, toolMemoryGet: true, toolFile: true, toolMemoryLinks: true, toolMemoryList: true, toolMemoryMap: true,
-	toolMemoryChanges: true, toolMemoryDigest: true, toolMemoryDiff: true, toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true, toolMemoryStart: true,
+	toolMemoryChanges: true, toolMemoryDigest: true, toolMemoryDiff: true, toolTaskList: true, toolMemoryWhoami: true, toolMemoryStart: true,
 }
 
 // A token sees exactly the tools its scopes allow, in the registration order, each
@@ -1034,7 +1034,7 @@ func TestHealthTool(t *testing.T) {
 		if tool.Name != toolMemoryHealth {
 			continue
 		}
-		assert.Equal(t, true, tool.Annotations["readOnlyHint"], "memory_health changes nothing")
+		assert.Equal(t, false, tool.Annotations["readOnlyHint"], "memory_health writes on fix: apply")
 		// The block is the service's own document: its nested fields are the
 		// schema's.
 		props, _ := tool.OutputSchema["properties"].(map[string]any)

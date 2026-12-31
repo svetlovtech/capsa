@@ -260,13 +260,29 @@ type moveOutput struct {
 	Lint *service.LintCounts `json:"lint,omitempty"`
 }
 
-// mergeInput is memory_merge's input: the bundle, the path kept and the path dropped.
+// mergeInput is memory_merge's input: the bundle, the path kept and the path dropped — or `items`, the batch.
 type mergeInput struct {
 	Bundle string `json:"bundle"`
 	Keep   string `json:"keep"`
 	Drop   string `json:"drop"`
 	// ExpectedVersion is nil when absent; the schema's minimum is 1.
 	ExpectedVersion *int `json:"expected_version"`
+	// Items is the batch: up to maxMergeItems pairs in one call, each one merge as the single form takes it, each
+	// its own sequence of writes. Nil when absent — a call gives the pair or the list, never both.
+	Items []mergeItemInput `json:"items"`
+}
+
+// mergeItemInput is one pair of memory_merge's batch, named as the single shape names one.
+type mergeItemInput struct {
+	Keep            string `json:"keep"`
+	Drop            string `json:"drop"`
+	ExpectedVersion *int   `json:"expected_version"`
+}
+
+// input is the pair as the single form takes a merge: the same arguments under the batch's bundle, so the single
+// form's own checks, refusals and writes read them.
+func (it *mergeItemInput) input(bundle string) mergeInput {
+	return mergeInput{Bundle: bundle, Keep: it.Keep, Drop: it.Drop, ExpectedVersion: it.ExpectedVersion}
 }
 
 // mergeOutput is what a merge answers: the two paths, the kept path's version, how many blocks it took, the heading
@@ -281,6 +297,26 @@ type mergeOutput struct {
 	Relinked int      `json:"relinked"`
 	// Lint is as on memory_store: what the linter found in the kept file, absent when nothing.
 	Lint *service.LintCounts `json:"lint,omitempty"`
+	// Merged is the answer of a batch: one entry per pair, in the items' order. Absent on the single shape,
+	// whose answer is as it was.
+	Merged []mergeEntryOutput `json:"merged,omitempty"`
+	// Truncated says the byte budget left entries out, from the end: every pair was merged as it was asked, and
+	// memory_get reads a path the answer does not name.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// mergeEntryOutput is one pair of memory_merge's batch as it is answered: the two paths and what the single form
+// answers for them — or, on a pair the single form refuses, its two paths and the refusal's text as the single form
+// words it, with no version, no count: nothing was written.
+type mergeEntryOutput struct {
+	Keep     string              `json:"keep"`
+	Drop     string              `json:"drop"`
+	Version  int                 `json:"version,omitzero"`
+	Sections int                 `json:"sections,omitzero"`
+	Standing []string            `json:"standing,omitzero"`
+	Relinked int                 `json:"relinked,omitzero"`
+	Lint     *service.LintCounts `json:"lint,omitempty"`
+	Error    string              `json:"error,omitzero"`
 }
 
 // writeOptions is a write's expected_version in the service's terms: absent
@@ -623,13 +659,23 @@ func (s *Server) moveConflict(from, to string, err error) error {
 // not there is as an unknown one — the one the service names, read again; a version conflict is worded as every write's;
 // every other refusal is the service's own words: a path that is not a concept's, a Task as either side, a document
 // naming the dropped concept by a field a merge does not rewrite. A run that stopped after it changed something is the
-// service's error too, and the same call again takes the merge up.
-func (s *Server) merge(ctx context.Context, _ *gomcp.CallToolRequest, in mergeInput) (*gomcp.CallToolResult, mergeOutput, error) {
+// service's error too, and the same call again takes the merge up. The scope is asked once, before anything; `items`
+// is the batch, each pair through the single form's own door.
+func (s *Server) merge(ctx context.Context, _ *gomcp.CallToolRequest, in mergeInput) (*gomcp.CallToolResult, mergeOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out mergeOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
+	if in.Items == nil {
+		return s.mergeOne(ctx, tok, &in)
+	}
+	return s.mergeMany(ctx, tok, &in)
+}
+
+// mergeOne is memory_merge's single shape.
+func (s *Server) mergeOne(ctx context.Context, tok *store.Token, in *mergeInput) (*gomcp.CallToolResult, mergeOutput, error) {
+	var out mergeOutput
 	opts, err := writeOptions(in.ExpectedVersion)
 	if err != nil {
 		return invalid("memory_merge", "%v", err), out, nil
@@ -651,7 +697,7 @@ func (s *Server) merge(ctx context.Context, _ *gomcp.CallToolRequest, in mergeIn
 
 // mergeNotFound words a merge's not-found: the dropped path is read again when the service's error is a not-found, so
 // the path that is not there is the one named — the kept one when both stand. Any other error answers nil.
-func (s *Server) mergeNotFound(ctx context.Context, in mergeInput, err error) *gomcp.CallToolResult {
+func (s *Server) mergeNotFound(ctx context.Context, in *mergeInput, err error) *gomcp.CallToolResult {
 	if !errors.Is(err, service.ErrNotFound) {
 		return nil
 	}
@@ -660,6 +706,45 @@ func (s *Server) mergeNotFound(ctx context.Context, in mergeInput, err error) *g
 		missing = in.Drop
 	}
 	return s.notFound(ctx, "memory_merge", in.Bundle, missing, "memory_search or memory_list shows the paths of "+in.Bundle, err)
+}
+
+// maxMergeItems is how many pairs memory_merge's `items` takes: each its own sequence of writes.
+const maxMergeItems = 16
+
+// mergeMany is memory_merge's batch: each pair one merge as the single form takes it, made in the items' order through
+// the single form's own door — its expected_version, its own writes and its own audit rows. A pair the single form
+// refuses is refused on its own — its entry carries the refusal's text as the single form words it — and the others
+// stand. The answer is one entry per pair, in the items' order; the entries are small, and a batch the byte budget
+// still cannot hold loses them from the end, which truncated says.
+func (s *Server) mergeMany(ctx context.Context, tok *store.Token, in *mergeInput) (*gomcp.CallToolResult, mergeOutput, error) {
+	var out mergeOutput
+	switch {
+	case in.Keep != "" || in.Drop != "" || in.ExpectedVersion != nil:
+		return invalid("memory_merge", "items takes the batch alone: a merge's keep, drop and expected_version go in its item"), out, nil
+	case len(in.Items) == 0 || len(in.Items) > maxMergeItems:
+		return invalid("memory_merge", "items takes 1 to %d pairs, not %d", maxMergeItems, len(in.Items)), out, nil
+	}
+	whole := make([]mergeEntryOutput, 0, len(in.Items))
+	bundle := in.Bundle // the slug as the caller wrote it, until a merge answers the service's
+	for i := range in.Items {
+		one := in.Items[i].input(in.Bundle)
+		res, done, _ := s.mergeOne(ctx, tok, &one)
+		entry := mergeEntryOutput{Keep: service.NormalizePath(one.Keep), Drop: service.NormalizePath(one.Drop)}
+		if res != nil {
+			entry.Error = resText(res)
+		} else {
+			entry.Version, entry.Sections, entry.Standing, entry.Relinked, entry.Lint, bundle = done.Version, done.Sections, done.Standing, done.Relinked, done.Lint, done.Bundle
+		}
+		whole = append(whole, entry)
+	}
+	out.Bundle = bundle
+	out.Merged = fitRows(s, whole, func(kept []mergeEntryOutput) any {
+		c := out
+		c.Merged, c.Truncated = kept, len(kept) < len(whole)
+		return &c
+	})
+	out.Truncated = len(out.Merged) < len(whole)
+	return nil, out, nil
 }
 
 // edit replaces, appends, deletes, renames — or substitutes a text inside — one section, moves its block up,

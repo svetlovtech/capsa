@@ -63,3 +63,25 @@ func TestEncodeTarget(t *testing.T) {
 	assert.Equal(t, "a/b-c_d.~e/тест.md", EncodeTarget("a/b-c_d.~e/тест.md"))
 	assert.Equal(t, "x%28y%29.md", EncodeTarget("x(y).md"))
 }
+
+// A link whose target is gone leaves the body: an inline link's text stands without its brackets, an image's stays, a
+// reference definition's line goes with its line break, and the frontmatter and every other byte stay.
+func TestRemoveTargetsInPlace(t *testing.T) {
+	const file = "---\r\ntype: Note\r\nsuperseded_by: gone/next\r\n---\r\n# Title\r\n\r\nSee [a](gone/a.md#sec), [b](./gone/b.md) and [c](here/c.md), ![i](gone/i.png).\r\n\r\n[ref]: gone/r.md\r\nAfter.\r\n"
+	gone := func(asWritten, resolved string, inBundle bool) string {
+		if !inBundle || !strings.Contains("/"+resolved, "/gone/") {
+			return asWritten
+		}
+		return ""
+	}
+	out, n := RemoveTargets(file, "notes", gone)
+	const want = "---\r\ntype: Note\r\nsuperseded_by: gone/next\r\n---\r\n# Title\r\n\r\nSee a, b and [c](here/c.md), ![i](gone/i.png).\r\n\r\nAfter.\r\n"
+	assert.Equal(t, want, out)
+	assert.Equal(t, 3, n)
+	same, n := RemoveTargets(file, "notes", func(asWritten, _ string, _ bool) string { return asWritten })
+	assert.Equal(t, file, same)
+	assert.Equal(t, 0, n)
+	plain, n := RemoveTargets("# no frontmatter\n[a](gone/a.md)\n", ".", gone)
+	assert.Equal(t, "# no frontmatter\n[a](gone/a.md)\n", plain, "a file that is not a concept is returned as it is")
+	assert.Equal(t, 0, n)
+}

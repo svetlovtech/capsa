@@ -190,9 +190,9 @@ var (
 	mergeTool = &gomcp.Tool{
 		Name:  "memory_merge",
 		Title: "Merge documents",
-		Description: "Two documents say the same thing: name the kept and the dropped one. " +
-			"It takes the dropped one's sections it lacks; every link, superseded_by or task dependency naming the dropped path is rewritten. " +
-			"The dropped one is deprecated, not deleted. A Task is refused; a frontmatter is never merged.",
+		Description: "Two documents say the same thing: name keep and drop, or items: up to 16 pairs, a refused one apart. " +
+			"The kept one takes the dropped one's sections; links to the dropped path are rewritten. " +
+			"The dropped one is deprecated, not deleted. A Task is refused; frontmatter is never merged.",
 		Annotations: &merged,
 		InputSchema: json.RawMessage(mergeSchema),
 	}
