@@ -72,7 +72,9 @@ step() { printf '[load] == %s: %s\n' "$1" "$2" >&2; }
 # Cleanup: the server process, the container, the temp dir — by what this run
 # started: the pid it wrote down and the container it named, never a pattern.
 # ---------------------------------------------------------------------------
-cleanup() { # shellcheck disable=SC2329  # invoked by the EXIT trap below
+# Invoked by the EXIT trap below; never by name.
+# shellcheck disable=SC2329
+cleanup() {
   local rc=$?
   trap - EXIT INT TERM
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
