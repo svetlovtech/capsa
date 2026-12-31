@@ -56,7 +56,8 @@ var (
 // database of its own —: the cursor is that log's. A base named that was deleted finds none of its rows: they
 // left the home's log with it, and its `bundle.delete` row answers a call that names no bundle.
 var changesTool = &gomcp.Tool{
-	Name: "memory_changes",
+	Name:  "memory_changes",
+	Title: "What changed",
 	Description: "To refetch what moved, list what changed since a cursor or since_time: concepts, tasks, imports. Identifiers only, never content. " +
 		"path: one concept's rows. A feed naming a base reads its log, wherever it lives; a deleted base's `bundle.delete` row answers a call naming no bundle; naming the base finds none.",
 	Annotations: &readOnly,
@@ -97,30 +98,34 @@ var (
 
 var (
 	searchTool = &gomcp.Tool{
-		Name: "memory_search",
-		Description: "Call first, at the start of any task: find concepts by meaning and words in any language; mode picks a leg, fallback_reason: words answered alone. " +
-			"Answers a listing (title, id, where it matched), passage through fields: text; memory_get reads one, open: n opens top n. low_confidence=true: read before trusting.",
+		Name:  "memory_search",
+		Title: "Search the memory",
+		Description: "Call it first, at the start of any task: find concepts by meaning and words, in any language; mode picks a leg, fallback_reason: words answered alone. " +
+			"Answers a listing (title, id, where it matched), passage through fields: text; memory_get reads one; open: n opens top n. low_confidence=true: read before trusting.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(searchSchema),
 	}
 	getTool = &gomcp.Tool{
-		Name: "memory_get",
-		Description: "Read one concept when a search names its path: its file, status, trust tier, version and linked concepts; near: true adds its three nearest; section reads a heading; version reads an earlier one; outline: headings alone; items: batches. " +
-			"Over the byte budget, content is trimmed: call again with offset=next_offset.",
+		Name:  "memory_get",
+		Title: "Read concepts",
+		Description: "Read one concept when a search names its path: file, status, trust tier, version and links; or several in one call: {paths: [a.md, b.md]}, {items: [{path: a.md, section: Rollback}]}; section reads a heading, outline a file's plan. " +
+			"Over the byte budget, content is trimmed: call again with path and offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
 	// linksTool is memory_links: the graph's door, beside memory_get — what is linked to a concept, by
 	// title and id, both ways.
 	linksTool = &gomcp.Tool{
-		Name: "memory_links",
+		Name:  "memory_links",
+		Title: "List links",
 		Description: "To walk the graph, list what is linked to a concept, by title and id, both ways: the links that leave it, then those that reach it, each with its kind; direction keeps one way. " +
 			"One hop alone, no content — memory_get reads a linked one. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(linksSchema),
 	}
 	listTool = &gomcp.Tool{
-		Name: "memory_list",
+		Name:  "memory_list",
+		Title: "List a folder",
 		Description: "To see what a folder holds, list a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps the named keys. " +
 			"Over 50 rows without limit or fields: the slim five (slim: true). " +
 			"Deprecated only with include_deprecated; tasks have task_list. " +
@@ -129,7 +134,8 @@ var (
 		InputSchema: json.RawMessage(listSchema),
 	}
 	putTool = &gomcp.Tool{
-		Name: "memory_store",
+		Name:  "memory_store",
+		Title: "Store concepts",
 		Description: "Before a context is lost, store a concept as OKF (frontmatter, markdown) to find later; " +
 			"items stores up to 16, all or nothing. " +
 			"A new path creates it and answers its nearest concepts: update one unless apart; changed content is a new version. " +
@@ -138,7 +144,8 @@ var (
 		InputSchema: json.RawMessage(putSchema),
 	}
 	deprecateTool = &gomcp.Tool{
-		Name: "memory_deprecate",
+		Name:  "memory_deprecate",
+		Title: "Retire concepts",
 		Description: "When a concept is wrong or replaced, retire it: status deprecated, with superseded_by. Nothing is deleted; it leaves search results. " +
 			"By a filter (memory_search's own narrowing arguments, no path): a dry run counts and names paths; confirm with a filter alone retires each, at most 200. " +
 			"A path takes neither.",
@@ -146,7 +153,8 @@ var (
 		InputSchema: json.RawMessage(deprecateSchema),
 	}
 	moveTool = &gomcp.Tool{
-		Name: "memory_move",
+		Name:  "memory_move",
+		Title: "Rename a document",
 		Description: "When a document is renamed, name its old path and the new one: it is written there and every link, " +
 			"superseded_by or task dependency naming the old path is rewritten, each its own version. The old path goes to the trash. " +
 			"A standing target or a Task is refused.",
@@ -154,7 +162,8 @@ var (
 		InputSchema: json.RawMessage(moveSchema),
 	}
 	mergeTool = &gomcp.Tool{
-		Name: "memory_merge",
+		Name:  "memory_merge",
+		Title: "Merge documents",
 		Description: "Two documents say the same thing: name the kept and the dropped one. " +
 			"It takes the dropped one's sections it lacks; every link, superseded_by or task dependency naming the dropped path is rewritten. " +
 			"The dropped one is deprecated, not deleted. A Task is refused; a frontmatter is never merged.",
@@ -162,7 +171,8 @@ var (
 		InputSchema: json.RawMessage(mergeSchema),
 	}
 	restoreTool = &gomcp.Tool{
-		Name: "memory_restore",
+		Name:  "memory_restore",
+		Title: "Restore from the trash",
 		Description: "When a concept was deleted by mistake, bring it back from the trash: live again, its version grown by one. A live path answers a conflict. " +
 			"It answers no content; memory_get reads it. Another concept never comes back; an old version another way: memory_get with version, then memory_store with expected_version.",
 		Annotations: &restored,
@@ -170,6 +180,7 @@ var (
 	}
 	whoamiTool = &gomcp.Tool{
 		Name:        "memory_whoami",
+		Title:       "Who am I",
 		Description: "To learn the bundles this token reaches and the rights it holds now: its name, scopes, tool groups, its account's login, the server's version and catalog_hash. Reads no concept.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(whoamiSchema),
@@ -177,7 +188,8 @@ var (
 
 	// editTool is memory_edit: the section-level write, next to memory_store.
 	editTool = &gomcp.Tool{
-		Name: "memory_edit",
+		Name:  "memory_edit",
+		Title: "Edit a section",
 		Description: "When one section changes and the rest stays: replace, append, delete or rename it as a new version, or substitute one literal text inside it (find, replace_with); or set or clear one frontmatter key (set, clear). " +
 			"Does not edit a task (task_update).",
 		Annotations: &edited,

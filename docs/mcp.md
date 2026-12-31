@@ -22,18 +22,18 @@ what is not built. The code is `internal/mcp/`.
 **The instructions** are what a client reads about capsa before its first
 call: `server/discover` answers them, and a host prints them into its system
 prompt. They are the agreement — `defaultInstructions` in
-`internal/mcp/server.go`, eight rules — and the text of
+`internal/mcp/server.go`, nine rules — and the text of
 `CAPSA_INSTRUCTIONS_FILE` stands after it (§8), never in its place.
 `TestCatalogRatchet` holds the agreement to 2 400 characters. A rule that
 names a tool goes only to a scope set whose catalog has it: without
-`task_create` the set receives the seven rules without the task's, without
-`memory_store` (a read token) the six without the task's and the store's —
+`task_create` the set receives the eight rules without the task's, without
+`memory_store` (a read token) the seven without the task's and the store's —
 each numbered as it stands, for the instructions name no tool the token does
 not have; a rule that names no tool the set lacks, as one fact to one document
 and name the source do, stands in every set. As it is sent to a token with the
 task tools and the store:
 
-> capsa is the memory of this workspace. Work with it by eight rules, whatever the task.
+> capsa is the memory of this workspace. Work with it by nine rules, whatever the task.
 >
 > 1. **Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about: it answers a listing — titles, ids and where it matched — and `memory_get` reads the one you need before you plan: what was hard to win once is written here; `memory_links` shows what is linked to it. fields naming text brings the passage into the search's answer.
 >
@@ -50,6 +50,8 @@ task tools and the store:
 > 7. **capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync.
 >
 > 8. **No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value.
+>
+> 9. **Batch reads.** Documents by paths or items, a section by section, an outline: one memory_get, not many.
 >
 > `memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do.
 
@@ -103,32 +105,50 @@ said its default, 0 (over `main` `054aae41`); then `task_update` took `note` and
 `queue_left` — 225 bytes more on `all` and `memory+tasks`, the two sets that list the tasks, in their
 `write` and `all` profiles alone, the two tools being writes (over `main` `578199c0`); then `memory_search`
 took `open` and `open_bytes`, answers `documents` and marks a hit `opened` — 761 bytes more in every set and
-profile, the tool being a read of every set (over `main` `4c576c9c`); the instructions stand as they were:
-
+profile, the tool being a read of every set (over `main` `4c576c9c`); then the batch's rule
+joined the instructions and `memory_get`'s description took an example of its two batch forms — 2 bytes less
+in every set that lists the tool, and the instructions 109 bytes more to a token with the task tools and the
+store, 110 to one without the task tools and 112 to one that cannot store; then every tool took a `title`,
+a few words for the clients that show one (Code Mode's catalog searches weigh p90 27.6 KB, 2026-12-30):
+547 bytes more on `all` and 142 on `core`; then `memory_get`'s description named `path` beside
+`offset=next_offset` — a cut entry of a batch is asked again with `path`, for a list takes no `offset`
+of its own — 5 bytes more in every set that lists the tool, within every ceiling:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 31 841 | 31 841 |
-| `all` | `write` | 22 | 54 408 | 54 408 |
-| `all` | `all` | 22 | 54 408 | 54 408 |
-| `memory` | `read` | 8 | 23 555 | 23 555 |
-| `memory` | `write` | 15 | 38 744 | 38 744 |
-| `memory` | `all` | 15 | 38 744 | 38 744 |
-| `memory+lint` | `read` | 10 | 29 671 | 29 671 |
-| `memory+lint` | `write` | 17 | 44 860 | 44 860 |
-| `memory+lint` | `all` | 17 | 44 860 | 44 860 |
-| `memory+tasks` | `read` | 9 | 25 725 | 25 725 |
-| `memory+tasks` | `write` | 20 | 48 292 | 48 292 |
-| `memory+tasks` | `all` | 20 | 48 292 | 48 292 |
-| `core` | `read` | 4 | 13 223 | 13 223 |
-| `core` | `write` | 6 | 20 083 | 20 083 |
-| `core` | `all` | 6 | 20 083 | 20 083 |
-| — | `instructions` | — | 2 282 |
-| — | `instructions, seven rules` | — | 1 769 |
-| — | `instructions, six rules` | — | 1 276 |
+| `all` | `read` | 11 | 321 25 | 321 25 |
+| `all` | `write` | 22 | 549 87 | 549 87 |
+| `all` | `all` | 22 | 549 87 | 549 87 |
+| `memory` | `read` | 8 | 237 64 | 237 64 |
+| `memory` | `write` | 15 | 391 45 | 391 45 |
+| `memory` | `all` | 15 | 391 45 | 391 45 |
+| `memory+lint` | `read` | 10 | 299 34 | 299 34 |
+| `memory+lint` | `write` | 17 | 453 15 | 453 15 |
+| `memory+lint` | `all` | 17 | 453 15 | 453 15 |
+| `memory+tasks` | `read` | 9 | 259 55 | 259 55 |
+| `memory+tasks` | `write` | 20 | 488 17 | 488 17 |
+| `memory+tasks` | `all` | 20 | 488 17 | 488 17 |
+| `core` | `read` | 4 | 133 32 | 133 32 |
+| `core` | `write` | 6 | 202 47 | 202 47 |
+| `core` | `all` | 6 | 202 47 | 202 47 |
+| — | `instructions` | — | 239 1 |
+| — | `instructions, eight rules` | — | 187 9 |
+| — | `instructions, seven rules` | — | 138 8 |
+
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
 group); a scope profile is `read`, `write` (read and write) or `all`. The last
 column is the set as a token's own groups (`token create --tools`). Every cell
 carries the envelope for the version string `test`.
+
+**Does a client send the model the `outputSchema`?** OpenCode v2.6.7, in Code Mode — its source
+read 2026-12-31 — does. An MCP tool's `outputSchema` becomes the tool's output
+([`packages/core/src/tool/mcp.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/mcp.ts): `output: tool.outputSchema ?? {}`), and the
+signature the model reads ends in `Promise<…>` rendered from it
+([`packages/codemode/src/codemode/tool-runtime.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/codemode/src/codemode/tool-runtime.ts), `outputTypeScript` of
+[`tool-schema.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/codemode/src/codemode/tool-schema.ts)): the pinned tools' lines of the catalog and every match a
+`search()` answers carry it — «JSON Schema, which Code Mode renders but does not check»
+([`packages/core/src/codemode/tool.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/codemode/tool.ts)). So the output schemas are not the wire's
+alone: they enter the context of every search that returns the tool, and the ratchet counts them
+with the rest; a lighter catalog would cut them at their shape, by measure.
 
 ## 4. The byte budget
 
