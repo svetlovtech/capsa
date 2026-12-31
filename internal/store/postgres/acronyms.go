@@ -14,19 +14,25 @@ import (
 // go and the new ones land in one request — and read by the acronym, under the token's restriction by bundle as on
 // every read: the filter stands in the statement from its first bound. No audit row: nothing here is a change.
 
-// liveConcept is the concept a write of its pairs takes first, as the write reads it: live, at the path, and held
-// for share until the transaction ends — a write of the concept waits for it, so the pairs of a version land
-// before the version's own write or not at all. A concept in the trash is not found, as on every door.
-const liveConcept = `SELECT version FROM concepts WHERE bundle_id = $1 AND path = $2 AND deleted_at IS NULL FOR SHARE`
+// liveConcept is the concept a write of its pairs takes after the base's row, as the write reads it: live, at the
+// path, and held FOR NO KEY UPDATE until the transaction ends — two writes of one concept's pairs stand one behind
+// the other (under a share both passed the guard, and the second's insert met the first's row), a write of the
+// concept waits for it as before, and a write that takes the row FOR KEY SHARE — a chunk's, a version's — does not.
+// A concept in the trash is not found, as on every door.
+const liveConcept = `SELECT version FROM concepts WHERE bundle_id = $1 AND path = $2 AND deleted_at IS NULL FOR NO KEY UPDATE`
 
 // PutAcronyms replaces the pairs the concept at path gave by pairs, in one transaction, and answers how many stand
-// for the concept — the write's, or what stood when the concept had been overtaken and the write was passed by.
+// for the concept — the write's, or what stood when the concept had been overtaken and the write was passed by. The
+// base's row is held first, as by every write of a base's rows: a base a move took answers ErrMoved.
 func (s *Store) PutAcronyms(ctx context.Context, bundleID, path string, version int, pairs []store.AcronymPair) (int, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, mapErr(err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := holdBase(ctx, tx, bundleID); err != nil {
+		return 0, fmt.Errorf("the acronyms of a concept: %w", err)
+	}
 	var standing sql.NullInt64
 	err = tx.QueryRowContext(ctx, liveConcept, bundleID, path).Scan(&standing)
 	if errors.Is(err, sql.ErrNoRows) {

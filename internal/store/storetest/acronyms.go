@@ -2,6 +2,8 @@ package storetest
 
 import (
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -112,5 +114,47 @@ func Acronyms(t *testing.T, newStore factory) {
 		rows, err := r.CountBaseRows(ctx, a.ID)
 		require.NoError(t, err)
 		assert.Zero(t, rows["acronyms"], "the purged concept's pairs are gone")
+	})
+
+	t.Run("two writes of one concept's pairs both land, and a long form of any length lands", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		a := seedBundle(t, r, "alpha")
+		// A path and a long form that together would be past the index's bound on a row, were the long form in the
+		// key whole: the key stands its digest.
+		at := "deep/" + strings.Repeat("p", 1500) + ".md"
+		p := seedConcept(t, r, a, &concept{path: at, typ: "Concept", title: "P", content: "The API"})
+		words := make([]string, 11)
+		for i := range words {
+			words[i] = strings.Repeat(string(rune('a'+i)), 128)
+		}
+		long := strings.Join(words, " ")
+		n, err := r.PutAcronyms(ctx, a.ID, at, p.Version, []store.AcronymPair{{Acronym: "api", LongForm: long}})
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		forms, err := r.LongForms(ctx, []string{a.ID}, []string{"api"})
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{"api": {long}}, forms, "the row keeps the long form as it was written")
+
+		// Two writes of one concept at one version, begun together: both land, one behind the other, and one row stands.
+		forms2 := []string{"Application Programming Interface", "Another Phrase Entirely"}
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		errs := make([]error, len(forms2))
+		for i, form := range forms2 {
+			wg.Go(func() {
+				<-start
+				_, errs[i] = r.PutAcronyms(ctx, a.ID, at, p.Version, []store.AcronymPair{{Acronym: "api", LongForm: form}})
+			})
+		}
+		close(start)
+		wg.Wait()
+		for _, err := range errs {
+			require.NoError(t, err, "a write of the pairs is never refused by the one beside it")
+		}
+		forms, err = r.LongForms(ctx, []string{a.ID}, []string{"api"})
+		require.NoError(t, err)
+		require.Len(t, forms["api"], 1, "the write that stood second replaced the first's row")
+		assert.Contains(t, forms2, forms["api"][0])
 	})
 }

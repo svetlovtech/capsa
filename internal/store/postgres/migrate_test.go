@@ -585,6 +585,9 @@ func TestAWriteThatWaitedForABaseMoveAnswersMoved(t *testing.T) {
 	// A task's note is a write of the base's rows too: refused the same, before the lane is asked.
 	_, _, _, err = s.AddTaskNote(ctx, 7, "tok", "a note", time.Minute, store.AuditRow{Actor: "agent", Action: "task.note"}, b, "x")
 	assert.ErrorIs(t, err, store.ErrMoved)
+	// A concept's pairs are too: the base's row is held before the concept's.
+	_, err = s.PutAcronyms(ctx, "b1", "new", 1, []store.AcronymPair{{Acronym: "x1", LongForm: "a long form"}})
+	assert.ErrorIs(t, err, store.ErrMoved)
 
 	// A base whose row is gone is refused as unknown, before anything is written.
 	_, err = s.UpsertConceptIn(ctx, fresh, &store.Bundle{ID: "nobody", Slug: "nobody", CreatedAt: time.Now()}, "agent", store.WriteOptions{})
