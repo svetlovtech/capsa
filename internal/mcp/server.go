@@ -243,6 +243,21 @@ func (s *Server) Serve(ctx context.Context, tok *store.Token, t gomcp.Transport)
 	return nil
 }
 
+// ServeInspected is Serve with every call a look, as inspect=true asks of one call: the journal keeps
+// no row, a search writes no query-log row and counts no show, and a read counts no opening. A measurement
+// in a process calls through it (`capsa eval session`): its calls are a build's, not an agent's use.
+func (s *Server) ServeInspected(ctx context.Context, tok *store.Token, t gomcp.Transport) error {
+	return s.Serve(context.WithValue(ctx, inspectedKey{}, true), tok, t)
+}
+
+// inspectedKey marks the context of an inspected transport; inspected says whether a call came over one.
+type inspectedKey struct{}
+
+func inspected(ctx context.Context) bool {
+	look, _ := ctx.Value(inspectedKey{}).(bool)
+	return look
+}
+
 // token is the token a call is made with: the request's, or the fixed one.
 func (s *Server) token(ctx context.Context) *store.Token {
 	if tok := bearer.From(ctx); tok != nil {
