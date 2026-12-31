@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/searchshape"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -67,8 +68,21 @@ func TestAWrongPrefixNamesTheNearestPrefixes(t *testing.T) {
 	assert.Nil(t, nearPrefixesOf(t, reader.must(toolMemorySearch, `{"bundle":"ops","query":"beacon","mode":"word","path_prefix":"notes/"}`)))
 	// A search that finds nothing under a prefix that exists is an empty answer, not a wrong prefix.
 	assert.Nil(t, nearPrefixesOf(t, reader.must(toolMemorySearch, `{"bundle":"ops","query":"zzzzzzzz","mode":"word","path_prefix":"notes/"}`)))
+
+	// Several queries in one call take the hint as one query does: asked once, for the prefix every search read,
+	// and standing at the answer's top — in no group.
+	out, text := mustWithText(t, reader, toolMemorySearch, `{"bundle":"ops","queries":["beacon","restore"],"mode":"word","path_prefix":"nots/"}`)
+	assert.Equal(t, []store.NearPrefix{{Prefix: "notes/", Count: 2}}, nearPrefixesOf(t, out))
+	assert.Len(t, out["groups"], 2)
+	assert.Equal(t, 1, strings.Count(text, `"near_prefixes"`), "the hint stands once: at the answer's top")
+	for _, absent := range []string{"A private sentence", "Restore.", "runbooks/"} {
+		assert.NotContains(t, text, absent)
+	}
+	// One query finding a path under the prefix proves it: the other's empty group is no wrong prefix.
+	out = reader.must(toolMemorySearch, `{"bundle":"ops","queries":["beacon","zzzzzzzz"],"mode":"word","path_prefix":"notes/"}`)
+	assert.Nil(t, nearPrefixesOf(t, out))
 	// Without a prefix there is no hint; a search over every bundle names none: no one trie is theirs.
-	_, text := mustWithText(t, reader, toolMemoryList, `{"bundle":"ops","prefix":"zzzzzzzz/wwwwwwww"}`)
+	_, text = mustWithText(t, reader, toolMemoryList, `{"bundle":"ops","prefix":"zzzzzzzz/wwwwwwww"}`)
 	assert.NotContains(t, text, "near_prefixes", "a prefix unlike any folder")
 	_, text = mustWithText(t, reader, toolMemorySearch, `{"query":"zzzzzzzz","mode":"word","path_prefix":"nots/"}`)
 	assert.NotContains(t, text, "near_prefixes", "a search over every bundle")
@@ -134,6 +148,7 @@ func TestAWrongPrefixNamesNoForeignBundle(t *testing.T) {
 	r := f.endpoint(t, restricted)
 	assert.Contains(t, r.fails(toolMemoryList, `{"bundle":"beta","prefix":"nots/"}`), "bundle not found: beta")
 	assert.Contains(t, r.fails(toolMemorySearch, `{"bundle":"beta","query":"beacon","mode":"word","path_prefix":"nots/"}`), "bundle not found: beta")
+	assert.Contains(t, r.fails(toolMemorySearch, `{"bundle":"beta","queries":["beacon"],"mode":"word","path_prefix":"nots/"}`), "bundle not found: beta")
 	assert.Equal(t, []store.NearPrefix{{Prefix: "notes/", Count: 1}}, nearPrefixesOf(t, r.must(toolMemoryList, `{"bundle":"ops","prefix":"nots/"}`)))
 	_, text := mustWithText(t, r, toolMemoryList, `{"bundle":"ops","prefix":"nots/"}`)
 	assert.NotContains(t, text, "runbooks/", "a folder of the bundle the token may not read is never named")
@@ -142,7 +157,8 @@ func TestAWrongPrefixNamesNoForeignBundle(t *testing.T) {
 
 // TestFitSearchFitsTheNearPrefixes: the fitter's hints go whole from the end, the first to go the last of the
 // answer's order, and with no hit to shorten or drop the answer is within the budget once they have: two long
-// folders stay where three do not, none where the first alone is over, and `truncated` says it in both.
+// folders stay where three do not, none where the first alone is over, and `truncated` says it in both — in an
+// answer of one query and in one of several.
 func TestFitSearchFitsTheNearPrefixes(t *testing.T) {
 	hints := func(n int) []store.NearPrefix {
 		near := make([]store.NearPrefix, 0, n)
@@ -172,4 +188,13 @@ func TestFitSearchFitsTheNearPrefixes(t *testing.T) {
 	s.fitSearch(whole)
 	assert.False(t, whole.Truncated)
 	assert.Len(t, whole.NearPrefixes, 1)
+
+	// An answer of several queries is fitted the same way: the hints go first, and no group loses a hit for one.
+	groups := func() []searchshape.Group {
+		return []searchshape.Group{{Query: "one", Mode: "fts", Hits: []hitView{}}, {Query: "two", Mode: "fts", Hits: []hitView{}}}
+	}
+	want := &searchOutput{Hits: []hitView{}, NearPrefixes: hints(2), Truncated: true, Groups: groups()}
+	out := &searchOutput{Hits: []hitView{}, NearPrefixes: hints(3), Groups: groups()}
+	New(nil, &Options{MaxResultBytes: jsonBytes(want)}).fitGroups(out)
+	assert.Equal(t, want, out, "the longest row of hints that fits, the groups as they came")
 }

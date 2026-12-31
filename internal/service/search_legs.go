@@ -36,6 +36,9 @@ func union(mode string, states []searchState, rows []store.BundleDatabase, leg f
 			}
 			out.vecScore[k] = v
 		}
+		// The chunks the words answered stand in the union as they did in each database: the snippet of a hit
+		// among them is the window around its terms (wordMatched), whatever leg the union answers by.
+		out.words = append(out.words, st.words...)
 		row := rows[i]
 		for j := range st.hits {
 			out.stores[st.hits[j].BundleID] = &row
@@ -333,7 +336,15 @@ func (s *search) candidateWidth(mode string, q *Query, limit int) int {
 		limit = s.maxLimit
 	}
 	if !s.rerankWanted(mode, q) {
-		return max(limit*4, s.rerankCandidates)
+		return max(limit*4, s.rerankCandidates, facetsWidth(q))
 	}
-	return max(limit*4, 5*s.rerankCandidates)
+	return max(limit*4, 5*s.rerankCandidates, facetsWidth(q))
+}
+
+// facetsWidth is the least pool a search asked for its facets reads: the candidates they are counted over.
+func facetsWidth(q *Query) int {
+	if q.Facets {
+		return FacetsCandidates
+	}
+	return 0
 }
