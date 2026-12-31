@@ -37,3 +37,25 @@ type Tree struct {
 	Truncated bool      `json:"truncated"`
 	NextAfter string    `json:"next_after,omitempty"`
 }
+
+// MapDepth is how many levels under a bundle's root one read of its map names: 2.
+const MapDepth = 2
+
+// MapRow is one folder of a bundle's map — the bundle's root, Folder "/" at Depth 0, and the folders under it
+// down to the depth asked. Concepts is how many documents stand under it at any depth, counted as the tree
+// counts them, Types the types met among them, each once, in byte order, and LastWrite the day of the newest
+// of their writes, in UTC, as YYYY-MM-DD.
+type MapRow struct {
+	Folder    string   `json:"folder"`
+	Depth     int      `json:"depth"`
+	Concepts  int64    `json:"concepts"`
+	Types     []string `json:"types"`
+	LastWrite string   `json:"last_write"`
+}
+
+// Map is one read's answer: the rows by depth — the root first — then in path order, so a page that loses
+// rows from its end loses the deepest first; Truncated when the store's bound cut them.
+type Map struct {
+	Rows      []MapRow `json:"rows"`
+	Truncated bool     `json:"truncated"`
+}
