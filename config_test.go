@@ -196,11 +196,17 @@ func TestBM25ParametersConfig(t *testing.T) {
 	assert.Equal(t, 1.2, cfg.FTSK1, "unset is the engine's own")
 	assert.Equal(t, 0.75, cfg.FTSB, "unset is the engine's own")
 
-	for _, tc := range []struct{ k1, b string }{{"0", "0"}, {"2", "1"}, {"" /* empty: the engine's own */, "0.6"}, {"1.5", ".5"}, {"1e0", "7.5e-1"}} {
+	for _, tc := range []struct {
+		k1, b  string
+		wantK1 float64
+		wantB  float64
+	}{{"0", "0", 0, 0}, {"2", "1", 2, 1}, {"", "0.6", 1.2, 0.6}, {"1.5", ".5", 1.5, 0.5}, {"1e0", "7.5e-1", 1, 0.75}} {
 		t.Setenv("CAPSA_FTS_K1", tc.k1)
 		t.Setenv("CAPSA_FTS_B", tc.b)
 		cfg, err = LoadConfig("")
 		require.NoError(t, err, "k1=%q b=%q", tc.k1, tc.b)
+		assert.Equal(t, tc.wantK1, cfg.FTSK1, "k1=%q", tc.k1)
+		assert.Equal(t, tc.wantB, cfg.FTSB, "b=%q", tc.b)
 	}
 	t.Setenv("CAPSA_FTS_K1", "1.5")
 	t.Setenv("CAPSA_FTS_B", "0.6")
