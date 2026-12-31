@@ -23,21 +23,26 @@ const (
 )
 
 // EnsureDualWords makes the column of the dual words, the rule they were made by and the index over them, where the
-// database has none — the index at the store's pair of BM25's parameters, as the word search's own. A second call
-// changes nothing. Refused where the normalisation is off.
+// database has none — the index at the store's pair of BM25's parameters, as the word search's own: one standing at
+// another pair is built again first, where the options named one (ensureWordIndex), and never by a store opened
+// without a pair. A second call changes nothing. Refused where the normalisation is off.
 func (s *Store) EnsureDualWords(ctx context.Context) error {
 	if !s.norm {
 		return errors.New(errDualOff)
 	}
-	ddl := []string{
+	for _, statement := range []string{
 		`ALTER TABLE chunks ADD COLUMN IF NOT EXISTS text_dual text COLLATE "C"`,
 		`ALTER TABLE chunks ADD COLUMN IF NOT EXISTS dual_rule smallint`,
-		s.wordIndexDefinition(`CREATE INDEX IF NOT EXISTS `+dualWordsIndex, `text_dual`),
-	}
-	for _, statement := range ddl {
+	} {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("the dual words' index: %w", mapErr(err))
+			return fmt.Errorf("the dual words' columns: %w", mapErr(err))
 		}
+	}
+	if err := s.ensureWordIndex(ctx, dualWordsIndex, `text_dual`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, s.wordIndexDefinition(`CREATE INDEX IF NOT EXISTS `+dualWordsIndex, `text_dual`)); err != nil {
+		return fmt.Errorf("the dual words' index: %w", mapErr(err))
 	}
 	return nil
 }

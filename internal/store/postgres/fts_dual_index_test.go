@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // indexesNamed is how many indexes of a name stand on the table of chunks.
@@ -79,4 +80,41 @@ func TestTheDualIndexIsMadeByTheArmAndReadByItsSearchAlone(t *testing.T) {
 	var after int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_log`).Scan(&after))
 	require.Equal(t, before, after, "the arm writes no audit row")
+}
+
+// The dual index is brought to the pair the options name, as the word search's own is at a start: one made by a store
+// at a pair is kept by a store at the same pair, built again by a store at another — it is another index, and its
+// definition names the new pair — and a store opened without a pair leaves it where it stands.
+func TestTheDualIndexIsBroughtToTheConfiguredPair(t *testing.T) {
+	db := testdb.NewPG(t).DB(t)
+	one, zero, whole := 1.2, 0.0, 1.0
+	ensure := func(k1, b *float64) {
+		t.Helper()
+		s := openAt(t, db, k1, b)
+		s.SetNormalisedWords(true)
+		require.NoError(t, s.EnsureDualWords(t.Context()))
+	}
+	ensure(&one, &zero)
+	def := wordsIndexDefinition(t, db, dualWordsIndex)
+	require.Contains(t, def, "k1='1.2'")
+	require.Contains(t, def, "b='0'")
+	oid := wordsIndexOID(t, db, dualWordsIndex)
+
+	// The same pair again: the index is the one.
+	ensure(&one, &zero)
+	require.Equal(t, oid, wordsIndexOID(t, db, dualWordsIndex), "a second run at the same pair changes nothing")
+	require.Equal(t, def, wordsIndexDefinition(t, db, dualWordsIndex))
+
+	// Another pair, named by the options: the index is built again, at it.
+	ensure(&one, &whole)
+	require.NotEqual(t, oid, wordsIndexOID(t, db, dualWordsIndex), "the index at another pair is built again")
+	def = wordsIndexDefinition(t, db, dualWordsIndex)
+	require.Contains(t, def, "b='1'", def)
+	require.Equal(t, 1, indexesNamed(t, db, dualWordsIndex), "the index stands once")
+
+	// A store opened without a pair leaves the index where it stands.
+	oid = wordsIndexOID(t, db, dualWordsIndex)
+	ensure(nil, nil)
+	require.Equal(t, oid, wordsIndexOID(t, db, dualWordsIndex), "a store without a pair touches nothing")
+	require.Equal(t, def, wordsIndexDefinition(t, db, dualWordsIndex))
 }
