@@ -409,6 +409,11 @@ func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, 
 	if err != nil {
 		return nil, res, err
 	}
+	// A Task is never deprecated, by path either: its status is the task tools' to write, as the
+	// filter form says.
+	if c.Type == okf.TaskType {
+		return nil, res, fmt.Errorf("%w: a task's status is the task tools' to write", errInvalidDeprecate)
+	}
 	content, err := setFrontmatterKeys(c.Content, map[string]string{"status": "deprecated", "superseded_by": supersededBy})
 	if err != nil {
 		return nil, res, fmt.Errorf("deprecate %s: %w", p, err)

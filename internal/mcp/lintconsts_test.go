@@ -38,8 +38,8 @@ const (
 	keyPut               = "put"
 	keyDescription       = "description"
 	keyInstructions      = "instructions"
+	keyInstructionsEight = "instructions, eight rules"
 	keyInstructionsSeven = "instructions, seven rules"
-	keyInstructionsSix   = "instructions, six rules"
 	keyTasks             = "tasks" // the task_list answer's array, not the group
 
 	// The tools' names, as the catalog and the calls say them.

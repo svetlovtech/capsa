@@ -178,10 +178,6 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 			_, _, err := svc.PutConcept(t.Context(), cli, f.slug, "tasks/held", "---\ntype: Task\ntitle: Held\nstatus: done\n---\nDone, by someone else.\n")
 			return err
 		},
-		"a deprecation": func() error {
-			_, err := svc.DeprecateConcept(t.Context(), cli, f.slug, "tasks/held", "")
-			return err
-		},
 		"a put over it": func() error {
 			_, _, err := svc.PutConcept(t.Context(), cli, f.slug, "tasks/held", "---\ntype: Document\n---\nnot a task any more\n")
 			return err
@@ -189,6 +185,9 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 	} {
 		require.ErrorIs(t, write(), store.ErrLeaseHeld, name)
 	}
+	// A deprecation is refused as a task's outright, before any lease question.
+	_, err = svc.DeprecateConcept(t.Context(), cli, f.slug, "tasks/held", "")
+	require.ErrorIs(t, err, errInvalidDeprecate)
 	// A concept that is nobody's task is still the CLI's to write.
 	_, _, err = svc.PutConcept(t.Context(), cli, f.slug, "facts/other", "---\ntype: Note\ntitle: Other\ndescription: A note.\n---\nA note.\n")
 	require.NoError(t, err)
