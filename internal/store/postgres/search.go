@@ -61,10 +61,9 @@ func (s *Store) SearchVector(ctx context.Context, query []float32, f *store.Filt
 // limit is completed by the exact statement (vectorExactStatement) when a count says the filter keeps more chunks
 // than were answered — in that case alone.
 const (
-	vectorEFSearch       = `SET LOCAL hnsw.ef_search = 100`
-	vectorIterativeScan  = `SET LOCAL hnsw.iterative_scan = strict_order`
-	vectorMaxScanTuples  = `SET LOCAL hnsw.max_scan_tuples = 20000`
-	vectorCastExpression = `k.embedding::%s(%d)`
+	vectorEFSearch      = `SET LOCAL hnsw.ef_search = 100`
+	vectorIterativeScan = `SET LOCAL hnsw.iterative_scan = strict_order`
+	vectorMaxScanTuples = `SET LOCAL hnsw.max_scan_tuples = 20000`
 )
 
 // searchVectors runs the statement of the vector search in a transaction of its own, so the settings hold for its
@@ -141,15 +140,18 @@ func (s *Store) vectorExactStatement(query []float32, f *store.Filter, allowed [
 
 // vectorQuery is the statement of the vector search, on the store's width: by the index (exact false), or as an
 // exact scan (exact true). The index is over the expression the order names — the column cast to the index's type
-// and width, `vector` to 2,000 dimensions and `halfvec` above — under the predicate the WHERE repeats: a vector
-// stands, is as wide, and was made by the configured model — or, at the first width, by no recorded model. The
-// query is cast to the same type and width, so the operator is the index's own. The filter stands before the order,
-// and the score is 1 − the cosine distance.
+// and width, `vector` to 2,000 dimensions and `halfvec` above, a unit vector first (unitCast) — under the predicate
+// the WHERE repeats: a vector stands, is as wide, and was made by the configured model — or, at the first width, by
+// no recorded model. The query is cast the same way, so the operator is the index's own. The filter stands before
+// the order, and the score is 1 − the cosine distance.
 func (s *Store) vectorQuery(exact bool, query []float32, f *store.Filter, allowed []string, limit int) *stmt {
 	q := &stmt{}
 	vector := q.param(pgvector.NewVector(query).String())
-	kind := vectorIndexType(s.dim)
-	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::`+kind+`(%d))`, kind, s.dim, vector, s.dim)
+	asked := vector + fmt.Sprintf(`::vector(%d)`, s.dim)
+	if s.dim > store.FullVectorDim {
+		asked = unitCast(asked, s.dim)
+	}
+	distance := `(` + unitCast("k.embedding", s.dim) + ` <=> ` + asked + `)`
 	if exact {
 		distance = `(k.embedding <=> ` + vector + fmt.Sprintf(`::vector(%d))`, s.dim)
 	}

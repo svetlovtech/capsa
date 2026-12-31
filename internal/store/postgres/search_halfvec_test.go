@@ -18,8 +18,8 @@ import (
 
 // The index of the vector search takes up to 2,000 dimensions over `vector` and up to 4,000 over `halfvec`
 // (pgvector's README at v0.8.7, read 2026-12-30): the definition and the expression every order names take the
-// form of the width given, and the catalogue's definition is read as the index's at the width of its own form
-// alone — one of another form is built again, as one of another width was.
+// form of the width given — above 2,000 a unit vector before the cast — and the catalogue's definition is read as
+// the index's at the width of its own form alone — one of another form is built again, as one of another width was.
 func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 	for _, tc := range []struct {
 		dim  int
@@ -27,9 +27,9 @@ func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 	}{
 		{8, "(embedding::vector(8)) vector_cosine_ops"},
 		{2000, "(embedding::vector(2000)) vector_cosine_ops"},
-		{2001, "(embedding::halfvec(2001)) halfvec_cosine_ops"},
-		{2048, "(embedding::halfvec(2048)) halfvec_cosine_ops"},
-		{4000, "(embedding::halfvec(4000)) halfvec_cosine_ops"},
+		{2001, "(l2_normalize(embedding)::halfvec(2001)) halfvec_cosine_ops"},
+		{2048, "(l2_normalize(embedding)::halfvec(2048)) halfvec_cosine_ops"},
+		{4000, "(l2_normalize(embedding)::halfvec(4000)) halfvec_cosine_ops"},
 	} {
 		t.Run(strconv.Itoa(tc.dim), func(t *testing.T) {
 			assert.Contains(t, vectorIndexDefinition(tc.dim), "USING hnsw ("+tc.want+")")
@@ -52,7 +52,8 @@ func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 		{"the halfvec form at the width beside it", vectorIndexDefinition(2048), 2001, false},
 		{"the halfvec form read as a vector width", theirs, 1024, false},
 		{"the halfvec form at 2000 is not the vector form there", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw ((embedding::halfvec(2000)) halfvec_cosine_ops) WHERE embedding IS NOT NULL`, vectorIndex), 2000, false},
-		{"the catalogue's spelling of the halfvec form", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw (((embedding)::halfvec(2048)) halfvec_cosine_ops) WHERE ((embedding IS NOT NULL) AND (vector_dims(embedding) = 2048))`, vectorIndex), 2048, true},
+		{"the halfvec form of the vector as it stands is another form", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw (((embedding)::halfvec(2048)) halfvec_cosine_ops) WHERE ((embedding IS NOT NULL) AND (vector_dims(embedding) = 2048))`, vectorIndex), 2048, false},
+		{"the catalogue's spelling of the halfvec form", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw (((l2_normalize(embedding))::halfvec(2048)) halfvec_cosine_ops) WHERE ((embedding IS NOT NULL) AND (vector_dims(embedding) = 2048))`, vectorIndex), 2048, true},
 		{"the catalogue's spelling of the vector form", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw (((embedding)::vector(2000)) vector_cosine_ops) WHERE ((embedding IS NOT NULL) AND (vector_dims(embedding) = 2000))`, vectorIndex), 2000, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,16 +106,16 @@ func openedWide(t *testing.T) (*Store, *sql.DB) {
 	return s, db
 }
 
-// Above 2,000 dimensions the index is built over `halfvec` at the width, the statement of the vector search and
-// the near pass's order by the expression the index holds — the query cast to the same type — so the index serves
-// the order, and both answer.
+// Above 2,000 dimensions the index is built over `halfvec` at the width — the column made a unit vector before its
+// cast — the statement of the vector search and the near pass's order by the expression the index holds, the query
+// cast the same way, so the index serves the order, and both answer.
 func TestAboveTwoThousandTheIndexIsHalfvecsAndTheSearchAndTheNearPassAnswer(t *testing.T) {
 	s, db := openedWide(t)
 	ctx := t.Context()
 
 	var def string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, vectorIndex).Scan(&def))
-	require.Contains(t, def, "((embedding)::halfvec(2048)) halfvec_cosine_ops", "as the catalogue prints the cast")
+	require.Contains(t, def, "((l2_normalize(embedding))::halfvec(2048)) halfvec_cosine_ops", "as the catalogue prints the cast")
 	require.Contains(t, def, "vector_dims(embedding) = 2048")
 	built, err := s.indexedAt(ctx)
 	require.NoError(t, err)
@@ -152,7 +153,7 @@ func TestAboveTwoThousandTheIndexIsHalfvecsAndTheSearchAndTheNearPassAnswer(t *t
 	plan, err := explain(ctx, tx, s.vectorStatement(halfAxis(0), &store.Filter{EmbeddingModel: nearModel}, nil, 10))
 	require.NoError(t, err)
 	require.Contains(t, plan, "Index Scan using "+vectorIndex+" on chunks k")
-	require.Contains(t, plan, "Presorted Key: (((k.embedding)::halfvec(2048) <=> '[1,0,0,",
+	require.Contains(t, plan, "Presorted Key: (((l2_normalize(k.embedding))::halfvec(2048) <=> '[1,0,0,",
 		"the order's first key is the index's own expression")
 	require.Contains(t, plan, "::halfvec(2048)))")
 	require.NoError(t, tx.Rollback())
@@ -168,4 +169,77 @@ func TestAboveTwoThousandTheIndexIsHalfvecsAndTheSearchAndTheNearPassAnswer(t *t
 	assert.Equal(t, "a", edges[0].Path, "as far from the middle as the axis beside it: the path orders equals")
 	assert.Equal(t, "d", edges[1].Path)
 	assert.InDelta(t, float32(1/math.Sqrt2), edges[0].Score, 2e-3, "half precision's cosine, near the full one")
+}
+
+// halfLarge is the first axis with a component above what half precision takes — 70,000 against 65,504: finite and
+// not zero, so the store takes it as the model's own.
+func halfLarge() []float32 {
+	v := halfAxis(0)
+	v[0], v[1] = 70000, 1
+	return v
+}
+
+// Above 2,000 dimensions the index and the two orders read a unit vector, so a vector with a component above what
+// half precision takes is written through the index, ranked by the search at its unit vector's score — as a query
+// too — and made by the near pass. The cast of the vector as it stands refuses the write and the build over such a
+// row (pgvector 0.8.7, 2026-12-31: `"70000" is out of range for type halfvec`), and the indexing pass would stop at
+// that batch for good. The stored vector is as it came.
+func TestAboveTwoThousandAVectorWithAComponentAboveHalfPrecisionIsStoredRankedAndMadeNear(t *testing.T) {
+	s, db := openedWide(t)
+	ctx := t.Context()
+	asItStands := fmt.Sprintf(`CREATE INDEX %s ON chunks USING hnsw ((embedding::halfvec(%d)) halfvec_cosine_ops)
+		WHERE embedding IS NOT NULL AND vector_dims(embedding) = %d`, vectorIndex, halfWideDim, halfWideDim)
+
+	// An index of the vector as it stands is another form: the open builds the index again.
+	_, err := db.ExecContext(ctx, `DROP INDEX `+vectorIndex)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, asItStands)
+	require.NoError(t, err)
+	built, err := s.indexedAt(ctx)
+	require.NoError(t, err)
+	require.False(t, built, "the form of the vector as it stands is not the one asked for")
+	require.NoError(t, s.ensureVectorIndex(ctx))
+
+	b, err := s.UpsertBundle(ctx, "wide", "wide", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	big := halfSeed(t, s, b, "big", halfLarge())
+	halfSeed(t, s, b, "a", halfAxis(0))
+	halfSeed(t, s, b, "m", halfMiddle())
+	for i := range 12 {
+		halfSeed(t, s, b, fmt.Sprintf("p%02d", i), halfAxis(2+i))
+	}
+	var stored string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT embedding::text FROM chunks WHERE concept_id = $1`, big).Scan(&stored))
+	assert.Contains(t, stored, "70000", "the vector is stored as it came")
+
+	// The search: the first axis' unit vector and its large sibling are both at cosine 1 to the query, first.
+	for name, query := range map[string][]float32{"the unit vector": halfAxis(0), "the large vector": halfLarge()} {
+		hits, err := s.SearchVector(ctx, query, &store.Filter{EmbeddingModel: nearModel}, 20)
+		require.NoError(t, err, name)
+		require.Len(t, hits, 15, name)
+		assert.Equal(t, []string{"a", "big"}, []string{hits[0].Text, hits[1].Text}, name)
+		assert.InDelta(t, 1, hits[0].Score, 1e-3, name)
+		assert.InDelta(t, 1, hits[1].Score, 1e-3, name)
+	}
+
+	// The near pass: every concept is made, and the large one's nearest is the first axis.
+	made, _, err := s.NearPass(ctx, nearModel, "", 0)
+	require.NoError(t, err)
+	require.Equal(t, 15, made)
+	edges, pending, err := s.NearOf(ctx, big, nearModel, 3)
+	require.NoError(t, err)
+	require.False(t, pending)
+	require.Len(t, edges, 3)
+	assert.Equal(t, "a", edges[0].Path)
+	assert.InDelta(t, 1, edges[0].Score, 2e-3)
+
+	// The build of the open is the same over the row: a store that finds no index builds it.
+	_, err = db.ExecContext(ctx, `DROP INDEX `+vectorIndex)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, asItStands)
+	require.Error(t, err, "the form of the vector as it stands cannot be built over the row")
+	require.NoError(t, s.ensureVectorIndex(ctx))
+	built, err = s.indexedAt(ctx)
+	require.NoError(t, err)
+	assert.True(t, built, "the index is the unit vector's")
 }
