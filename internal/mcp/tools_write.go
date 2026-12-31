@@ -128,7 +128,7 @@ type editItemInput struct {
 
 // input is the item as the single form takes an edit: the same arguments under the batch's bundle, so the single
 // form's own checks, refusal and write read them.
-func (it editItemInput) input(bundle string) editInput {
+func (it *editItemInput) input(bundle string) editInput {
 	return editInput{Bundle: bundle, Path: it.Path, Section: it.Section, Content: it.Content, Append: it.Append, Delete: it.Delete,
 		Rename: it.Rename, Find: it.Find, ReplaceWith: it.ReplaceWith, All: it.All, Set: it.Set, Clear: it.Clear,
 		Move: it.Move, Under: it.Under, ExpectedVersion: it.ExpectedVersion}
@@ -707,7 +707,7 @@ func (s *Server) editOne(ctx context.Context, tok *store.Token, in *editInput) (
 
 // editMany is memory_edit's batch: each item one edit as the single form takes it, made in the items' order
 // through the single form's own door — its cross-field rules, its lease rule and its expected_version, its own
-// write and its own audit row. An item the single form refuses refuses itself alone — its entry carries the
+// write and its own audit row. An item the single form refuses is refused on its own — its entry carries the
 // refusal's text as the single form words it — and the others stand. The answer is one entry per item, in the
 // items' order; the entries are small, and a batch the byte budget still cannot hold loses them from the end,
 // which truncated says.
