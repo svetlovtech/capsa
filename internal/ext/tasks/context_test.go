@@ -72,7 +72,6 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 		return &taskContextView{Mode: "hybrid", Related: slices.Clone(rows), DependsOn: []contextTask{}, BlockedBy: []contextTask{}}
 	}
 	at := func(budget int) *tools { return &tools{door: mcp.New(nil, &mcp.Options{MaxResultBytes: budget})} }
-
 	// A wide budget: the passages stand whole, and nothing says a cut.
 	got := at(32 << 10).withPassages(view(), hits, 0)
 	assert.False(t, got.Truncated)
@@ -98,6 +97,35 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 		got.Related[i].Passage = ""
 	}
 	assert.Equal(t, rows, got.Related, "the rows' other keys are as they were")
+
+	// capWalk walks the caps from the top and answers the block of the longest one that stands in the room —
+	// and the builder of any cap's block beside it, for the maximality's check. The answer withPassages gives
+	// is held to this walk, so a search that lands under the cap — or through a character — is the test's to
+	// catch.
+	capWalk := func(texts []string, mk func() *taskContextView, room int) (blockAt func(n int) *taskContextView, best int) {
+		blockAt = func(n int) *taskContextView {
+			b := mk()
+			b.Truncated = true // the room cut something: the key is part of what the sizes measure
+			for i := range b.Related {
+				if part := cutAt(texts[i], n); len(part) < len(texts[i]) {
+					b.Related[i].Passage = part + mcp.CutMarker(len(texts[i])-len(part))
+				} else {
+					b.Related[i].Passage = texts[i]
+				}
+			}
+			return b
+		}
+		longest := 0
+		for _, s := range texts {
+			longest = max(longest, len(s))
+		}
+		for n := longest; n >= 0; n-- {
+			if sdk.JSONBytes(blockAt(n)) <= room {
+				return blockAt, n
+			}
+		}
+		return blockAt, -1
+	}
 
 	// A budget that leaves the room no marker: the passages go.
 	got = at(base + claimTaskFloor).withPassages(view(), hits, 0)
@@ -136,4 +164,45 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 		assert.True(t, utf8.ValidString(got.Related[i].Passage))
 		assert.Contains(t, got.Related[i].Passage, "bytes)")
 	}
+
+	// Unequal passages under a tight room: one stands whole, one carries its marker, and the answer is
+	// the block of the longest cap that fits — the next boundary over the cap is out of the room.
+	uTexts := []string{strings.Repeat("a", 40), strings.Repeat("é", 100)} // 40 and 200 bytes
+	uHits := []service.Hit{{Text: uTexts[0]}, {Text: uTexts[1]}}
+	uRows := []contextHit{
+		{Bundle: "kb", Path: "notes/0", Type: "Note", Title: "A note", Status: "stable", TrustTier: "t1"},
+		{Bundle: "kb", Path: "notes/1", Type: "Note", Title: "A note", Status: "stable", TrustTier: "t1"},
+	}
+	uView := func() *taskContextView {
+		return &taskContextView{Mode: "hybrid", Related: slices.Clone(uRows), DependsOn: []contextTask{}, BlockedBy: []contextTask{}}
+	}
+	uRoom := sdk.JSONBytes(uView()) + 120
+	got = at(sdk.JSONBytes(uView()) + claimTaskFloor + 120).withPassages(uView(), uHits, 0)
+	assert.True(t, got.Truncated)
+	blockAt, n := capWalk(uTexts, uView, uRoom)
+	require.Positive(t, n, "the case has a cap to find")
+	assert.Equal(t, blockAt(n), got, "the block of the longest cap that fits, and no other")
+	assert.Greater(t, sdk.JSONBytes(blockAt(n+1)), uRoom, "the next boundary over the cap is out of the room")
+
+	// A room only a marker's disappearance stands in: the five-byte passage is whole at its cap and no cap
+	// beside it fits — the halving search that reads the sizes as one slope misses it and cuts both. The
+	// room is the cap-five block's own size, so the one block the room holds is that block.
+	pTexts := []string{"abcde", strings.Repeat("b", 50)}
+	pHits := []service.Hit{{Text: pTexts[0]}, {Text: pTexts[1]}}
+	pRows := []contextHit{
+		{Bundle: "kb", Path: "notes/0", Type: "Note", Title: "A note", Status: "stable", TrustTier: "t1"},
+		{Bundle: "kb", Path: "notes/1", Type: "Note", Title: "A note", Status: "stable", TrustTier: "t1"},
+	}
+	pView := func() *taskContextView {
+		return &taskContextView{Mode: "hybrid", Related: slices.Clone(pRows), DependsOn: []contextTask{}, BlockedBy: []contextTask{}}
+	}
+	pBlockAt, _ := capWalk(pTexts, pView, 1<<30)
+	pRoom := sdk.JSONBytes(pBlockAt(5))
+	got = at(pRoom + claimTaskFloor).withPassages(pView(), pHits, 0)
+	assert.True(t, got.Truncated)
+	assert.Equal(t, pTexts[0], got.Related[0].Passage, "the short passage stands whole at the only cap that fits")
+	assert.Equal(t, cutAt(pTexts[1], 5)+mcp.CutMarker(len(pTexts[1])-5), got.Related[1].Passage)
+	_, pn := capWalk(pTexts, pView, pRoom)
+	require.Equal(t, 5, pn, "cap five alone stands in the room")
+	assert.Equal(t, pBlockAt(pn), got)
 }

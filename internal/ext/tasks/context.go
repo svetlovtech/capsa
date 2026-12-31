@@ -110,10 +110,6 @@ func (t *tools) withPassages(v *taskContextView, hits []service.Hit, meta int) *
 		return v
 	}
 	v.Truncated = true
-	longest := 0
-	for _, text := range texts {
-		longest = max(longest, len(text))
-	}
 	capped := func(n int) *taskContextView {
 		c := *v
 		c.Related = slices.Clone(v.Related)
@@ -124,28 +120,49 @@ func (t *tools) withPassages(v *taskContextView, hits []service.Hit, meta int) *
 		}
 		return &c
 	}
-	// The longest cap that fits: the block only grows with it — a digit the marker loses as the cap grows
-	// makes room for at most that byte, and the last step down covers it.
-	lo, hi := 0, longest
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if sdk.JSONBytes(capped(mid)) <= room {
-			lo = mid
-		} else {
-			hi = mid - 1
+	// The longest cap that fits. The block's size is not monotone in the cap: a cap that reaches a passage's
+	// length drops its marker, and the block can stand smaller at that cap than at a smaller one — a search
+	// that halves over the whole range can land under it and cut every passage. The size changes at the
+	// texts' lengths alone, and between two of them it grows with the cap — a byte more of text, the marker
+	// a digit shorter at most —, so the lengths bound the search: every interval between them is halved,
+	// and the lengths themselves are asked besides.
+	bounds := []int{}
+	for _, s := range texts {
+		if n := len(s); n > 0 && !slices.Contains(bounds, n) {
+			bounds = append(bounds, n)
 		}
 	}
-	for lo > 0 && sdk.JSONBytes(capped(lo)) > room {
-		lo--
+	slices.Sort(bounds)
+	best := -1
+	from := 0
+	for _, b := range bounds {
+		lo, hi := from, b-1
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if sdk.JSONBytes(capped(mid)) <= room {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		if lo >= from && sdk.JSONBytes(capped(lo)) <= room && lo > best {
+			best = lo
+		}
+		// The bound itself: at cap b the passages of length b stand whole, their markers gone — the sizes
+		// on both sides of it say nothing of this one.
+		if sdk.JSONBytes(capped(b)) <= room && b > best {
+			best = b
+		}
+		from = b
 	}
-	if sdk.JSONBytes(capped(lo)) > room {
+	if best < 0 {
 		// Not even the markers stand in the room: the passages go, and the way in stays.
 		for i := range v.Related {
 			v.Related[i].Passage = ""
 		}
 		return v
 	}
-	*v = *capped(lo)
+	*v = *capped(best)
 	return v
 }
 
