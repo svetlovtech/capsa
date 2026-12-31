@@ -136,7 +136,7 @@ func renumberTaskRanks(t *testing.T, r store.Store) {
 		{ID: ids[0], Path: paths[0], Was: new(int64(1_700_000_000_000)), Becomes: 10_000},
 		{ID: ids[1], Path: paths[1], Was: new(int64(1_700_000_000_001)), Becomes: 20_000},
 		{ID: ids[2], Path: paths[2], Was: new(int64(1_700_000_000_002)), Becomes: 30_000}}
-	written, err := r.RenumberTaskRanks(ctx, moves)
+	written, err := r.RenumberTaskRanks(ctx, tokenID(1), moves)
 	require.NoError(t, err)
 	assert.Equal(t, 3, written)
 	for i, want := range []int64{10_000, 20_000, 30_000} {
@@ -146,14 +146,14 @@ func renumberTaskRanks(t *testing.T, r store.Store) {
 	assert.Len(t, auditRows(t, r), rows, "bookkeeping: no audit row")
 
 	// The same moves again: every rank moved since they were read.
-	written, err = r.RenumberTaskRanks(ctx, moves[1:])
+	written, err = r.RenumberTaskRanks(ctx, tokenID(1), moves[1:])
 	require.NoError(t, err)
 	assert.Zero(t, written)
 	require.NotNil(t, rankAt(t, r, b, paths[1]))
 	assert.Equal(t, int64(20_000), *rankAt(t, r, b, paths[1]))
 
 	// A move that read no rank writes no task that has one.
-	written, err = r.RenumberTaskRanks(ctx, []store.TaskRank{{ID: ids[0], Path: paths[0], Becomes: 40_000}})
+	written, err = r.RenumberTaskRanks(ctx, tokenID(1), []store.TaskRank{{ID: ids[0], Path: paths[0], Becomes: 40_000}})
 	require.NoError(t, err)
 	assert.Zero(t, written)
 	require.NotNil(t, rankAt(t, r, b, paths[0]))

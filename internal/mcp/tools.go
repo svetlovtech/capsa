@@ -108,8 +108,8 @@ var (
 	getTool = &gomcp.Tool{
 		Name:  "memory_get",
 		Title: "Read concepts",
-		Description: "Read one concept when a search names its path: file, status, trust tier, version and links; or several in one call: {paths: [a.md, b.md]}, {items: [{path: a.md, section: Rollback}]}; section reads a heading, outline a file's plan. " +
-			"Over the byte budget, content is trimmed: call again with path and offset=next_offset.",
+		Description: "Read a concept when a search names its path: file, status, trust tier, version, links; several: {paths: [a.md, b.md]}, {items: [{path: a.md, section: Rollback}]}; " +
+			"a folder: {prefix: notes/}, cursor while has_more. section, outline: a heading, a plan. Over the byte budget, content is trimmed: call again with path and offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
