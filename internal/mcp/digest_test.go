@@ -44,7 +44,7 @@ func versionText(t *testing.T, e *endpoint, n int) string {
 func bytesApart(a, b string) int {
 	count := func(s string) map[string]int {
 		m := map[string]int{}
-		for _, l := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
+		for l := range strings.SplitSeq(strings.TrimSuffix(s, "\n"), "\n") {
 			m[l]++
 		}
 		return m
@@ -61,17 +61,17 @@ func bytesApart(a, b string) int {
 }
 
 // rowOf is the digest's row of a path and version.
-func rowOf(t *testing.T, answer map[string]any, path string, version int) map[string]any {
+func rowOf(t *testing.T, answer map[string]any, version int) map[string]any {
 	t.Helper()
 	rows, ok := answer["changes"].([]any)
 	require.True(t, ok, "changes: %v", answer)
 	for _, r := range rows {
 		m := r.(map[string]any)
-		if m["path"] == path && m["version"] == float64(version) {
+		if m["path"] == digestPath && m["version"] == float64(version) {
 			return m
 		}
 	}
-	t.Fatalf("no row of %s at version %d in %v", path, version, answer)
+	t.Fatalf("no row of %s at version %d in %v", digestPath, version, answer)
 	return nil
 }
 
@@ -82,7 +82,7 @@ func TestMemoryDigestAnswersACreationAnEditAndADeprecation(t *testing.T) {
 	v1, v2, v3 := versionText(t, e, 1), versionText(t, e, 2), versionText(t, e, 3)
 	got := e.must(toolMemoryDigest, `{"bundle":"ops","since":0,"limit":100}`)
 
-	put := rowOf(t, got, digestPath, 1)
+	put := rowOf(t, got, 1)
 	assert.Equal(t, "concept.put", put["kind"])
 	assert.Equal(t, float64(len(v1)), put["diff_bytes"], "a creation's difference is its content's bytes")
 	assert.Equal(t, "# A", put["first_line"], "a creation's first line is its body's first")
@@ -90,14 +90,14 @@ func TestMemoryDigestAnswersACreationAnEditAndADeprecation(t *testing.T) {
 	assert.Equal(t, "The first host.", put["description"])
 	assert.Equal(t, "ops", put["bundle"])
 
-	edit := rowOf(t, got, digestPath, 2)
+	edit := rowOf(t, got, 2)
 	assert.Equal(t, "concept.edit", edit["kind"])
 	assert.Equal(t, float64(bytesApart(v1, v2)), edit["diff_bytes"], "the edit's difference, as two versions read by hand give it")
 	assert.Equal(t, "Second line.", edit["first_line"])
 	_, hasTitle := edit["title"]
 	assert.False(t, hasTitle, "a title is a creation's alone")
 
-	dep := rowOf(t, got, digestPath, 3)
+	dep := rowOf(t, got, 3)
 	assert.Equal(t, "concept.deprecate", dep["kind"])
 	assert.Equal(t, float64(bytesApart(v2, v3)), dep["diff_bytes"])
 	assert.Equal(t, "status: deprecated", dep["first_line"], "a frontmatter's change is quoted like any other")
@@ -107,8 +107,8 @@ func TestMemoryDigestAnswersACreationAnEditAndADeprecation(t *testing.T) {
 	// The actor is the token's name, as the feed answers it — an identifier, never content.
 	feed := e.must(toolMemoryChanges, `{"bundle":"ops","since":0,"limit":100}`)
 	for _, version := range []int{1, 2, 3} {
-		assert.Equal(t, rowOf(t, feed, digestPath, version)["actor"], rowOf(t, got, digestPath, version)["actor"])
-		assert.NotContains(t, rowOf(t, got, digestPath, version)["actor"], "First line")
+		assert.Equal(t, rowOf(t, feed, version)["actor"], rowOf(t, got, version)["actor"])
+		assert.NotContains(t, rowOf(t, got, version)["actor"], "First line")
 	}
 
 	// The continuation is memory_changes': the whole page fits, nothing more follows.
@@ -125,7 +125,7 @@ func TestMemoryDigestCutsTheFirstLine(t *testing.T) {
 	long := strings.Repeat("é", 150) // 300 bytes
 	w.must(toolMemoryEdit, fmt.Sprintf(`{"bundle":"ops","path":%q,"section":"A","content":%q}`, digestPath, long+"\n"))
 	e := f.endpoint(t, f.plain[tokenReader])
-	row := rowOf(t, e.must(toolMemoryDigest, `{"bundle":"ops","since":0}`), digestPath, 2)
+	row := rowOf(t, e.must(toolMemoryDigest, `{"bundle":"ops","since":0}`), 2)
 	line := row["first_line"].(string)
 	assert.LessOrEqual(t, len(line), 200)
 	assert.True(t, strings.HasSuffix(line, "é") || len(line) < 200, "cut at a rune's edge")

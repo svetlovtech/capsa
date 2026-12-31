@@ -46,7 +46,8 @@ type DigestRow struct {
 // an error of the store ends the digest: one answer is whole or refused.
 func (s *Service) Digest(ctx context.Context, tok *store.Token, page *ChangePage) ([]DigestRow, error) {
 	rows := make([]DigestRow, 0, len(page.Changes))
-	for _, c := range page.Changes {
+	for i := range page.Changes {
+		c := &page.Changes[i]
 		row := DigestRow{Bundle: c.Bundle, Path: c.Path, Kind: c.Kind, Version: c.Version, At: c.At, Actor: c.Actor}
 		if c.Path != "" && c.Version >= 1 {
 			if err := s.describe(ctx, tok, &row); err != nil {
@@ -112,12 +113,12 @@ func (s *Service) describe(ctx context.Context, tok *store.Token, row *DigestRow
 }
 
 // cutDigestLine is a line cut to max bytes at a rune's edge; blank is "".
-func cutDigestLine(line string, max int) string {
+func cutDigestLine(line string, bound int) string {
 	line = strings.TrimSpace(line)
-	if len(line) <= max {
+	if len(line) <= bound {
 		return line
 	}
-	cut := line[:max]
+	cut := line[:bound]
 	for !utf8.ValidString(cut) {
 		cut = cut[:len(cut)-1]
 	}
