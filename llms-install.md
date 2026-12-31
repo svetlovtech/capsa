@@ -72,7 +72,7 @@ capsa import --dir ~/notes/kb --slug kb
 capsa stats
 ```
 
-It becomes the bundle `kb` — all in one, mounted into the container. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
+It becomes the bundle `kb`, mounted into the container. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
 
 ## The tools
 
@@ -80,8 +80,9 @@ It becomes the bundle `kb` — all in one, mounted into the container. `pending_
 - `memory_context` (`read`): hits, passages; neighbours when asked.
 - `memory_get` (`read`): a concept, `outline`, `paths`, `sections`, `frontmatter`, `keys`; `inspect` is uncounted.
 - `memory_file` (`read`): a stored file's facts and text.
-- `memory_links` (`read`): a concept's links: titles and ids, both ways.
+- `memory_links` (`read`): a concept's links, both ways.
 - `memory_list` (`read`): lists a bundle's concepts.
+- `memory_map` (`read`): a bundle's folders.
 - `memory_changes` (`read`): every write's feed.
 - `memory_health` (`read`): a bundle's hygiene.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.
