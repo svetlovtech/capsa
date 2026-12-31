@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,9 +31,9 @@ func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 		{2048, "(embedding::halfvec(2048)) halfvec_cosine_ops"},
 		{4000, "(embedding::halfvec(4000)) halfvec_cosine_ops"},
 	} {
-		t.Run(fmt.Sprint(tc.dim), func(t *testing.T) {
+		t.Run(strconv.Itoa(tc.dim), func(t *testing.T) {
 			assert.Contains(t, vectorIndexDefinition(tc.dim), "USING hnsw ("+tc.want+")")
-			assert.Contains(t, vectorIndexDefinition(tc.dim), "WHERE embedding IS NOT NULL AND vector_dims(embedding) = "+fmt.Sprint(tc.dim),
+			assert.Contains(t, vectorIndexDefinition(tc.dim), "WHERE embedding IS NOT NULL AND vector_dims(embedding) = "+strconv.Itoa(tc.dim),
 				"the predicate is the same at every width")
 		})
 	}
