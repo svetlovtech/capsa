@@ -56,8 +56,9 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 		return nil, err
 	}
 	// The bundle is resolved and the path was just read as free: the write is
-	// told both, and asks neither again — its own condition (MustNotExist)
-	// still refuses a path another request made meanwhile.
+	// told both, and asks neither again. Its own condition (MustNotExist)
+	// refuses a path another request made meanwhile, and that refusal is the
+	// write's answer: the write is not read again over it.
 	v, _, err := s.PutConcept(ctx, tok, slug, p, taskFile(title, in.Description, deps, in.Body, assign),
 		append([]WriteOption{auditAs(store.ActionTaskCreate, taskCreateDetail(deps, assign)), inBundle(b), justRead(nil)}, opts...)...)
 	if err != nil {
