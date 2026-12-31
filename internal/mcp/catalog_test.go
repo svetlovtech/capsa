@@ -416,10 +416,12 @@ func TestParameterRatchet(t *testing.T) {
 		lintTool.Name:       {keyBundle: "never together with content"},
 		taskTools()[2].Name: {keyDescription: "goes in body"},
 		getTool.Name:        {keyBundle: "search's hit or memory_whoami names it"},
+		readTool.Name:       {keyBundle: "search's hit or memory_whoami names it"},
 	}
 	table := map[string][2]string{
 		toolMemorySearch:    {"include_deprecated", ""},      // a query, or several in one call: the schema says one or the other (anyOf), as task_list says bundle or assignee
 		toolMemoryContext:   {"include_deprecated", "query"}, // the search's choosing arguments, mirrored
+		toolMemoryRead:      {"", "bundle paths query"},      // the bundle is described, as memory_get's is; the documents, the question and the passage's bytes are one shape
 		toolMemoryGet:       {keyPath, keyBundle},            // the bundle is described; a document, or several: paths stands for path, so path is the handler's to require
 		toolFile:            {hintBundlePath, "bundle path"}, // an asset by its path; a concept's path is memory_get's
 		toolMemoryLinks:     {hintBundlePath, hintBundlePath},
@@ -473,8 +475,8 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 32, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items + memory_attach's bundle + memory_links' bundle and path + memory_restore's bundle and path + memory_context's include_deprecated + memory_move's bundle, path and to + memory_merge's bundle, keep and drop + memory_file's bundle and path, one fewer: task_list's bundle is described, one fewer again: memory_get's bundle is described
-	assert.Equal(t, 15, withBundle, "the tools that require bundle")         // 9 + task_note + memory_attach + memory_links + memory_restore + memory_move + memory_merge + memory_file, task_list requiring bundle or assignee
+	assert.Equal(t, 32, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items + memory_attach's bundle + memory_links' bundle and path + memory_restore's bundle and path + memory_context's include_deprecated + memory_move's bundle, path and to + memory_merge's bundle, keep and drop + memory_file's bundle and path, one fewer: task_list's bundle is described, one fewer again: memory_get's bundle is described, none more: memory_read's bundle is described
+	assert.Equal(t, 16, withBundle, "the tools that require bundle")         // 9 + task_note + memory_attach + memory_links + memory_restore + memory_move + memory_merge + memory_file + memory_read, task_list requiring bundle or assignee
 }
 
 // catalogKept is the file the catalog's exact bytes are kept in: the instructions, and tools/list for
