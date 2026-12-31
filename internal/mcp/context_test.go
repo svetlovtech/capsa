@@ -292,7 +292,12 @@ func TestContextSchemaMirrorsTheSearch(t *testing.T) {
 	assert.NotEqual(t, searchFields[keyDescription], packFieldsInput[keyDescription], "the pack's default is said in its own words")
 	delete(search.Properties, "limit")
 	delete(search.Properties, "fields")
-	// open and open_bytes shape the search's answer alone: the pack reads its hits itself.
+	// The listing's own and the opening's own: facets, several queries and the open pair are
+	// memory_search's, not the pack's.
+	assert.NotContains(t, pack.Properties, "facets")
+	assert.NotContains(t, pack.Properties, "queries")
+	delete(search.Properties, "facets")
+	delete(search.Properties, "queries")
 	for _, name := range openSchemaProperties {
 		assert.NotContains(t, pack.Properties, name, "not the pack's")
 		delete(search.Properties, name)
