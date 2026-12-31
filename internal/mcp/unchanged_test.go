@@ -98,6 +98,15 @@ func TestMemoryGetUnchanged(t *testing.T) {
 	} {
 		assert.NotContains(t, w.must(toolMemoryGet, args), "unchanged", args)
 	}
+	// force stands with path alone: beside another argument the call is refused.
+	for _, args := range []string{
+		`{"bundle":"ops","path":"notes/b","force":true,"outline":true}`,
+		`{"bundle":"ops","path":"notes/b","force":true,"section":"contabo-main"}`,
+		`{"bundle":"ops","path":"notes/b","force":true,"inspect":true}`,
+		`{"bundle":"ops","paths":["notes/b"],"force":true}`,
+	} {
+		assert.Contains(t, w.fails(toolMemoryGet, args), "force stands with path alone", args)
+	}
 
 	// The window off: every read answers the file.
 	off := f.endpoint(t, f.plain[tokenWriter])

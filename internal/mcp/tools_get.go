@@ -386,6 +386,9 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if in.Outline && (in.Offset > 0 || in.Limit > 0) {
 		return invalid("memory_get", "outline takes neither offset nor limit: the headings under one section are asked with section"), out, nil
 	}
+	if in.Force && (in.Path == "" || !in.wholeFile()) {
+		return invalid("memory_get", "force stands with path alone, the whole file as it stands: it takes none of section, outline, offset, limit, version, near, frontmatter, keys or inspect"), out, nil
+	}
 	if len(in.Paths) > 0 || len(in.Sections) > 0 || len(in.Items) > 0 {
 		list, res := s.getMany(ctx, tok, &in)
 		return res, list, nil
