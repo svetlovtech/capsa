@@ -1,6 +1,8 @@
 package acronym
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,6 +85,32 @@ func TestPairs(t *testing.T) {
 			assert.Equal(t, c.want, Pairs(c.text))
 		})
 	}
+}
+
+// A long text is read in one pass: the words before a parenthesis are read back from it as far as the longest window
+// reaches, never the whole text again — a document of many pairs finds every one, the last among them.
+func TestPairsOfALongText(t *testing.T) {
+	words := []string{"Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"}
+	var text strings.Builder
+	var want []Pair
+	for round := 0; round < 200; round++ {
+		for _, x := range words {
+			for j, y := range words {
+				z := words[(j+1)%len(words)]
+				long := x + " " + y + " " + z
+				a := strings.ToLower(string(x[0]) + string(y[0]) + string(z[0]))
+				text.WriteString(long + " (" + strings.ToUpper(a) + "). ")
+				if p := (Pair{Acronym: a, LongForm: long}); !slices.Contains(want, p) {
+					want = append(want, p)
+				}
+			}
+		}
+	}
+	require.Len(t, want, 36)
+	got := Pairs(text.String())
+	assert.Equal(t, want, got)
+	assert.Equal(t, want, Pairs(strings.Repeat("A line of plain words, with no parenthesis at all. ", 5000)+text.String()),
+		"what stands before the pairs is not read again for each")
 }
 
 func TestTerms(t *testing.T) {

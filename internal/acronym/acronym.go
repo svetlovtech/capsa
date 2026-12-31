@@ -190,20 +190,26 @@ func wordsOf(s string) []string {
 }
 
 // tokenBefore is the last token before an opening parenthesis, quotes and
-// brackets trimmed.
+// brackets trimmed. It reads the end of the text alone, never what stands
+// before the last word: a document is asked this once a parenthesis.
 func tokenBefore(before string) string {
-	before = strings.TrimRightFunc(before, unicode.IsSpace)
-	i := strings.LastIndexFunc(before, unicode.IsSpace)
-	return strings.Trim(before[i+1:], quotes)
+	last := lastWords(before, 1)
+	if len(last) == 0 {
+		return ""
+	}
+	return last[0]
 }
 
 // windowsBefore is the candidates for a long form before an opening
 // parenthesis: the words that end at it, shortest first — minLetters words,
 // then one more, up to most — each word a letter's, a digit's, a hyphen's, an
 // apostrophe's or an ampersand's, never a comma or a full stop; a word that is
-// none ends every window at it, so the longest come to an end there.
+// none ends every window at it, so the longest come to an end there. The
+// words are read back from the parenthesis as far as most reaches: the cost
+// of a parenthesis is its own, not the document's, so a text of many asks
+// is read in one pass and not once a parenthesis.
 func windowsBefore(before string, most int) [][]string {
-	all := wordsOf(before)
+	all := lastWords(before, most)
 	var windows [][]string
 	for k := minLetters; k <= min(len(all), most); k++ {
 		w := all[len(all)-k:]
@@ -213,6 +219,38 @@ func windowsBefore(before string, most int) [][]string {
 		windows = append(windows, w)
 	}
 	return windows
+}
+
+// lastWords is the last n words of a text, in its order and as wordsOf reads
+// them — apart by spaces, quotes and brackets trimmed off each — read back
+// from its end and no further than the n-th word.
+func lastWords(s string, n int) []string {
+	out := make([]string, 0, min(n, 4))
+	end := len(s)
+	for len(out) < n && end > 0 {
+		for end > 0 {
+			r, size := utf8.DecodeLastRuneInString(s[:end])
+			if !unicode.IsSpace(r) {
+				break
+			}
+			end -= size
+		}
+		if end == 0 {
+			break
+		}
+		stop := end
+		for stop > 0 {
+			r, size := utf8.DecodeLastRuneInString(s[:stop])
+			if unicode.IsSpace(r) {
+				break
+			}
+			stop -= size
+		}
+		out = append(out, strings.Trim(s[stop:end], quotes))
+		end = stop
+	}
+	slices.Reverse(out)
+	return out
 }
 
 // longWords says whether every word may stand in a long form: a letter's, a
