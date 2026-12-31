@@ -109,7 +109,7 @@ func (c *cli) get(cmd *cobra.Command, slug string, paths []string, opts getOptio
 		if errors.Is(err, service.ErrNotFound) || errors.Is(err, service.ErrForbidden) {
 			return fmt.Errorf("get: %s is not an active token", tokenEnv)
 		}
-		return fmt.Errorf("get: the token could not be read")
+		return errors.New("get: the token could not be read")
 	}
 	if !tok.HasScope(store.ScopeRead) && !tok.HasScope(store.ScopeAdmin) {
 		return fmt.Errorf("get: %s has no read scope", tokenEnv)
@@ -141,10 +141,8 @@ func (c *cli) get(cmd *cobra.Command, slug string, paths []string, opts getOptio
 			fmt.Fprintf(os.Stderr, "capsa get: %s: cut at %d bytes (--limit-bytes)\n", asked, opts.limitBytes)
 		}
 		if !opts.asJSON {
-			fmt.Fprintf(os.Stdout, getSeparator, path, v.Version)
-			fmt.Print(content)
-			if !strings.HasSuffix(content, "\n") && content != "" {
-				fmt.Println()
+			if err := getPrint(path, v.Version, content); err != nil {
+				return fmt.Errorf("get %s: %w", asked, err)
 			}
 		}
 		answer = append(answer, gotConcept{ConceptView: v, Section: sectionHeading(sec), NextSection: nextHeading(sec), Truncated: truncated})
@@ -154,6 +152,23 @@ func (c *cli) get(cmd *cobra.Command, slug string, paths []string, opts getOptio
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("get: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// getPrint is one file in the text form: its line, its content and a newline where the content ends
+// without one. A write that fails ends the command — a stdout nobody reads has printed no file.
+func getPrint(path string, version int, content string) error {
+	if _, err := fmt.Fprintf(os.Stdout, getSeparator, path, version); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	if _, err := fmt.Print(content); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		if _, err := fmt.Println(); err != nil {
+			return fmt.Errorf("write: %w", err)
+		}
 	}
 	return nil
 }

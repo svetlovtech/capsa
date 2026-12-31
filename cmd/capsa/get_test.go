@@ -14,22 +14,23 @@ import (
 
 // getStand is a stored smoke bundle and the CLI's service over its database: the reads the command
 // prints are set against the service's own.
-func getStand(t *testing.T) (*cli, *service.Service, string) {
+func getStand(t *testing.T) (svc *service.Service, smoke string) {
 	t.Helper()
 	clearSettings(t)
 	t.Setenv(envDatabaseURL, scratch(t))
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
-	smoke, err := filepath.Abs("../../testdata/smoke")
+	var err error
+	smoke, err = filepath.Abs("../../testdata/smoke")
 	require.NoError(t, err)
 	code, out := runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke)
 	require.Equal(t, exitOK, code, out.stderr)
 	c := &cli{}
 	require.NoError(t, c.load())
-	svc, err := c.service()
+	svc, err = c.service()
 	require.NoError(t, err)
 	t.Cleanup(c.close)
-	return c, svc, smoke
+	return svc, smoke
 }
 
 // getMints makes a token through the command and sets it in the environment: what the command reads.
@@ -51,7 +52,7 @@ func getMints(t *testing.T, name, scopes string, bundles ...string) string {
 // version; a path not found is exit 1 with the others printed and the path named on stderr; the
 // text is the service's read; --json is the service's read as JSON, in the order asked.
 func TestGetPrintsSeveralConcepts(t *testing.T) {
-	_, svc, _ := getStand(t)
+	svc, _ := getStand(t)
 	tok, err := svc.Tokens().Authenticate(t.Context(), getMints(t, "reader", "read"))
 	require.NoError(t, err)
 
@@ -106,7 +107,7 @@ func TestGetPrintsSeveralConcepts(t *testing.T) {
 // --section prints the text under the heading, as the service reads it; --frontmatter=false the body
 // alone; --limit-bytes cuts each file on a character's end and says so on stderr.
 func TestGetSectionFrontmatterAndLimit(t *testing.T) {
-	_, svc, _ := getStand(t)
+	svc, _ := getStand(t)
 	tok, err := svc.Tokens().Authenticate(t.Context(), getMints(t, "reader", "read"))
 	require.NoError(t, err)
 
@@ -152,7 +153,7 @@ func TestGetSectionFrontmatterAndLimit(t *testing.T) {
 // has no read scope is refused before anything is printed, and a bundle outside the token's
 // restriction answers as an unknown one.
 func TestGetReadsAsTheToken(t *testing.T) {
-	_, _, smoke := getStand(t)
+	_, smoke := getStand(t)
 	code, out := runArgs(t, "get", slugSmoke, "concepts/deploys.md")
 	assert.Equal(t, exitUsage, code, out.stderr)
 	assert.Empty(t, out.stdout)
