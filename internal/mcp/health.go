@@ -31,7 +31,8 @@ const listingReview = "review"
 const defaultReviewPage = 50
 
 var healthTool = &gomcp.Tool{
-	Name: "memory_health",
+	Name:  "memory_health",
+	Title: "The memory's health",
 	Description: "Before a cleanup, show a bundle's hygiene: islands, giants, dangling targets, stale, the unknown keys, the rows by folder, type and writer; with review, the concepts to look at first; with no bundle, one line of figures a bundle this token may read. " +
 		"No finding a line (okf_lint); changes nothing.",
 	Annotations: &readOnly,

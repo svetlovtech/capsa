@@ -38,7 +38,7 @@ func TestAPluginOffByConfigurationLeavesTheCatalog(t *testing.T) {
 	assert.Equal(t, -32602, unknown.Error.Code, "an unknown tool, as a group CAPSA_TOOLS leaves out")
 	_, got := e.rpc("server/discover", "")
 	require.False(t, got.Result.IsError)
-	assert.Contains(t, got.Result.Instructions, "by seven rules")
+	assert.Contains(t, got.Result.Instructions, "by eight rules")
 	assert.NotContains(t, got.Result.Instructions, "task_")
 	who := e.must(toolMemoryWhoami, `{}`)
 	groups, ok := who["tool_groups"].([]any)
@@ -72,7 +72,7 @@ func TestAPluginOffLeavesTheCatalog(t *testing.T) {
 	// The rule that names task_create stands only where the tool is in the catalog.
 	_, withoutTasks := e.rpc("server/discover", "")
 	require.False(t, withoutTasks.Result.IsError)
-	assert.Contains(t, withoutTasks.Result.Instructions, "by seven rules")
+	assert.Contains(t, withoutTasks.Result.Instructions, "by eight rules")
 	assert.NotContains(t, withoutTasks.Result.Instructions, "task_")
 	who := e.must(toolMemoryWhoami, `{}`)
 	groups, ok := who["tool_groups"].([]any)
