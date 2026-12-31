@@ -110,22 +110,25 @@ store, 110 to one without the task tools and 112 to one that cannot store; then 
 a few words for the clients that show one (Code Mode's catalog searches weigh p90 27.6 KB, 2026-12-30):
 547 bytes more on `all` and 142 on `core`; then `memory_get`'s description named `path` beside
 `offset=next_offset` — a cut entry of a batch is asked again with `path`, for a list takes no `offset`
-of its own — 5 bytes more in every set that lists the tool, within every ceiling:
+of its own — 5 bytes more in every set that lists the tool, within every ceiling; then, over `main` `221408c9`,
+`task_list` took `fields` and `view` and answered its counts, and `task_claim`'s context described the passages —
+two arguments of the two sets that list the tasks: 592 bytes more on their `read` profile and 663 on `write` and
+`all`, the one a read and the other a write:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 31 350 | 31 350 |
-| `all` | `write` | 22 | 54 197 | 54 197 |
-| `all` | `all` | 22 | 54 197 | 54 197 |
+| `all` | `read` | 11 | 31 942 | 31 942 |
+| `all` | `write` | 22 | 54 860 | 54 860 |
+| `all` | `all` | 22 | 54 860 | 54 860 |
 | `memory` | `read` | 8 | 22 989 | 22 989 |
 | `memory` | `write` | 15 | 38 365 | 38 365 |
 | `memory` | `all` | 15 | 38 365 | 38 365 |
 | `memory+lint` | `read` | 10 | 29 159 | 29 159 |
 | `memory+lint` | `write` | 17 | 44 535 | 44 535 |
 | `memory+lint` | `all` | 17 | 44 535 | 44 535 |
-| `memory+tasks` | `read` | 9 | 25 180 | 25 180 |
-| `memory+tasks` | `write` | 20 | 48 027 | 48 027 |
-| `memory+tasks` | `all` | 20 | 48 027 | 48 027 |
+| `memory+tasks` | `read` | 9 | 25 772 | 25 772 |
+| `memory+tasks` | `write` | 20 | 48 690 | 48 690 |
+| `memory+tasks` | `all` | 20 | 48 690 | 48 690 |
 | `core` | `read` | 4 | 12 557 | 12 557 |
 | `core` | `write` | 6 | 19 467 | 19 467 |
 | `core` | `all` | 6 | 19 467 | 19 467 |
