@@ -438,8 +438,14 @@ it comes).
   one peer, inside a minute is 429 for the rest of the minute, the right
   password included. The refusals are one audit row a window: the first of a
   key's window writes it, and the attempts after it write none until the
-  minute ends. The count is in the memory of one process, so replicas
-  count apart. The peer is the TCP peer and never a header: behind a tunnel or a
+  minute ends. The count holds 4,096 names and peers at most, and it fails
+  closed: while it is full, a name or a peer that is not in it is refused
+  as a spent one is — before it has failed once; those refusals are one
+  audit row a minute, and a window that ends frees its place. So a caller
+  that fills the count locks every login outside it out for up to a minute
+  — chosen over a full count that a guess at any name outside it passes
+  uncounted. The count is in the memory of one process, so replicas count
+  apart. The peer is the TCP peer and never a header: behind a tunnel or a
   proxy every browser is that one peer — unless the proxy is named in
   `CAPSA_TRUSTED_PROXIES`, and then its `X-Forwarded-For` names the browser to
   the throttle alone. Name the proxy's address alone, never a network a browser
