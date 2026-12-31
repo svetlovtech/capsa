@@ -104,8 +104,8 @@ var (
 	searchTool = &gomcp.Tool{
 		Name:  "memory_search",
 		Title: "Search the memory",
-		Description: "Call it first, at the start of any task: find concepts by meaning and by words, in any language; mode picks a leg, fallback_reason says when the words answered alone. " +
-			"Answers a listing (title, id, where it matched), passage only through fields: text; memory_get reads one. low_confidence=true: read before trusting.",
+		Description: "Call it first, at the start of any task: find concepts by meaning and words, in any language; mode picks a leg, fallback_reason: words answered alone. " +
+			"Answers a listing (title, id, where it matched), passage through fields: text; memory_get reads one; open: n opens top n. low_confidence=true: read before trusting.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(searchSchema),
 	}
