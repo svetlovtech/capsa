@@ -56,6 +56,11 @@ type Filter struct {
 	// IncludeNotCurrent also returns deprecated concepts and concepts of an
 	// unknown status; current knowledge is draft and stable (OKF §5.4).
 	IncludeNotCurrent bool
+	// IncludeNotCurrentTypes also keeps the types that are never current knowledge — the Task of the
+	// core's rule — among the candidates. A direct read of one named document admits the type the
+	// concept's own read admitted; the searches keep the exclusion wherever this is not set, and a
+	// filter that names such a type with it unset keeps nothing.
+	IncludeNotCurrentTypes bool
 	// Statuses limits to the concepts whose status is one of them; nil names none, and the
 	// currency rule alone holds. The listing by a filter asks it, under IncludeNotCurrent,
 	// for the concepts a status stands at — the deprecated ones a retirement counts.
@@ -76,6 +81,10 @@ type Filter struct {
 	EmbeddingModel string
 	// PathPrefix limits to the concepts whose path starts with it ("" — any).
 	PathPrefix string
+	// PathExact limits to the one concept whose path is it: a read of one named document. It stands
+	// before the ranking, so a limit is never spent on a sibling a prefix admits (`notes/ab` beside
+	// `notes/a`). The zero is no filter.
+	PathExact string
 	// Stale keeps the stale concepts (StaleOnly), the rest (StaleExclude) or
 	// both (StaleAny, the zero). Staleness is under no index: a read applies
 	// it to the candidates it has, by Hit.StaleAt.

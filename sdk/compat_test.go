@@ -42,6 +42,7 @@ func (p *clockPlugin) use(ctx context.Context, id, slug, path, action string) (s
 	f := p.host.FilterFor(c)
 	f.Type, f.Tags, f.TagsAll, f.IncludeNotCurrent, f.Statuses = "Task", []string{"week"}, false, false, []string{"open"}
 	f.BundleID, f.EmbeddingModel, f.PathPrefix, f.Stale = "", "", "tasks/", sdk.StaleOnly
+	f.PathExact, f.IncludeNotCurrentTypes = "tasks/one", false
 	var at time.Time
 	f.CreatedAfter, f.CreatedBefore, f.UpdatedAfter, f.UpdatedBefore = at, at, at, at
 	f.ExcludePathPrefixes, f.Source, f.GeneratedAfter, f.GeneratedBefore = nil, "", at, at
