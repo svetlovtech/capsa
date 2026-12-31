@@ -16,13 +16,14 @@
     {"tool": "memory_merge", "call": "{\"bundle\":\"ops\",\"keep\":\"runbooks/restore\",\"drop\":\"notes/restore-old\"}", "bytes": 121},
     {"tool": "memory_restore", "call": "{\"bundle\":\"ops\",\"path\":\"notes/c\"}", "bytes": 63},
     {"tool": "okf_lint", "call": "{\"bundle\":\"ops\"}", "bytes": 5951},
-    {"tool": "memory_health", "call": "{\"bundle\":\"ops\"}", "bytes": 1507},
+    {"tool": "memory_health", "call": "{\"bundle\":\"ops\"}", "bytes": 348},
     {"tool": "task_create", "call": "{\"bundle\":\"ops\",\"title\":\"Write the changelog\",\"body\":\"1. List the changes\\n\"}", "bytes": 109},
-    {"tool": "task_list", "call": "{\"bundle\":\"ops\"}", "bytes": 184},
+    {"tool": "task_list", "call": "{\"bundle\":\"ops\"}", "bytes": 252},
     {"tool": "task_claim", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\"}", "bytes": 413},
     {"tool": "task_note", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\",\"text\":\"Halfway.\"}", "bytes": 145},
     {"tool": "task_update", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\",\"action\":\"complete\"}", "bytes": 79},
-    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2073},
-    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4081}
+    {"tool": "memory_map", "call": "{\"bundle\":\"ops\"}", "bytes": 373},
+    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2072},
+    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4084}
   ]
 }

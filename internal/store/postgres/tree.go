@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -94,6 +96,68 @@ func (s *Store) BundleTree(ctx context.Context, slug string, q store.TreeQuery) 
 		out.Rows = out.Rows[:limit]
 		out.Truncated = true
 		out.NextAfter = out.Rows[limit-1].Prefix
+	}
+	return out, nil
+}
+
+// mapSQL is the one statement of a bundle's map, the tree's inner selects over the bundle's root alone: a
+// document one row for the root (0) and each folder it stands under down to the depth asked, counted by
+// folder with its type beside it — the types met, each once and in byte order, as a JSON array, the one
+// writing a name keeps whole whatever it carries, a comma among them — and the day of the newest write
+// among them, in UTC. The rows come by depth, then in path order under the "C" collation, cut by the limit. The parameters, in order: the statuses, the two ends of the key range, the length of the
+// lower end in the key (the slug and its slash included), the types whose concepts are never current
+// knowledge — the store's list, a parameter — the depth and the limit.
+const mapSQL = `SELECT t.prefix, t.depth, t.concepts, t.types, t.last_write FROM (
+	SELECT CASE WHEN g.k = 0 THEN '/' ELSE array_to_string(d.parts[1:g.k], '/') || '/' END AS prefix, g.k AS depth,
+		COUNT(*)::bigint AS concepts,
+		array_to_json(array_agg(DISTINCT d.typ ORDER BY d.typ))::text AS types,
+		to_char(max(d.updated) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS last_write
+	FROM (
+		SELECT string_to_array(substr(c.key, $3 + 1), '/') AS parts, c.type AS typ, c.updated_at AS updated
+		FROM concepts c
+		WHERE c.deleted_at IS NULL AND c.status = ANY($1::text[]) AND c.type <> ALL($4::text[])
+			AND c.key >= $2 AND c.key < $5
+	) d
+	CROSS JOIN LATERAL generate_series(0, least($6, cardinality(d.parts) - 1)) AS g(k)
+	GROUP BY 1, 2
+) t
+ORDER BY t.depth, t.prefix COLLATE "C"
+LIMIT $7`
+
+// BundleMap is one read of a bundle's map: the root and the folders under it, down to the depth asked, each
+// with the count of the documents under it, their types and the day of the last write among them — the rows
+// by depth, then in path order, at most TreeLimit of them, Truncated when the bound cut them. A document is
+// what the tree counts: a live concept of a current status, never of a type whose concepts are not current
+// knowledge. One statement, over the range of the bundle's keys alone: a bundle that is not there answers
+// no row. A depth under one is one and one over TreeMaxDepth is TreeMaxDepth.
+func (s *Store) BundleMap(ctx context.Context, slug string, depth int) (*store.Map, error) {
+	depth = min(max(depth, 1), store.TreeMaxDepth)
+	lo := slug + "/"
+	current, neverCurrent := s.currentLists()
+	rs, err := s.db.QueryContext(ctx, mapSQL, current, lo, utf8.RuneCountInString(lo), neverCurrent, keyAfterPrefix(lo), depth, store.TreeLimit+1)
+	if err != nil {
+		return nil, fmt.Errorf("bundle map: %w", mapErr(err))
+	}
+	defer func() { _ = rs.Close() }()
+	out := &store.Map{Rows: []store.MapRow{}}
+	for rs.Next() {
+		var r store.MapRow
+		var types string
+		if err := rs.Scan(&r.Folder, &r.Depth, &r.Concepts, &types, &r.LastWrite); err != nil {
+			return nil, fmt.Errorf("bundle map: %w", mapErr(err))
+		}
+		// The types come as the database wrote them, a JSON array: a name is decoded whole, never split.
+		if err := json.Unmarshal([]byte(types), &r.Types); err != nil {
+			return nil, errors.New("bundle map: the types of a folder do not decode")
+		}
+		out.Rows = append(out.Rows, r)
+	}
+	if err := rs.Err(); err != nil {
+		return nil, fmt.Errorf("bundle map: %w", mapErr(err))
+	}
+	if len(out.Rows) > store.TreeLimit {
+		out.Rows = out.Rows[:store.TreeLimit]
+		out.Truncated = true
 	}
 	return out, nil
 }
