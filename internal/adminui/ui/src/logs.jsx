@@ -396,10 +396,13 @@ function Figures({ refresh, admin }) {
   // The latency's sample is the pulse's count: every search of the window —
   // the newest of them when the server's walk was cut.
   const searches = hours?.rows || 0
+  // A window without a search says so once: under Searches empty, the figure
+  // whose cause it is. The latencies answer «—» and point there — and p95 to
+  // p50, over the same searches.
   const latencyNote = searches
     ? `Over ${hours.cut ? `the newest ${count(searches)}` : count(searches)} searches, the nearest rank.`
-    : `No search in the last ${DAYS} days.`
-  const latency = (p) => (searches ? `${hours[p]} ms` : <span title={latencyNote}>—</span>)
+    : 'As Searches empty: no search in the window.'
+  const latency = (p) => (searches ? `${hours[p]} ms` : '—')
   return (
     <section className="logs-head" aria-labelledby="logs-head-title">
       <h2 id="logs-head-title">The last {DAYS} days</h2>
@@ -426,7 +429,7 @@ function Figures({ refresh, admin }) {
           <p>{latencyNote}</p>
         </Figure>
         <Figure term="Latency, p95" value={latency('p95_ms')} at={at}>
-          <p>{searches ? 'The same searches.' : latencyNote}</p>
+          <p>{searches ? 'The same searches.' : 'As p50.'}</p>
         </Figure>
       </dl>
       {changes && <Timeline counts={changes} day={null} onDay={(day) => navigate(`/pulse?day=${day}`)} />}
