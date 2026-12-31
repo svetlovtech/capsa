@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -147,7 +148,7 @@ func (s *Store) BundleMap(ctx context.Context, slug string, depth int) (*store.M
 		}
 		// The types come as the database wrote them, a JSON array: a name is decoded whole, never split.
 		if err := json.Unmarshal([]byte(types), &r.Types); err != nil {
-			return nil, fmt.Errorf("bundle map: the types of a folder do not decode")
+			return nil, errors.New("bundle map: the types of a folder do not decode")
 		}
 		out.Rows = append(out.Rows, r)
 	}
