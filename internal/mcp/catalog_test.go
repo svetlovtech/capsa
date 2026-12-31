@@ -273,7 +273,7 @@ var catalogCeilings = map[string]catalogCeiling{
 // holds for the ones that will register too — the built-ins', then the
 // plugins' through the registry.
 func everyTool() []*gomcp.Tool {
-	return append([]*gomcp.Tool{searchTool, contextTool, getTool, fileTool, linksTool, listTool, putTool, attachTool, deprecateTool, moveTool, mergeTool, restoreTool, whoamiTool, editTool, changesTool,
+	return append([]*gomcp.Tool{searchTool, contextTool, readTool, getTool, fileTool, linksTool, listTool, putTool, attachTool, deprecateTool, moveTool, mergeTool, restoreTool, whoamiTool, editTool, changesTool,
 		lintTool, healthTool}, pluginTools()...)
 }
 
