@@ -1,8 +1,8 @@
 package service
 
-// The mechanical reason of a review applied: a link to a deprecated concept that names its replacement points at it.
-// A dry run answers the edits; an apply writes each concept through the one write path — its own version, its own row
-// — and a concept refused writes nothing of itself.
+// The mechanical reasons of a review applied: a link to a deprecated concept that names its replacement points at it,
+// and a dangling link leaves the text — its text stands, its target goes. A dry run answers the edits; an apply writes
+// each concept through the one write path — its own version, its own row — and a concept refused writes nothing of itself.
 
 import (
 	"context"
@@ -64,10 +64,10 @@ type FixReport struct {
 
 // fixable says whether a mechanical fix stands behind the reason.
 func fixable(review string) bool {
-	return review == string(ReviewLinksToDeprecated)
+	return review == string(ReviewLinksToDeprecated) || review == string(ReviewDanglingLink)
 }
 
-// FixReview applies the mechanical fix of one reason of a bundle's review — links_to_deprecated. A dry run (apply
+// FixReview applies the mechanical fix of one reason of a bundle's review — links_to_deprecated or dangling_link. A dry run (apply
 // false) writes nothing and answers the edits; an apply writes every concept of the page through PutConcept — the
 // expected version of the plan's read, its own audit row — and a write refused there, a stale version among them,
 // refuses that concept alone: the others are written and the row names the refusal. A Task and a concept under a
@@ -109,7 +109,7 @@ type fixPlan struct {
 // own content, the bytes the apply will write over.
 func (s *Service) fixPlanOf(ctx context.Context, tok *store.Token, slug, review string, limit int) (*fixPlan, error) {
 	if !fixable(review) {
-		return nil, fmt.Errorf("%w: %q; a fix stands behind %s alone", ErrInvalidReview, review, ReviewLinksToDeprecated)
+		return nil, fmt.Errorf("%w: %q; a fix stands behind %s and %s alone", ErrInvalidReview, review, ReviewLinksToDeprecated, ReviewDanglingLink)
 	}
 	if limit < 1 || limit > FixPageMax {
 		return nil, fmt.Errorf("%w: limit must be from 1 to %d", ErrInvalidReview, FixPageMax)
@@ -147,6 +147,7 @@ func (s *Service) fixPlanOf(ctx context.Context, tok *store.Token, slug, review 
 			successors[id] = strings.TrimSuffix(to, ".md")
 		}
 	}
+	exists := existsOf(parsed)
 	plan := &fixPlan{bundle: b.Slug, review: review, total: rev.Total}
 	for i := range listed {
 		p := parsed[listed[i].Path]
@@ -161,9 +162,9 @@ func (s *Service) fixPlanOf(ctx context.Context, tok *store.Token, slug, review 
 			plan.skipped = append(plan.skipped, FixSkip{Path: listed[i].Path, Reason: FixSkipVerified})
 			continue
 		}
-		edits, content := planFix(p, successors)
+		edits, content := planFix(p, review, successors, exists)
 		if len(edits) == 0 {
-			continue // a link to a deprecated concept that names no replacement stays
+			continue // a link to a deprecated concept that names no replacement, or a broken mapped field alone, stays
 		}
 		plan.writes = append(plan.writes, fixWrite{path: listed[i].Path, version: listed[i].Version, content: content, edits: edits})
 	}
@@ -216,25 +217,34 @@ func (plan *fixPlan) report(applied bool) *FixReport {
 
 // planFix is what the fix of the reason does to one concept's file: the edits, each a link whole and what it becomes,
 // and the file as it stands after them. A file the reason leaves alone answers no edits and its own content.
-func planFix(c *okf.Concept, successors map[string]string) ([]FixEdit, string) {
-	redirect := func(asWritten, resolved string, inBundle bool) string {
-		if !inBundle {
+func planFix(c *okf.Concept, review string, successors map[string]string, exists func(string) bool) ([]FixEdit, string) {
+	var redirect okf.TargetFunc
+	out, n := c.Content, 0
+	switch review {
+	case string(ReviewLinksToDeprecated):
+		redirect = func(asWritten, resolved string, inBundle bool) string {
+			if !inBundle {
+				return asWritten
+			}
+			if to, ok := successors[strings.TrimSuffix(resolved, ".md")]; ok {
+				return okf.EncodeTarget(retarget(asWritten, resolved, to))
+			}
 			return asWritten
 		}
-		to, ok := successors[strings.TrimSuffix(resolved, ".md")]
-		if !ok {
-			return asWritten
-		}
-		return okf.EncodeTarget(retarget(asWritten, resolved, to))
+		out, n = okf.RewriteTargets(c.Content, c.Dir, redirect)
+	case string(ReviewDanglingLink):
+		redirect = dangling(exists)
+		out, n = okf.RemoveTargets(c.Content, c.Dir, redirect)
+	default:
+		return nil, c.Content
 	}
-	// One target at a time: each pass rewrites one of the file's targets — counted in the order the file is read — and
-	// leaves the others, so the two files differ in one span and the edit is read off it exactly.
-	out, n := okf.RewriteTargets(c.Content, c.Dir, redirect)
+	// One target at a time: each pass takes the k-th of the file's targets — counted as the file is read — and leaves the
+	// others, so the two files differ in one span and the edit is read off it exactly.
 	edits := make([]FixEdit, 0, n)
 	for k := range n {
 		seen := 0
 		only := func(asWritten, resolved string, inBundle bool) string {
-			if !inBundle || successors[strings.TrimSuffix(resolved, ".md")] == "" {
+			if redirect(asWritten, resolved, inBundle) == asWritten {
 				return asWritten
 			}
 			if seen == k {
@@ -244,16 +254,88 @@ func planFix(c *okf.Concept, successors map[string]string) ([]FixEdit, string) {
 			seen++
 			return asWritten
 		}
-		after, changed := okf.RewriteTargets(c.Content, c.Dir, only)
+		var after string
+		var changed int
+		if review == string(ReviewDanglingLink) {
+			after, changed = okf.RemoveTargets(c.Content, c.Dir, only)
+		} else {
+			after, changed = okf.RewriteTargets(c.Content, c.Dir, only)
+		}
 		if changed != 1 {
 			continue
 		}
-		edits = append(edits, spanEdit(c.Content, after))
+		edits = append(edits, diffEdit(c.Content, after, review == string(ReviewLinksToDeprecated)))
 	}
 	if len(edits) == 0 {
 		return nil, c.Content
 	}
 	return edits, out
+}
+
+// dangling is the rule of a dangling link: a target that resolves inside the bundle to no concept and no folder of it.
+func dangling(exists func(string) bool) okf.TargetFunc {
+	return func(asWritten, resolved string, inBundle bool) string {
+		if inBundle && !exists(resolved) {
+			return ""
+		}
+		return asWritten
+	}
+}
+
+// existsOf says whether a path of the bundle is a concept — as written, or with ".md" — or a folder of one: the linter's
+// rule of a broken link.
+func existsOf(parsed map[string]*okf.Concept) func(string) bool {
+	files, dirs := map[string]bool{}, map[string]bool{}
+	for id := range parsed {
+		files[id], files[id+".md"] = true, true
+		for d := path.Dir(id); ; d = path.Dir(d) {
+			dirs[d] = true
+			if d == "." || d == "/" {
+				break
+			}
+		}
+	}
+	return func(p string) bool { return files[p] || dirs[p] }
+}
+
+// diffSpan is the one difference between two files: where it starts in the first, where it ends, and where it ends in
+// the second — the bytes before and after it being the same in both.
+func diffSpan(before, after string) (i, j, k int) {
+	i = 0
+	for i < len(before) && i < len(after) && before[i] == after[i] {
+		i++
+	}
+	j, k = len(before), len(after)
+	for j > i && k > i && before[j-1] == after[k-1] {
+		j, k = j-1, k-1
+	}
+	return i, j, k
+}
+
+// diffEdit is the one difference between two files as an edit. A link redirected is widened to the target it stands in —
+// the run of bytes around it that is neither whitespace nor a parenthesis — and, in a plain inline link, to the link
+// whole; a link removed is the span itself: the link as it stood, and what stands in its place.
+func diffEdit(before, after string, widen bool) FixEdit {
+	i, j, k := diffSpan(before, after)
+	if widen {
+		for i > 0 && !targetEdge(before[i-1]) {
+			i--
+		}
+		for j < len(before) && !targetEdge(before[j]) {
+			j++
+		}
+		for k < len(after) && !targetEdge(after[k]) {
+			k++
+		}
+	}
+	find, repl := before[i:j], after[i:k]
+	if widen {
+		if s, e, ok := linkSpan(before, i, j); ok {
+			find = before[s:e]
+			repl = before[s:i] + repl + before[j:e] // what stood around the target inside the link stands
+		}
+	}
+	return FixEdit{Find: find, ReplaceWith: repl}
 }
 
 // spanEdit is the one difference between two files as an edit: the text that changed, widened to the target it stands

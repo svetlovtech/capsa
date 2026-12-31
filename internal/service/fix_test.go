@@ -64,6 +64,32 @@ func TestFixReviewLinksToDeprecated(t *testing.T) {
 	assert.Equal(t, []string{"notes/current", "notes/verified"}, candidatePaths(rev))
 }
 
+// A dangling link leaves the text — its text stands, its target goes; a reference definition's line goes — and a link
+// to a concept that stands and an external link stay.
+func TestFixReviewDanglingLink(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	files := map[string]string{"notes/kept": fixNewFile, "notes/a": "---\ntype: Note\ntitle: A\n---\nSee [gone](gone.md), [kept](kept.md) and [site](https://example.com).\n\n[ref]: gone2.md\nAfter.\n"}
+	for p, content := range files {
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, p, content)
+		require.NoError(t, err, p)
+	}
+	plan, err := svc.FixReview(t.Context(), writer, f.slug, "dangling_link", false, 50)
+	require.NoError(t, err)
+	want := []FixEdit{{Find: "[gone](gone.md)", ReplaceWith: "gone"}, {Find: "[ref]: gone2.md\n", ReplaceWith: ""}}
+	assert.Equal(t, []FixRow{{Path: "notes/a", Version: 1, Edits: want}}, plan.Rows)
+	assert.Equal(t, 1, plan.Total)
+
+	done, err := svc.FixReview(t.Context(), writer, f.slug, "dangling_link", true, 50)
+	require.NoError(t, err)
+	assert.Equal(t, []FixRow{{Path: "notes/a", Version: 2, Written: true, Edits: want}}, done.Rows)
+	assert.Equal(t, "---\ntype: Note\ntitle: A\n---\nSee gone, [kept](kept.md) and [site](https://example.com).\n\nAfter.\n",
+		mustGet(t, svc, writer, f.slug, "notes/a").Content)
+	assert.Equal(t, "dangling_link", mustKey(t, mustAudit(t, repo, store.ActionConceptEdit, "notes/a").Detail, "fix"))
+	_, rev, err := svc.ReviewHygiene(t.Context(), writer, f.slug, "dangling_link")
+	require.NoError(t, err)
+	assert.Empty(t, candidatePaths(rev), "the reason is gone")
+}
+
 // A stale version refuses that concept alone: the plan read version 1, a write moved one concept to 2 before the
 // apply, and the apply writes the other and names the refusal — one write, one row.
 func TestFixReviewStaleVersionRefusesThatConceptAlone(t *testing.T) {

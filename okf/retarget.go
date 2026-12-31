@@ -90,6 +90,65 @@ func rewriteBodyLinks(body, dir string, target TargetFunc) (out string, changed 
 	return body, kept
 }
 
+// RemoveTargets removes from a concept's file the links whose target gone takes — every link of the body, as
+// RewriteTargets finds them: gone is asked as a TargetFunc is, and a link whose target it answers other than as written
+// leaves — an inline link's brackets and target go and its text stands, never an image's, and a reference definition's
+// line goes with its line break. superseded_by and every other byte stay. How many links left is the second answer. A
+// file that is not a concept is returned as it is.
+func RemoveTargets(content, dir string, gone TargetFunc) (out string, removed int) {
+	sp, ok := findFrontmatter(content)
+	if !ok {
+		return content, 0
+	}
+	body := content[sp.body:]
+	type span struct{ start, end int }
+	var edits []span
+	take := func(start, end int, asWritten string) {
+		path, _ := cutAnchor(asWritten)
+		resolved, inBundle := ResolvePath(dir, path)
+		if gone(path, resolved, inBundle) != path {
+			edits = append(edits, span{start, end})
+		}
+	}
+	for _, m := range inlineLink.FindAllStringSubmatchIndex(body, -1) {
+		if m[2] == m[3] { // the "!" of an image: it embeds an asset and is no link
+			take(m[0], m[1], body[m[4]:m[5]])
+		}
+	}
+	for _, m := range refDef.FindAllStringSubmatchIndex(body, -1) {
+		end := m[1]
+		if nl := strings.IndexAny(body[end:], "\r\n"); nl >= 0 {
+			if body[end+nl] == '\r' && end+nl+1 < len(body) && body[end+nl+1] == '\n' {
+				nl++
+			}
+			end += nl + 1
+		}
+		take(m[0], end, body[m[2]:m[3]])
+	}
+	if len(edits) == 0 {
+		return content, 0
+	}
+	slices.SortFunc(edits, func(a, b span) int { return a.start - b.start })
+	kept, last := 0, 0
+	for _, e := range edits {
+		if e.start < last {
+			continue // inside a link already taken: the outer one stands
+		}
+		edits[kept], last = e, e.end
+		kept++
+	}
+	for _, e := range slices.Backward(edits[:kept]) {
+		text := ""
+		if i := strings.IndexByte(body[e.start:], '['); i >= 0 && i < e.end-e.start {
+			if j := strings.IndexByte(body[e.start+i:], ']'); j >= 0 && e.start+i+j < e.end && body[e.start+i+j+1] == '(' {
+				text = body[e.start+i+1 : e.start+i+j] // an inline link: its text stands
+			}
+		}
+		body = body[:e.start] + text + body[e.end:]
+	}
+	return content[:sp.body] + body, kept
+}
+
 // cutAnchor divides a target as a file writes it: the path and the anchor with its "#", empty when there is none.
 func cutAnchor(asWritten string) (path, anchor string) {
 	if i := strings.IndexByte(asWritten, '#'); i >= 0 {
