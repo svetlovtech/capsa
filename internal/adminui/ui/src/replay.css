@@ -538,13 +538,17 @@ a.replay-ask-doc:focus-visible .replay-ask-title {
 }
 
 /* The legend of the stage's marks, under the stage and inside the player, so
-   full screen keeps it and the player's two colours are in its scope: a
-   swatch before each — the link a line of the foreground's ink, a hit the
-   search's blue, a read and a hop the accent, the hop dashed. The swatches
-   are drawn by the CSS alone. */
+   full screen keeps it: a swatch before each — the link a line of the
+   foreground's ink, a hit a ring in the foreground's ink (on the stage the
+   ring is the document's own colour, and the legend's text says so: the
+   player's blue is a comet's and the scrubber's, and on the page's ground,
+   in light mode, too faint for a thin line), a read and a hop the accent,
+   the hop dashed. The swatches are drawn by the CSS alone, in the page's
+   inks — the theme's own. The ring is narrower than a line: its margin
+   makes the text stand where a line's does. */
 .replay-legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0; padding: var(--space-1) var(--space-3) var(--space-2); list-style: none; color: var(--color-muted); font-size: var(--type-note) }
 .replay-legend i { display: inline-block; width: 18px; margin-right: var(--space-2); vertical-align: middle; border-top: 1px solid var(--color-fg) }
-.replay-legend .is-hit { border-top: 2px solid var(--replay-blue) }
+.replay-legend .is-hit { width: 9px; height: 9px; margin-right: calc(var(--space-2) + 9px); border: 2px solid var(--color-fg); border-radius: 50% }
 .replay-legend .is-read { border-top: 2px solid var(--color-accent) }
 .replay-legend .is-hop { border-top: 2px dashed var(--color-accent) }
 

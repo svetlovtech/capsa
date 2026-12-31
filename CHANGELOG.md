@@ -2,7 +2,7 @@
 
 ### Added
 
-- **adminui** — the Replay says where the playhead stands and what the stage draws: the caption at the open reads «Nothing replayed yet — the memory as the window opens. Play, or step to the first event.» (and «Nothing to replay in this window.» where the window holds no event); a legend under the stage names the marks — a link, a search's hit, a document an agent asked for, a read on along a link — each with its swatch; the actor of the event the frame stands after keeps a ring on its mark above the stage; the last row of the frame's list is its current row; and a pointer resting on a column of the scrubber reads the events it stands for and what they are. Space and the arrow keys were the player's already.
+- **adminui** — the Replay says where the playhead stands and what the stage draws: the caption at the open reads «Nothing replayed yet — the memory as the window opens. Play, or step to the first event.» (and «Nothing to replay in this window.» where the window holds no event); a legend under the stage names the marks — a link, a search's hit, a document an agent asked for, a read on along a link — each with its swatch, and says of the hit that its ring is in its document's own colour; the actor of the event the frame stands after keeps a ring on its mark above the stage; the row of the event that landed last is the frame's list's current row — by the count of the landings it could mark a write still in flight while the ring named the row that outran it; and a pointer resting on the scrubber reads the events of the column under it and what they are — the scrubber's own title, since its input covers the columns. Space and the arrow keys were the player's already.
 
 ### Fixed
 

@@ -674,3 +674,23 @@ const said = (count, noun) => `${count} ${noun}${count === 1 ? '' : noun.endsWit
 export function nextMiss(misses, k) {
   return misses.find((i) => i > k) ?? misses[0]
 }
+
+// listedEvents are the events under the stage, oldest first — the newest count
+// at most, ending at the event that landed last. Never by the frame's count:
+// while comets fly, a row that lands at once steps the count while a write's
+// comet is still in flight, and by the count the list would mark the write
+// while the actors' ring names the row. The last row is the list's current
+// one, the event the ring and the search's card stand after. Before the
+// first event the list is empty.
+export function listedEvents(events, landed, count) {
+  if (landed < 0) return []
+  return events.slice(Math.max(0, landed - count + 1), landed + 1)
+}
+
+// columnAt answers the column of the strip under a pointer at x of the
+// strip's width, or -1 outside the columns: the scrubber's input covers the
+// strip, so the column's name is set on the input by where the pointer rests.
+export function columnAt(x, width, n) {
+  if (n < 1 || width <= 0 || x < 0 || x >= width) return -1
+  return Math.min(n - 1, Math.floor((x / width) * n))
+}

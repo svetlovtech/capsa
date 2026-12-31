@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyEvent, ASKED, askOf, buildReplay, CONSOLE, endedOf, fetchedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, linesByStar, loadReplay, newFrame, nextMiss, NO_ACTOR, readJournal, resetFrame, searchLanded, searchOnStage, WALK_GAP, walksOf, agentChoices, agentModel, NO_AGENT } from '../src/replay-data.js'
+import { applyEvent, ASKED, askOf, buildReplay, CONSOLE, endedOf, fetchedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, listedEvents, linesByStar, loadReplay, newFrame, nextMiss, NO_ACTOR, readJournal, resetFrame, searchLanded, searchOnStage, WALK_GAP, walksOf, agentChoices, agentModel, NO_AGENT } from '../src/replay-data.js'
 import { lineOnStage } from '../src/replay-field.js'
 
 // The hours are the sixth of December; NOW is two days later.
@@ -475,6 +475,39 @@ test('the card is the search of the event that landed last, never of the count: 
   assert.equal(searchLanded(m, f.event, false), 1)
   resetFrame(m, f, -1)
   assert.equal(f.event, -1)
+})
+
+test('the list under the stage ends at the event that landed last, never at the count: a task\u2019s row lands at once while a write\u2019s comet is in flight — the row is the current one, and by the count it would have been the write', () => {
+  // The events of the case: a write, a task's row and a search. The words are invented.
+  const at = (m) => new Date(Date.UTC(2026, 11, 6, 6, m)).toISOString()
+  const events = [
+    { kind: 'write', star: 0, path: 'notes/run', version: 2, actor: 0, at: at(0) },
+    { kind: 'task.claim', actor: 1, at: at(1) },
+    { kind: 'search', actor: 0, mode: 'fts', results: 1, hits: [0], at: at(2) },
+  ]
+  const m = { events, nodes: [{ path: 'notes/run', title: 'Run it', version: 1 }], actors: [{ name: 'alpha' }, { name: 'beta' }], born: new Int32Array([-1]), ends: [] }
+  const f = newFrame(m)
+  const landed = new Int32Array(m.nodes.length).fill(-1)
+  assert.deepEqual(listedEvents(events, f.event, 20), [], 'before the first event')
+  // The write's comet is in flight; the row — of no star — lands at once.
+  assert.equal(landEvent(m, f, events[1], 1, landed), false)
+  assert.equal(f.k, 0, 'the frame has taken one event: its count stands for the write by number')
+  assert.equal(f.event, 1, 'and the event that landed is the row')
+  assert.equal(events[f.k], events[0], 'by the count the list would have ended at the write, still in flight')
+  assert.deepEqual(listedEvents(events, f.event, 20), [events[0], events[1]], 'the list ends at the row — the actor the ring names')
+  // At most the newest count, oldest first.
+  const many = Array.from({ length: 30 }, (_, i) => ({ kind: 'write', star: 0, at: at(i) }))
+  const newest = listedEvents(many, 29, 20)
+  assert.equal(newest.length, 20)
+  assert.equal(newest[0], many[10])
+  assert.equal(newest[19], many[29])
+  assert.equal(listedEvents(many, 4, 20).length, 5, 'fewer events than the count: all of them')
+  // The write lands; a scrub builds the frame again in order, and the count and the event agree.
+  landEvent(m, f, events[0], 0, landed)
+  resetFrame(m, f, 1)
+  assert.equal(f.k, 1)
+  assert.equal(f.event, 1)
+  assert.deepEqual(listedEvents(events, f.event, 20), [events[0], events[1]])
 })
 
 test('the window has ended when the clock stands still after its last event and nothing is in flight; a Next on the last event waits for its landing, and under reduced motion nothing waits', () => {

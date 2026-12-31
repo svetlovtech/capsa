@@ -1764,13 +1764,20 @@ caption alongside its actor.
 - The current step is marked three ways: the actor of the event the frame stands
   after keeps a ring on its mark above the stage until the next event lands; the
   last row of the frame's list under the stage — that event — is the list's
-  current row; and the scrubber's columns ahead of the playhead are dimmed. A
-  pointer resting on a column reads its steps: which events it stands for and
-  what they are.
+  current row; and the scrubber's columns ahead of the playhead are dimmed. The
+  event the frame stands after is the one that landed last, never a count of
+  the landings: while comets fly, a row that lands at once steps the count past
+  a write still in flight, and the time beside the scrubber, the canvas's name,
+  the list's current row and the ring name the row, not the write. A pointer
+  resting on a column reads its steps: which events it stands for and what
+  they are — the scrubber's own title, since its input covers the columns.
 - A legend under the stage, inside the player, names the marks a person tells
   apart — a link between two documents, a search's hit, a document an agent asked
   for, a read on along a link — each with its swatch, and says of the link that
-  it is on the stage from the step that draws both of its ends.
+  it is on the stage from the step that draws both of its ends, and of the hit
+  that its ring is in its document's own colour. The swatches are the page's
+  inks, the theme's own — the hit's a ring in the foreground, never the
+  player's blue, which the comets and the scrubber's searches keep.
 - While the page stands and nothing moves, the field turns about the linked
   stars' centre, one turn in four minutes, until the first input — the pointer
   over the canvas, a key of it or a control — and then it stays still; «Turn»
