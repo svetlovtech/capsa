@@ -1076,3 +1076,37 @@ func TestEvalRunFindsThroughTheGrownQuery(t *testing.T) {
 	assert.Equal(t, "prf-words", arm["fusion"])
 	assert.Equal(t, 100.0, r5(grown), "the term the first pass's documents hold joins the query: the gold document is retrieved")
 }
+
+// The arm of the acronyms rides `--mode fts` through the command. The import reads the pair `Cargo Manifest (CM)` out of
+// the corpus into the table of the acronyms, and the arm asks a question again with its acronym grown by the table: the
+// gold document, named by the long form alone, shares no word with the question and the first pass does not return it; an
+// acronym the table does not know (`ZQ`) leaves its question as it came. The corpus stands in a database of its own (the
+// setting's default), and the arm reads the table there — the databases its search asks, never the home alone.
+func TestEvalRunUnderTheArmOfTheAcronyms(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	fixture, err := filepath.Abs("../../internal/eval/testdata/acronyms")
+	require.NoError(t, err)
+	run := func(arms ...string) map[string]any {
+		code, printed := runArgs(t, append([]string{cmdEval, cmdEvalRun, flagCorpus, filepath.Join(fixture, "bundle"), flagQuestions,
+			filepath.Join(fixture, "questions.json"), flagMode, modeFTS, "--slug", "acronyms"}, arms...)...)
+		require.Equal(t, 0, code, printed.stderr)
+		doc := mustJSON(t, printed)
+		assert.EqualValues(t, 2, doc["answerable"], "the two questions with a gold document")
+		return doc
+	}
+	r5 := func(doc map[string]any) any {
+		metrics, ok := doc["metrics"].(map[string]any)
+		require.True(t, ok)
+		return metrics["R@5"]
+	}
+	assert.Equal(t, 50.0, r5(run()), "the first pass alone: the gold document named by the long form alone is not among the hits")
+	grown := run("--arm", "acronyms")
+	arm, ok := grown["arm"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "acronyms", arm["fusion"])
+	assert.Equal(t, modeFTS, arm["mode"])
+	assert.Equal(t, map[string]any{"fts": float64(1), "fts+acronyms": float64(1)}, arm["modes"],
+		"the known acronym grows its question; the unknown one is answered as it came")
+	assert.Equal(t, 100.0, r5(grown), "the long form's words join the query: the gold document is retrieved")
+}
