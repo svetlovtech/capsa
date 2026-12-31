@@ -162,3 +162,39 @@ func TestMemoryEditItemsTakeNoEditAtTheTopLevel(t *testing.T) {
 	assert.Equal(t, before, editRows(t, e), "nothing was written")
 	assert.EqualValues(t, 1, e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)[keyVersion])
 }
+
+// An item's edit is the single form's: the same properties, each with the single form's type and bounds — only
+// its description is short, sending to the single form's, since the catalog is read on every turn.
+func TestMemoryEditItemsTakeTheSingleFormsProperties(t *testing.T) {
+	var root map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(editSchema), &root))
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(root["properties"], &raw))
+	top := map[string]map[string]json.RawMessage{}
+	for name, def := range raw {
+		var one map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(def, &one), name)
+		top[name] = one
+	}
+	var items struct {
+		Items struct {
+			Properties map[string]map[string]json.RawMessage `json:"properties"`
+		} `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(raw["items"], &items))
+	items.Properties = items.Items.Properties
+	require.NotEmpty(t, items.Properties, "the item has its properties")
+	require.Len(t, items.Properties, len(top)-2, "the item carries every argument of the single form but bundle and items")
+	for name, def := range items.Properties {
+		if name != "path" {
+			assert.Equal(t, `"As the single form takes it"`, string(def["description"]), name)
+		}
+		single := top[name]
+		delete(def, "description")
+		delete(single, "description")
+		require.Len(t, def, len(single), "%s: the single form's keywords", name)
+		for keyword, value := range def {
+			assert.JSONEq(t, string(single[keyword]), string(value), "%s: the single form's %s", name, keyword)
+		}
+	}
+}

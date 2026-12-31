@@ -482,6 +482,25 @@ const grepSchema = `{
   "additionalProperties": false
 }`
 
+// editItemProperties is the same edit as an item of `items` takes it: the same types and the same bounds, and
+// a description that sends to the single form's — the catalog is read on every turn, and pays for every byte.
+const editItemProperties = `
+    "path": {"type": "string"},
+    "section": {"type": "string", "description": "As the single form takes it"},
+    "content": {"type": "string", "description": "As the single form takes it"},
+    "append": {"type": "boolean", "description": "As the single form takes it"},
+    "delete": {"type": "boolean", "description": "As the single form takes it"},
+    "rename": {"type": "string", "description": "As the single form takes it"},
+    "find": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "As the single form takes it"},
+    "replace_with": {"type": "string", "maxLength": 4194304, "description": "As the single form takes it"},
+    "all": {"type": "boolean", "description": "As the single form takes it"},
+    "set": {"type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": {"type": "string", "maxLength": 4194304}, "description": "As the single form takes it"},
+    "clear": {"type": "string", "minLength": 1, "maxLength": 256, "description": "As the single form takes it"},
+    "move": {"type": "string", "enum": ["up", "down", "under"], "description": "As the single form takes it"},
+    "under": {"type": "string", "description": "As the single form takes it"},
+    "expected_version": {"type": "integer", "minimum": 1, "description": "As the single form takes it"}
+`
+
 // editProperties is memory_edit's one edit, the service's Edit model field by field: at the top level the single
 // form takes it, and an item of `items` takes the same, the bundle said once for the batch.
 const editProperties = `
@@ -511,7 +530,7 @@ const editSchema = `{
     "items": {"type": "array", "minItems": 1, "maxItems": 16, "description": "A batch, 1 to 16: each item one edit exactly as the single form takes it, its path with it, made in the items' order — each its own write, its own audit row, its own expected_version. A refused item refuses itself alone and the others stand. Takes no edit of its own at the top level", "items": {
       "type": "object",
       "properties": {
-` + editProperties + `
+` + editItemProperties + `
       },
       "required": ["path"],
       "additionalProperties": false
