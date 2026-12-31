@@ -115,21 +115,21 @@ a few words for the clients that show one (Code Mode's catalog searches weigh p9
 of its own — 5 bytes more in every set that lists the tool, within every ceiling:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 321 25 | 321 25 |
-| `all` | `write` | 22 | 549 87 | 549 87 |
-| `all` | `all` | 22 | 549 87 | 549 87 |
-| `memory` | `read` | 8 | 237 64 | 237 64 |
-| `memory` | `write` | 15 | 391 45 | 391 45 |
-| `memory` | `all` | 15 | 391 45 | 391 45 |
-| `memory+lint` | `read` | 10 | 299 34 | 299 34 |
-| `memory+lint` | `write` | 17 | 453 15 | 453 15 |
-| `memory+lint` | `all` | 17 | 453 15 | 453 15 |
-| `memory+tasks` | `read` | 9 | 259 55 | 259 55 |
-| `memory+tasks` | `write` | 20 | 488 17 | 488 17 |
-| `memory+tasks` | `all` | 20 | 488 17 | 488 17 |
-| `core` | `read` | 4 | 133 32 | 133 32 |
-| `core` | `write` | 6 | 202 47 | 202 47 |
-| `core` | `all` | 6 | 202 47 | 202 47 |
+| `all` | `read` | 11 | 321 15 | 321 15 |
+| `all` | `write` | 22 | 549 62 | 549 62 |
+| `all` | `all` | 22 | 549 62 | 549 62 |
+| `memory` | `read` | 8 | 237 54 | 237 54 |
+| `memory` | `write` | 15 | 391 30 | 391 30 |
+| `memory` | `all` | 15 | 391 30 | 391 30 |
+| `memory+lint` | `read` | 10 | 299 24 | 299 24 |
+| `memory+lint` | `write` | 17 | 453 00 | 453 00 |
+| `memory+lint` | `all` | 17 | 453 00 | 453 00 |
+| `memory+tasks` | `read` | 9 | 259 45 | 259 45 |
+| `memory+tasks` | `write` | 20 | 487 92 | 487 92 |
+| `memory+tasks` | `all` | 20 | 487 92 | 487 92 |
+| `core` | `read` | 4 | 133 22 | 133 22 |
+| `core` | `write` | 6 | 202 32 | 202 32 |
+| `core` | `all` | 6 | 202 32 | 202 32 |
 | — | `instructions` | — | 239 1 |
 | — | `instructions, eight rules` | — | 187 9 |
 | — | `instructions, seven rules` | — | 138 8 |
