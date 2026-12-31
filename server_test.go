@@ -163,21 +163,30 @@ func TestJSONDoorsSendNosniffAndNoStore(t *testing.T) {
 	st := teststore.Store(t)
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embedtest.NewFake(store.VectorDim))
 	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
-	get := func(method, path string) *httptest.ResponseRecorder {
+	get := func(method, path, body string, headers ...string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(method, path, http.NoBody)
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.RemoteAddr, req.Host = "127.0.0.1:4000", "127.0.0.1:8116"
+		for i := 0; i+1 < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
 		srv.Handler().ServeHTTP(rec, req)
 		return rec
 	}
 	for _, door := range []struct {
 		method, path string
+		body         string
+		headers      []string
 	}{
-		{http.MethodPost, "/mcp"},
-		{http.MethodGet, "/api/admin/bundles"},
-		{http.MethodGet, "/api/v1/bundles"},
+		{http.MethodPost, "/mcp", "", nil},
+		{http.MethodGet, "/api/admin/bundles", "", nil},
+		{http.MethodGet, "/api/v1/bundles", "", nil},
+		// The login's three routes sit outside the bearer: a refusal of
+		// their own carries the two headers too.
+		{http.MethodPost, "/api/admin/login", `{"login":"alice","password":"wrong password"}`, []string{"Sec-Fetch-Site", "same-origin"}},
+		{http.MethodGet, "/api/admin/me", "", nil},
 	} {
-		rec := get(door.method, door.path)
+		rec := get(door.method, door.path, door.body, door.headers...)
 		assert.Equal(t, http.StatusUnauthorized, rec.Code, door.path)
 		assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"), door.path)
 		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"), door.path)
