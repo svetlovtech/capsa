@@ -266,7 +266,7 @@ func askDualToken(ctx context.Context, words Words, tok *store.Token, text strin
 	if err != nil {
 		return nil, fmt.Errorf("the dual word search: %w", err)
 	}
-	return &service.Result{Mode: dualMode, Hits: service.Diversify(wordHits(hits), limit)}, nil
+	return &service.Result{Mode: dualMode, Hits: service.DiversifyAnswer(wordHits(hits), limit)}, nil
 }
 
 // wordHits is the store's hits as the service gives a word leg's: a chunk's place, heading and text, its score.
@@ -341,7 +341,7 @@ func joinTerms(ctx context.Context, words Words, tok *store.Token, text string, 
 	if err != nil {
 		return nil, fmt.Errorf("the word search, grown by the terms: %w", err)
 	}
-	return &service.Result{Mode: prfMode, Hits: service.Diversify(blendPasses(first.Hits, wordHits(hits)), limit)}, nil
+	return &service.Result{Mode: prfMode, Hits: service.DiversifyAnswer(blendPasses(first.Hits, wordHits(hits)), limit)}, nil
 }
 
 // cutWords is an answer cut to the hits asked: a page of that limit, as a search's is cut from the candidates.

@@ -353,11 +353,11 @@ func diversify(hits []store.Hit, limit int) []store.Hit {
 // the concept's path.
 type conceptOfView struct{ bundle, path string }
 
-// Diversify is the diversity rule for a caller that ranks chunks of its own over the store and answers them as a
+// DiversifyAnswer is the diversity rule for a caller that ranks chunks of its own over the store and answers them as a
 // search does — an arm of `capsa eval run` beside the product's own arm: the rule is the search's own, diversifyBy,
 // to the letter, a concept being the hit's base and path. The hits come in their order, best first; a limit of zero
 // or less answers no hit.
-func Diversify(hits []Hit, limit int) []Hit {
+func DiversifyAnswer(hits []Hit, limit int) []Hit {
 	return diversifyBy(hits, limit, func(h *Hit) conceptOfView { return conceptOfView{h.Bundle, h.Path} })
 }
 

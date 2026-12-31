@@ -218,7 +218,7 @@ func TestDiversifyTakesALimitThatIsNotACount(t *testing.T) {
 	assert.Equal(t, []int64{1}, idsOf(diversify(conceptHits(1, 1, 1, 1, 1), 8)), "a long document is still cut to one chunk")
 }
 
-// Diversify is the search's own rule over the hits of an answer, for a caller that ranks chunks of its own: a concept
+// DiversifyAnswer is the search's own rule over the hits of an answer, for a caller that ranks chunks of its own: a concept
 // is the hit's base and path, and the page is the one diversify makes of the same shape — the base a part of the key,
 // as the base's id is in a search's state.
 func TestDiversifyIsTheSearchsRuleOverAnAnswersHits(t *testing.T) {
@@ -246,14 +246,14 @@ func TestDiversifyIsTheSearchsRuleOverAnAnswersHits(t *testing.T) {
 	viewPaths := func(hits []store.Hit) []string { return paths(view(hits)) }
 	for _, limit := range []int{2, 8, 12} {
 		shape := conceptHits(1, 1, 1, 2, 2, 3, 3, 3, 4, 5, 6, 7, 8, 9)
-		assert.Equal(t, viewPaths(diversify(shape, limit)), paths(Diversify(view(shape), limit)), "limit %d: the page diversify makes", limit)
+		assert.Equal(t, viewPaths(diversify(shape, limit)), paths(DiversifyAnswer(view(shape), limit)), "limit %d: the page diversify makes", limit)
 	}
-	assert.Empty(t, Diversify(nil, 8), "nothing asked, nothing answered")
-	assert.Empty(t, Diversify(view(conceptHits(1, 2)), 0), "a limit of zero answers no hit")
+	assert.Empty(t, DiversifyAnswer(nil, 8), "nothing asked, nothing answered")
+	assert.Empty(t, DiversifyAnswer(view(conceptHits(1, 2)), 0), "a limit of zero answers no hit")
 
 	// The same path in two bases is two concepts: a chunk of each stays, as in a search's state.
 	two := []Hit{{Bundle: "kb", Path: "one", Ord: 0}, {Bundle: "kb", Path: "one", Ord: 1}, {Bundle: "own", Path: "one", Ord: 0}}
-	assert.Equal(t, []string{"kb/one#0", "own/one#0"}, named(Diversify(two, 4)))
+	assert.Equal(t, []string{"kb/one#0", "own/one#0"}, named(DiversifyAnswer(two, 4)))
 }
 
 // Each database counts its ids from its own sequence, so the first concept of every base is id 1. A key of a

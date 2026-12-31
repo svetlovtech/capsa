@@ -359,7 +359,7 @@ func TestTheFeedbackReadsTheTopKWhateverTheLimitAndTheAnswerIsTheLimit(t *testin
 	}
 	five := []service.Hit{hit("a", "alpha", 5), hit("b", "bravo", 4), hit("c", "charlie", 3), hit("d", "delta", 2), hit("e", "bridge", 1)}
 	words := &fakeWords{indexed: 20, docs: map[string]int{"alpha": 1, "bravo": 1, "charlie": 1, "delta": 1, "bridge": 1},
-		norm: func(text string) []string { return strings.Fields(text) }, hits: []store.Hit{{Path: "gold", Score: 40}}}
+		norm: strings.Fields, hits: []store.Hit{{Path: "gold", Score: 40}}}
 
 	res, err := growWords(t.Context(), words, &store.Token{}, "the question", &service.Result{Mode: ModeFTS, Hits: five}, 1)
 	require.NoError(t, err)
