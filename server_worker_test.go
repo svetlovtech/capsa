@@ -524,7 +524,7 @@ func passNamed(t *testing.T, list []workerPass, name string) workerPass {
 // from a server that started nothing.
 func TestTheWorkersPassesAreAList(t *testing.T) {
 	every := []string{"release-expired-tasks", "expire-sessions", "deliver-webhooks", "sync-connections", "close-idle-base-stores", "fold-query-log",
-		"prune-query-log", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins"}
+		"prune-query-log", "fold-journal", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins"}
 	start := []string{"relink-at-start", "fill-task-ranks", "note-no-user"}
 	for _, tt := range []struct {
 		name     string

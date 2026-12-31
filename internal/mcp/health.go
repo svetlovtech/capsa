@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -33,7 +34,8 @@ const defaultReviewPage = 50
 var healthTool = &gomcp.Tool{
 	Name:  "memory_health",
 	Title: "The memory's health",
-	Description: "Before a cleanup, show a bundle's hygiene: islands, giants, dangling targets, stale, the unknown keys, the rows by folder, type and writer; with review, the concepts to look at first; with no bundle, one line of figures a bundle this token may read. " +
+	Description: "Before a cleanup, show a bundle's hygiene: islands, giants, dangling targets, stale, the unknown keys, rows by folder, type, writer; " +
+		"with review, what to look at first; with no bundle, figures a bundle this token may read and the bytes its tools answered. " +
 		"No finding a line (okf_lint); changes nothing.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(healthSchema),
@@ -64,11 +66,21 @@ type healthOutput struct {
 	// Embeddings is the embeddings provider's state: whether one is configured and the breaker of its
 	// failures that time can change — open while a search answers by the words without asking it.
 	Embeddings *service.EmbeddingsHealth `json:"embeddings,omitempty"`
+	// Bytes is the ledger of the answers' bytes by tool, on the unnamed answer alone: a line a tool — its calls
+	// and the encoded bytes of its answers over the day in UTC and over the seven days it ends — the greatest week
+	// first, at most healthByteLines lines and as many as the byte budget holds; counts alone, never a text.
+	// MoreTools says lines went beyond those kept.
+	Bytes     []service.AnswerTool `json:"bytes,omitempty"`
+	MoreTools bool                 `json:"more_tools,omitempty"`
 	// Truncated says rows went to the byte budget, and RestIn says where the
 	// whole of them is read.
 	Truncated bool   `json:"truncated,omitempty"`
 	RestIn    string `json:"rest_in,omitempty"`
 }
+
+// healthByteLines is how many lines of the answers' bytes an answer carries at most: the eight of the greatest
+// week — fewer where the byte budget asks for fewer, the lines fitted as the bundles are.
+const healthByteLines = 8
 
 // reviewPage is one page of a bundle's review: Total is how many candidates
 // the review asked for, ByReason counts the candidates a reason — of the
@@ -119,12 +131,40 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 		if err != nil {
 			return fail("memory_health", err), out, nil
 		}
-		// A line is never cut under its figures: the lines that fit stay whole,
-		// the first ones; the rest are read by name.
-		out.Bundles = bundles
-		if fitInto(s, func() any { c := out; return &c }, &out.Bundles) {
-			out.Truncated, out.RestIn = true, healthRestNamed
+		// The ledger of the answers' bytes stands on this answer alone: a bundle's answer is its state, the same
+		// byte for byte between two of its writes, and a table that counts the call that reads it is not.
+		all, err := s.svc.AnswerBytes(ctx, tok, time.Now())
+		if err != nil {
+			return fail("memory_health", err), out, nil
 		}
+		lines := all
+		if out.MoreTools = len(lines) > healthByteLines; out.MoreTools {
+			lines = lines[:healthByteLines]
+		}
+		out.Bytes = lines
+		// A line is never cut under its figures: the lines that fit stay whole,
+		// the first ones; the rest are read by name. They are fitted under the answer without the
+		// lines of the bytes and with more_tools standing, as it stands when a line goes: the figures
+		// are this answer's own, and the ledger never costs a bundle its line.
+		under := func(kept []healthLine) any {
+			c := out
+			c.Bundles, c.Bytes, c.MoreTools = kept, nil, len(all) > 0
+			return &c
+		}
+		out.Bundles = fitRows(s, bundles, under)
+		if len(out.Bundles) < len(bundles) {
+			// The fields of the truncation are a part of the answer they are measured with: the bundles are fitted again under them.
+			out.Truncated, out.RestIn = true, healthRestNamed
+			out.Bundles = fitRows(s, bundles, under)
+		}
+		// The lines of the bytes are fitted last, under everything the answer carries — the bundles kept and the fields of
+		// the truncation among them — so what stands fits the budget; eight lines are a ceiling, not a promise.
+		out.Bytes = fitRows(s, lines, func(kept []service.AnswerTool) any {
+			c := out
+			c.Bytes, c.MoreTools = kept, len(kept) < len(all)
+			return &c
+		})
+		out.MoreTools = len(out.Bytes) < len(all)
 		return nil, out, nil
 	}
 	if in.Review == "" {

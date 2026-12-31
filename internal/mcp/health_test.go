@@ -1,14 +1,17 @@
 package mcp
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -135,4 +138,34 @@ func TestHealthSummaryCountsItsOwnRestIn(t *testing.T) {
 	res := out.fitReview(tiny, rev, in, reviewWindowOf(in, rev, nil))
 	require.NotNil(t, res)
 	assert.Contains(t, res.Content[0].(*gomcp.TextContent).Text, "cannot hold the review's figures beside the summary; raise CAPSA_MCP_MAX_RESULT_BYTES")
+}
+
+// The lines of the answers' bytes fit the byte budget with everything the answer carries — the bundles kept and
+// the fields of the truncation among them: eight lines are a ceiling, and where the budget holds fewer, fewer
+// stay — the first ones — and more_tools says so. With the test server: the lines are the journal's, folded.
+func TestHealthFitsTheLinesOfTheBytesToTheBudget(t *testing.T) {
+	const budget = 800 // the eight lines are about 870 bytes: the budget holds fewer than the ceiling
+	f := newFixture(t)
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})
+	e := f.endpoint(t, f.plain[tokenReader])
+	tools := []string{"memory_attach", "memory_changes", "memory_context", "memory_deprecate", "memory_edit", "memory_file",
+		"memory_get", "memory_health", "memory_links", "memory_list", "memory_merge", "memory_move"}
+	written := time.Now().Add(-2 * time.Hour)
+	for _, name := range tools {
+		f.svc.Journal(t.Context(), &store.JournalEntry{At: written, TokenID: "tok-1", Actor: "agent", Kind: store.JournalTool,
+			Name: name, Status: store.JournalAnswered, Ms: 3, Bytes: 3_000_000})
+	}
+	got := e.must(toolMemoryHealth, "{}")
+	assert.LessOrEqual(t, len(compact(t, got)), budget, "the whole answer is within the budget, the fields of the truncation among it")
+	assert.Equal(t, true, got["more_tools"], "twelve tools answered: lines went beyond those kept")
+	lines, ok := got["bytes"].([]any)
+	require.True(t, ok, "the lines that fit stay")
+	assert.NotEmpty(t, lines)
+	assert.Less(t, len(lines), len(tools))
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		kept = append(kept, line.(map[string]any)["tool"].(string))
+	}
+	slices.Sort(tools) // an equal week: the lines stand by the tool's name
+	assert.Equal(t, tools[:len(lines)], kept, "the first ones by name")
 }

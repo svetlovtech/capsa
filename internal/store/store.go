@@ -333,6 +333,12 @@ type Journal interface {
 	// named, a session's own rows and the rows of the bases it owns — in the one statement.
 	JournalPageIn(ctx context.Context, since int64, limit int, f *JournalFilter) (rows []JournalEntry, head int64, hasMore bool, err error)
 	PruneJournal(ctx context.Context, before time.Time, limit int) (int, error)
+	// FoldJournal sums at most limit of the journal's rows a tool wrote — the oldest after the fold's watermark, and
+	// older than the grace — into the ledger of the answers' bytes, a row a day, a tool, a token and a bundle, and
+	// answers how many it took. The retention's pass sums what it deletes before it deletes it, so no row leaves
+	// unfolded. AnswerLedger is the ledger's rows of the days asked, the journal's unfolded rows summed with them.
+	FoldJournal(ctx context.Context, limit int, now time.Time) (int, error)
+	AnswerLedger(ctx context.Context, since time.Time, tokenID, bundle string) ([]AnswerRow, error)
 	// JournalReads is one page of a base's reads from the journal: the callers that read its documents — or, by
 	// ReadsByDocument, the documents and their readers — a row a group, the most reads first, then the latest,
 	// then the id; one with no read is last. Only a call that named the base, carries a concept's key and was

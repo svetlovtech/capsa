@@ -47,6 +47,7 @@ const (
 	envRerankBaseURL            = "CAPSA_RERANK_BASE_URL"
 	envRerankAPI                = "CAPSA_RERANK_API"
 	envMCPMaxResultBytes        = "CAPSA_MCP_MAX_RESULT_BYTES"
+	envMCPUnchangedMin          = "CAPSA_MCP_UNCHANGED_MIN"
 
 	urlLocalDatabase = "postgres://capsa@127.0.0.1:5432/capsa"
 	urlXV1           = "http://x/v1"
@@ -94,7 +95,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FTS_K1", "CAPSA_FTS_B", "CAPSA_VECTOR_HALF", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_S3_BUCKET", "CAPSA_S3_ENDPOINT", "CAPSA_S3_REGION", "CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envTrashDays, envVersionsKeep,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
-	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_CACHE_MIN", "CAPSA_CONNECTION_PAGE", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
+	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_CACHE_MIN", "CAPSA_CONNECTION_PAGE", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envMCPUnchangedMin, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
 
 // The release check is on until it is turned off; on and off are the only words it takes.
 func TestUpdateCheckConfig(t *testing.T) {
@@ -944,6 +945,7 @@ func TestMCPConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cfg.InstructionsFile)
 	assert.Equal(t, mcp.DefaultMaxResultBytes, cfg.MaxResultBytes, "the default")
+	assert.Equal(t, 30, cfg.MCPUnchangedMin, "the default: half an hour")
 	text, err := cfg.instructionsText()
 	require.NoError(t, err)
 	assert.Empty(t, text, "no file: the agreement alone")
@@ -952,10 +954,12 @@ func TestMCPConfig(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("  Search before you guess.\n"), 0o600))
 	t.Setenv("CAPSA_INSTRUCTIONS_FILE", file)
 	t.Setenv(envMCPMaxResultBytes, "8192")
+	t.Setenv(envMCPUnchangedMin, "0")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, file, cfg.InstructionsFile)
 	assert.Equal(t, 8192, cfg.MaxResultBytes)
+	assert.Equal(t, 0, cfg.MCPUnchangedMin, "0 turns the marker off")
 	text, err = cfg.instructionsText()
 	require.NoError(t, err)
 	assert.Equal(t, "Search before you guess.", text, "trimmed")
@@ -984,6 +988,11 @@ func TestMCPConfig(t *testing.T) {
 	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, MaxResultBytes: 512}).Validate(), "at least 1024")
 	assert.Contains(t, refusal(t, map[string]string{envMCPMaxResultBytes: "512"}), "at least 1024")
 	assert.Contains(t, refusal(t, map[string]string{envMCPMaxResultBytes: "many"}), msgNotAnInteger)
+	// The window of the unchanged marker: 0 to a day; a Config built by hand leaves it at 0, off, never refused.
+	assert.NoError(t, (&Config{DatabaseURL: urlLocalDatabase}).Validate())
+	assert.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, MCPUnchangedMin: 1441}).Validate(), "must be from 0 to 1440")
+	assert.Contains(t, refusal(t, map[string]string{envMCPUnchangedMin: "-1"}), "must be from 0 to 1440")
+	assert.Contains(t, refusal(t, map[string]string{envMCPUnchangedMin: "many"}), msgNotAnInteger)
 }
 
 // The tool groups: every group by default, an allow-list when one is given, memory always among them.

@@ -155,6 +155,8 @@ var configSettings = []setting{
 	{name: "CAPSA_INSTRUCTIONS_FILE", value: func(c *capsa.Config) string { return c.InstructionsFile }, scope: byFile},
 	{name: "CAPSA_MCP_MAX_RESULT_BYTES", value: func(c *capsa.Config) string { return strconv.Itoa(c.MaxResultBytes) }, scope: shared,
 		note: "the MCP server's own settings"},
+	{name: "CAPSA_MCP_UNCHANGED_MIN", value: func(c *capsa.Config) string { return strconv.Itoa(c.MCPUnchangedMin) }, scope: shared,
+		note: "minutes a whole file a token read is answered by an unchanged marker on the same token's re-read of the same version; 0 to 1440, 0 turns it off"},
 	{name: "CAPSA_TOOLS", value: func(c *capsa.Config) string { return strings.Join(c.Tools, ",") }, scope: shared},
 	{name: "CAPSA_PLUGINS", value: pluginsOf, scope: shared, note: "the plugins on: a comma list, none for no plugin, empty for the console's word"},
 	{name: "CAPSA_UPDATE_CHECK", value: func(c *capsa.Config) string { return onOrOff(c.UpdateCheck) }, scope: shared,

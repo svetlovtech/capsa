@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The journal holds what its seven methods read, and never the service: in journal.go the type journal is declared
+// The journal holds what its nine methods read, and never the service: in journal.go the type journal is declared
 // once, as a struct no field of which is Service, and none of its methods names a value svc — each of its four fields
-// is read on its own receiver, and no method of it crosses into another family. Seven methods stand on *journal, and
-// on *Service the six exported names alone, each one statement calling its own name on the service's journal. New
+// is read on its own receiver, and no method of it crosses into another family. Nine methods stand on *journal, and
+// on *Service the eight exported names alone, each one statement calling its own name on the service's journal. New
 // makes the journal, and the service holds neither of the two counters. A unit test: it reads the source and starts
 // no server. The file is named and asserted parsed, so a guard on an empty set would not pass.
 func TestTheJournalHoldsWhatItReads(t *testing.T) {
@@ -24,7 +24,7 @@ func TestTheJournalHoldsWhatItReads(t *testing.T) {
 		file = "journal.go"
 		on   = "journal"
 	)
-	forwarded := []string{"Journal", "JournalLost", "JournalPage", "JournalPageOf", "PruneJournal", "TokenUsed"}
+	forwarded := []string{"AnswerBytes", "FoldJournal", "Journal", "JournalLost", "JournalPage", "JournalPageOf", "PruneJournal", "TokenUsed"}
 	f, err := parser.ParseFile(gotoken.NewFileSet(), file, nil, 0)
 	require.NoError(t, err, "the file parsed")
 
@@ -97,9 +97,9 @@ func TestTheJournalHoldsWhatItReads(t *testing.T) {
 			t.Fatalf("%s takes *%s or *Service, never another receiver", fd.Name.Name, on)
 		}
 	}
-	assert.Equal(t, []string{"Journal", "JournalLost", "JournalPage", "JournalPageOf", "PruneJournal", "TokenUsed",
-		"journalPageIn"}, slices.Sorted(maps.Keys(methods)), "the journal's seven methods on the journal")
-	assert.Equal(t, forwarded, slices.Sorted(maps.Keys(onService)), "on the service, in the file: the six names alone")
+	assert.Equal(t, []string{"AnswerBytes", "FoldJournal", "Journal", "JournalLost", "JournalPage", "JournalPageOf",
+		"PruneJournal", "TokenUsed", "journalPageIn"}, slices.Sorted(maps.Keys(methods)), "the journal's nine methods on the journal")
+	assert.Equal(t, forwarded, slices.Sorted(maps.Keys(onService)), "on the service, in the file: the eight names alone")
 	assert.Equal(t, fields, slices.Sorted(maps.Keys(read)), "the four fields are read, and on the journal alone")
 
 	// New makes the journal over what the service was given, and the two counters are the journal's alone.

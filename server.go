@@ -274,6 +274,7 @@ func (s *server) routes() {
 	mux.Handle("/mcp", measured(httpx.NoStore(mcp.New(s.svc, &mcp.Options{
 		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 		Wake: s.feed, FetchAllow: s.cfg.FetchAllow, FileRoots: s.cfg.FileRoots,
+		UnchangedWindow: time.Duration(s.cfg.MCPUnchangedMin) * time.Minute,
 	}).Handler())))
 	// The console answers a loopback peer under a loopback name in Host alone: 404 from any other, as the three
 	// routes of its login; access from outside is the operator's tunnel or proxy, which sends a loopback Host.

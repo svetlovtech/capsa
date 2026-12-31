@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -41,16 +40,6 @@ func answeredWith(object string) func(http.ResponseWriter, string) {
 	return func(w http.ResponseWriter, id string) {
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"as text"}],"structuredContent":%s}}`, id, object)
 	}
-}
-
-// away is a server nothing listens on: not reached.
-func fanAway(t *testing.T, name string) HubServer {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	address := l.Addr().String()
-	require.NoError(t, l.Close())
-	return HubServer{Name: name, URL: "http://" + address, TokenEnv: "CAPSA_TOKEN_" + strings.ToUpper(name), Token: testBearer}
 }
 
 // startHubBudgeted is the hub with a byte budget of its own.
@@ -193,7 +182,7 @@ func TestHubFanNeverSilent(t *testing.T) {
 	cross.answerCall = func(w http.ResponseWriter, id string) {
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"no such bundle"}],"isError":true}}`, id)
 	}
-	s := startHub(t, nil, good.server("good"), fanAway(t, "gone"), grumpy.server("grumpy"), cross.server("cross"))
+	s := startHub(t, nil, good.server("good"), newDead(t).server("gone"), grumpy.server("grumpy"), cross.server("cross"))
 	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"all","query":"q"}}}`)
 	out, _, isError := fanned(t, s.out.await(t, 1)[0])
 	assert.False(t, isError, "one server answering is not a failed call")
@@ -393,7 +382,7 @@ func TestHubWhoamiAndHealthAskEveryServer(t *testing.T) {
 			home.answerCall = func(w http.ResponseWriter, id string) {
 				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"read scope needed"}],"isError":true}}`, id)
 			}
-			s := startHub(t, nil, work.server("work"), fanAway(t, "gone"), home.server("home"))
+			s := startHub(t, nil, work.server("work"), newDead(t).server("gone"), home.server("home"))
 			s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tool + `","arguments":{"server":"all"}}}`)
 			out, _, isError := fanned(t, s.out.await(t, 1)[0])
 			assert.False(t, isError, "one server answering is not a failed call")

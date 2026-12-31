@@ -82,6 +82,7 @@ func configured(t *testing.T) markers {
 		"CAPSA_RERANK_MIN_SCORE":             "0.85",
 		envInstructionsFile:                  instructions,
 		"CAPSA_MCP_MAX_RESULT_BYTES":         "4096",
+		"CAPSA_MCP_UNCHANGED_MIN":            "0",
 		envTools:                             "memory,tasks",
 		envPlugins:                           "tasks",
 		"CAPSA_TRUSTED_PROXIES":              "10.0.0.0/8, 192.0.2.4",
