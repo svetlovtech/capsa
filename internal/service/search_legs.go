@@ -36,6 +36,9 @@ func union(mode string, states []searchState, rows []store.BundleDatabase, leg f
 			}
 			out.vecScore[k] = v
 		}
+		// The chunks the words answered stand in the union as they did in each database: the snippet of a hit
+		// among them is the window around its terms (wordMatched), whatever leg the union answers by.
+		out.words = append(out.words, st.words...)
 		row := rows[i]
 		for j := range st.hits {
 			out.stores[st.hits[j].BundleID] = &row

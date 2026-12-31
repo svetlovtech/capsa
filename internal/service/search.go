@@ -134,8 +134,9 @@ type Hit struct {
 	Text        string  `json:"text"`
 	Score       float32 `json:"score"`
 	Version     int     `json:"version"`
-	// Snippet is one or two lines of the chunk about the match, made of the chunk's text by no model
-	// (snippet); empty when the chunk is. The key is always in a hit, as links, tags and updated are.
+	// Snippet is the chunk about the match, made of the chunk's text by no model: a hit the word leg matched answers
+	// the window around the densest run of the query's terms, a hit of the vectors alone the head; at most
+	// SnippetMaxRunes characters, empty when the chunk is. The key is always in a hit, as links, tags and updated are.
 	Snippet string `json:"snippet"`
 	// Links is how many links the concept has in the link graph, both ways: 0 when it has none.
 	Links int `json:"links"`
