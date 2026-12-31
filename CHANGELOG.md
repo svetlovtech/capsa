@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- **adminui** — the feed on Logs says its count («The newest N of M changes read») only once the feed is read: while it loaded it said «0 of 0», which read as empty. The audit of the console against `internal/adminui/DESIGN.md` stands there under «The audit of 2027-01» — the nine screens of the rail, a defect a row, ranked.
 - **adminui** — a line of the Replay's stage is on the stage from the step that draws both of its ends, never before: the engine drew every line of the link graph from its first frame, one end in empty space where a star was to be born — the edges stood ahead of the playhead. The frame of the data layer now says which lines are on (`lines`, one exactly when both ends are drawn: the lines among the stars that stood before the window from the first frame, a star's lines from the event that writes it in), and the engine's wires and the still's strokes read that one answer; a read's glow and a hop's thread follow it — a star not drawn glows nothing, a link not on the stage lights nothing. The 3D graph's arrival had the same defect through the same wires and is mended by the same line; the still, the 2D scene, already left a line with an unseen end out. [internal/adminui/DESIGN.md](internal/adminui/DESIGN.md), the Replay.
 
 ### Changed

@@ -631,7 +631,8 @@ export default function LogsScreen({ me }) {
             </select>
           </label>
           <span className="help">
-            The newest {count(shown.length)} of {count((rows || []).length)} changes read. A row opens what it changed.
+            {/* No count before the feed is read: «0 of 0» reads as empty while the list loads. */}
+            {rows && <>The newest {count(shown.length)} of {count(rows.length)} changes read. </>}A row opens what it changed.
           </span>
         </div>
         {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}

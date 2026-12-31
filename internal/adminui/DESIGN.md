@@ -1102,15 +1102,14 @@ text under 11px; no sideways scroll at 800; the tokens — 309 `var(--)` in
 
 | # | rank | the screen | what was seen | where |
 |---|---|---|---|---|
-| 1 | slowed | the login → Today | the address keeps `#/login` under Today: a sign-in re-reads `/me` and the shell draws, and the route is not replaced | `app.jsx` (`onSignedIn={check}`), `login.jsx` |
-| 2 | slowed | State, the rail | the version three times on one screen: the lede, the first figure at 24px over three lines, the rail's footer — and the footer breaks inside the number (`4b28fd2ff541` on its own line at 1440 and at 800); a pseudo-version says nothing a person reads where «the latest» does | `state.jsx`, `shell.jsx` (`.rail-foot`) |
-| 3 | slowed | Activity, the feed | while the feed loads, its filter line says «The newest **0 of 0** changes read» over «Loading the change feed…» — a count that reads as empty | `logs.jsx` |
-| 4 | slowed | Search | the lede promises «Compare word and vector results side by side» while Vector is refused («no embeddings provider»); the choice is a checked box styled as a button beside a disabled one — two controls for one choice; the primary «Search» stands washed out before a query | `search.jsx` |
-| 5 | slowed | API | 135 routes on one page — 137 KB of text and 139 buttons, sixteen groups down one scroll, no contents and no anchor; a field a line | `api.jsx` |
-| 6 | slowed | Activity, the figures | at 800 the timeline's last label (`12-31`) is cut by the panel's edge; «SEARCHES EMPTY» and «LATENCY, P50» answer «—» and then a sentence says it again | `logs.jsx`, the timeline |
-| 7 | polish | every screen | the loading copy in two voices: «Reading the boards / searches / near edges / hygiene / graph…» and «Loading the figures / change feed / query log / audit rows…» — forty `Loading` against six «Reading»; this page says «Reading …» | the screens |
-| 8 | polish | Today | the dark band is the one dark surface of the light theme, and its «0 of 3» with a bar at 0 % is said again by the card under it («0 / 3 indexed»); State's lede leaves «now.» alone on its second line | `home.jsx`, `state.jsx` |
-| 9 | polish | State | the figures are sentences in the mono — «words only», «as written» — beside counts («1», «3»): one row, two kinds of figure | `state.jsx` |
+| 1 | slowed | State, the rail | the version three times on one screen: the lede, the first figure at 24px over three lines, the rail's footer — and the footer breaks inside the number (`4b28fd2ff541` on its own line at 1440 and at 800); a pseudo-version says nothing a person reads where «the latest» does | `state.jsx`, `shell.jsx` (`.rail-foot`) |
+| 2 | slowed — **fixed** | Activity, the feed | while the feed loads, its filter line said «The newest **0 of 0** changes read» over «Loading the change feed…» — a count that read as empty; the count stands from the read | `logs.jsx` |
+| 3 | slowed | Search | the lede promises «Compare word and vector results side by side» while Vector is refused («no embeddings provider»); the choice is a checked box styled as a button beside a disabled one — two controls for one choice; the primary «Search» stands washed out before a query | `search.jsx` |
+| 4 | slowed | API | 135 routes on one page — 137 KB of text and 139 buttons, sixteen groups down one scroll, no contents and no anchor; a field a line | `api.jsx` |
+| 5 | slowed | Activity, the figures | at 800 the timeline's last label (`12-31`) is cut by the panel's edge; «SEARCHES EMPTY» and «LATENCY, P50» answer «—» and then a sentence says it again | `logs.jsx`, the timeline |
+| 6 | polish | every screen | the loading copy in two voices: «Reading the boards / searches / near edges / hygiene / graph…» and «Loading the figures / change feed / query log / audit rows…» — forty `Loading` against six «Reading»; this page says «Reading …» | the screens |
+| 7 | polish | Today | the dark band is the one dark surface of the light theme, and its «0 of 3» with a bar at 0 % is said again by the card under it («0 / 3 indexed»); State's lede leaves «now.» alone on its second line | `home.jsx`, `state.jsx` |
+| 8 | polish | State | the figures are sentences in the mono — «words only», «as written» — beside counts («1», «3»): one row, two kinds of figure | `state.jsx` |
 
 ## How it is built
 
