@@ -327,6 +327,10 @@ type Config struct {
 	InstructionsFile string
 	// MaxResultBytes bounds every MCP tool answer, as JSON (CAPSA_MCP_MAX_RESULT_BYTES; 0: mcp.DefaultMaxResultBytes).
 	MaxResultBytes int
+	// MCPUnchangedMin is how many minutes a whole file a token read is answered by a marker on the same
+	// token's re-read of the same version (CAPSA_MCP_UNCHANGED_MIN; 30 by default, 0 to 1440). 0 turns it
+	// off: every read answers the file — a hand-built Config's 0 too.
+	MCPUnchangedMin int
 	// Tools is the MCP tool groups the server exposes (CAPSA_TOOLS); empty: all of them, and memory is always on.
 	Tools []string
 	// Plugins is the list CAPSA_PLUGINS names; nil — the variable is unset — and the console's stored word
@@ -342,6 +346,9 @@ type Config struct {
 const (
 	maxInstructionsBytes = 16 << 10
 	minMaxResultBytes    = 1024
+	// defaultUnchangedMin is the window of CAPSA_MCP_UNCHANGED_MIN; maxUnchangedMin its bound: a day.
+	defaultUnchangedMin = 30
+	maxUnchangedMin     = 1440
 )
 
 // envFileName is the name of the env files no flag names: the working directory's and the default home's.
@@ -659,6 +666,7 @@ func defaultConfig() Config {
 		ConnectionPage:             defaultConnectionPage,
 		InstructionsFile:           strings.TrimSpace(os.Getenv("CAPSA_INSTRUCTIONS_FILE")),
 		MaxResultBytes:             mcp.DefaultMaxResultBytes,
+		MCPUnchangedMin:            defaultUnchangedMin,
 	}
 }
 
@@ -666,6 +674,9 @@ func defaultConfig() Config {
 func (c *Config) readMCP() error {
 	var err error
 	if c.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
+		return err
+	}
+	if c.MCPUnchangedMin, err = intEnv("CAPSA_MCP_UNCHANGED_MIN", defaultUnchangedMin); err != nil {
 		return err
 	}
 	if c.Tools, err = plugin.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
@@ -1445,6 +1456,9 @@ func (c *Config) validateMCP() error {
 	// Empty or zero is the default: a Config built by hand needs neither.
 	if c.MaxResultBytes != 0 && c.MaxResultBytes < minMaxResultBytes {
 		return fmt.Errorf("CAPSA_MCP_MAX_RESULT_BYTES must be at least %d, got %d", minMaxResultBytes, c.MaxResultBytes)
+	}
+	if c.MCPUnchangedMin < 0 || c.MCPUnchangedMin > maxUnchangedMin {
+		return fmt.Errorf("CAPSA_MCP_UNCHANGED_MIN must be from 0 to %d, got %d", maxUnchangedMin, c.MCPUnchangedMin)
 	}
 	if _, err := c.instructionsText(); err != nil {
 		return err
