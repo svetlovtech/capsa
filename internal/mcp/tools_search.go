@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -19,10 +20,13 @@ type (
 )
 
 type searchInput struct {
-	Query  string   `json:"query"`
-	Bundle string   `json:"bundle"`
-	Type   string   `json:"type"`
-	Tags   []string `json:"tags"`
+	Query string `json:"query"`
+	// Queries is several searches in one call, one to five: the choosing arguments apply to each, and the
+	// answer groups the hits by query. query and queries together is refused.
+	Queries []string `json:"queries"`
+	Bundle  string   `json:"bundle"`
+	Type    string   `json:"type"`
+	Tags    []string `json:"tags"`
 	// TagsMatch names how Tags keeps: all — every tag of the list; absent
 	// or any — one of them is enough.
 	TagsMatch         string `json:"tags_match"`
@@ -58,6 +62,8 @@ type searchInput struct {
 	// Fields projects each hit to the named keys; empty is the listing — the five keys of searchshape.DefaultKeys,
 	// and the hit's bundle where the search named none.
 	Fields []string `json:"fields"`
+	// Facets asks for the counts of the candidates by type and by the first folder of their path beside the hits.
+	Facets bool `json:"facets"`
 }
 
 func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in searchInput) (*gomcp.CallToolResult, searchOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
@@ -65,6 +71,19 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
 		return res, out, nil
+	}
+	if len(in.Queries) > 0 {
+		if in.Query != "" {
+			return invalid("memory_search", "query and queries: one of them, never both"), out, nil
+		}
+		res = s.searchGroups(ctx, tok, &in, &out)
+		if res != nil {
+			return res, out, nil
+		}
+		return nil, out, nil
+	}
+	if in.Query == "" {
+		return invalid("memory_search", "query or queries: one of them"), out, nil
 	}
 	q, res := searchQuery("memory_search", &in, searchLimit(in.Limit))
 	if res != nil {
@@ -79,6 +98,37 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
 	s.fitSearch(&out)
 	return nil, out, nil
+}
+
+// searchGroups answers several queries in one call: one search a query, the choosing arguments read once
+// and applied to each; the groups stand in the queries' order, the budget cuts the last hits of the last
+// groups first, and every query is a search of its own — its row in the query log, its count of a show.
+// The answer's own hits are empty: each group carries what one search's answer carries. A refusal comes
+// before any search is made.
+func (s *Server) searchGroups(ctx context.Context, tok *store.Token, in *searchInput, out *searchOutput) *gomcp.CallToolResult {
+	for _, text := range in.Queries {
+		if strings.TrimSpace(text) == "" {
+			return invalid("memory_search", "queries: a query is nothing but space")
+		}
+	}
+	one := *in
+	one.Query, one.Queries = in.Queries[0], nil
+	q, res := searchQuery("memory_search", &one, searchLimit(in.Limit))
+	if res != nil {
+		return res
+	}
+	out.Hits = []hitView{}
+	out.Groups = make([]searchshape.Group, 0, len(in.Queries))
+	for _, text := range in.Queries {
+		q.Text = text
+		r, err := s.svc.Search(ctx, tok, q)
+		if err != nil {
+			return fail("memory_search", err)
+		}
+		out.Groups = append(out.Groups, searchshape.GroupOf(text, shapedSearch(r, in.Fields, in.Bundle)))
+	}
+	s.fitGroups(out)
+	return nil
 }
 
 // searchQuery is the search's choosing arguments as the service reads them — every bound asked again,
@@ -111,7 +161,7 @@ func searchQuery(tool string, in *searchInput, limit int) (*service.Query, *gomc
 		IncludeNotCurrent: in.IncludeDeprecated, Limit: limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
 		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
 		ExcludePathPrefixes: in.ExcludePathPrefixes, Source: sourceOf(in.Source), GeneratedAfter: generatedAfter, GeneratedBefore: generatedBefore,
-		Where: in.Where,
+		Where: in.Where, Facets: in.Facets,
 	}, nil
 }
 
@@ -160,65 +210,79 @@ func createdRange(tool string, after, before, updatedAfter, updatedBefore *strin
 	return from, to, updFrom, updTo, nil
 }
 
-// fitSearch brings a search answer within the byte budget: first every chunk text is shortened,
-// all to the same number of bytes, so every hit stays with its path and score; then hits go from
-// the end, counted in hits_dropped. A shortened text ends with a marker saying how many bytes
-// were left out, so a cut is never read for the end of a chunk. A listing over the budget loses its
-// snippets' length first — clipped, all to one cap of characters, never under one —; its hits go from
-// the end when the listing alone is over it.
+// fitSearch brings a one-query answer within the byte budget: its hits are fitted as one list (fitHitLists)
+// inside the answer, and hits_dropped counts what went.
 func (s *Server) fitSearch(out *searchOutput) {
 	if s.fits(out) {
 		return
 	}
 	out.Truncated = true
-	if carriesText(out.Hits) {
+	whole := *out
+	out.Hits = s.fitHitLists(out.Hits, func(hits []hitView) any {
+		c := whole
+		c.Hits = hits
+		return &c
+	})
+	out.HitsDropped = len(whole.Hits) - len(out.Hits)
+}
+
+// fitHitLists fits a search's hits under the byte budget: build makes the answer around the hits it is
+// given — the one answer of a search, or the groups of several — and is asked whether it fits. First
+// every chunk text is shortened, all to the same number of bytes, so every hit stays with its path and
+// score; then the snippets of a listing are clipped, all to one cap of characters, never under one; then
+// hits go from the end. A shortened text ends with a marker saying how many bytes were left out, so a
+// cut is never read for the end of a chunk.
+func (s *Server) fitHitLists(hits []hitView, build func([]hitView) any) []hitView {
+	fits := func(hits []hitView) bool { return s.fits(build(hits)) }
+	if fits(hits) {
+		return hits
+	}
+	if carriesText(hits) {
 		longest := 0
-		for i := range out.Hits {
-			longest = max(longest, len(out.Hits[i].Text))
+		for i := range hits {
+			longest = max(longest, len(hits[i].Text))
 		}
-		shortened := func(n int) *searchOutput {
-			c := *out
-			c.Hits = append([]hitView(nil), out.Hits...)
-			for i := range c.Hits {
-				if left := len(c.Hits[i].Text) - n; left > 0 {
-					c.Hits[i].Text = cutMarker(left)
+		shortened := func(n int) []hitView {
+			c := append([]hitView(nil), hits...)
+			for i := range c {
+				if left := len(c[i].Text) - n; left > 0 {
+					c[i].Text = cutMarker(left)
 				}
 			}
-			return &c
+			return c
 		}
 		// The longest cap that fits: the answer only grows with it.
 		lo, hi := 0, longest
 		for lo < hi {
 			mid := (lo + hi + 1) / 2
-			if s.fits(shortened(mid)) {
+			if fits(shortened(mid)) {
 				lo = mid
 			} else {
 				hi = mid - 1
 			}
 		}
-		*out = *shortened(lo)
-		if s.fits(out) {
-			return
+		hits = shortened(lo)
+		if fits(hits) {
+			return hits
 		}
 	}
 	// A listing over the budget loses its snippets' length before its hits: every snippet longer than one cap
 	// in characters is clipped to it, all to the same cap — the longest that fits, so a hit that has room
 	// keeps its two hundred — and a clipped snippet ends with an ellipsis, as a cut one does. The cap is never
 	// under one character: a hit keeps its key.
-	if carriesSnippet(out.Hits) {
+	if carriesSnippet(hits) {
 		longest := 0
-		for i := range out.Hits {
-			longest = max(longest, utf8.RuneCountInString(out.Hits[i].Snippet))
+		for i := range hits {
+			longest = max(longest, utf8.RuneCountInString(hits[i].Snippet))
 		}
-		shortened := func(n int) *searchOutput {
-			c := *out
-			c.Hits = append([]hitView(nil), out.Hits...)
-			for i := range c.Hits {
-				if utf8.RuneCountInString(c.Hits[i].Snippet) > n {
-					c.Hits[i].Snippet = service.ClipSnippet(c.Hits[i].Snippet, n)
+		shortened := func(n int) []hitView {
+			c := append([]hitView(nil), hits...)
+			for i := range c {
+				if utf8.RuneCountInString(c[i].Snippet) > n {
+					c[i].Snippet = service.ClipSnippet(c[i].Snippet, n)
 				}
 			}
-			return &c
+			return c
 		}
 		// The longest cap that fits, read from the largest down to one: a clip's size does not grow with its
 		// cap — a cut text ends in an ellipsis of three bytes and a whole one does not — so a search by halves
@@ -226,23 +290,62 @@ func (s *Server) fitSearch(out *searchOutput) {
 		// candidates, and the first that fits ends the search.
 		capThatFits := 1
 		for n := longest; n >= 1; n-- {
-			if s.fits(shortened(n)) {
+			if fits(shortened(n)) {
 				capThatFits = n
 				break
 			}
 		}
-		*out = *shortened(capThatFits)
-		if s.fits(out) {
-			return
+		hits = shortened(capThatFits)
+		if fits(hits) {
+			return hits
 		}
 	}
-	kept := fitRows(s, out.Hits, func(rows []hitView) any {
+	return fitRows(s, hits, build)
+}
+
+// fitGroups brings an answer of several queries within one byte budget: every group's hits are fitted as
+// one list, in the groups' order, so the last hits of the last groups go first and no group loses a hit
+// while one behind it keeps one. Each group's own truncated and hits_dropped say what went of it.
+func (s *Server) fitGroups(out *searchOutput) {
+	if s.fits(out) {
+		return
+	}
+	out.Truncated = true
+	whole := make([][]hitView, len(out.Groups))
+	flat := []hitView{}
+	for g := range out.Groups {
+		whole[g] = out.Groups[g].Hits
+		flat = append(flat, out.Groups[g].Hits...)
+	}
+	// settle hands the hits back to the groups — each a prefix of its own, as long as what is left allows —
+	// and says of each what went: the count of its dropped hits, and whether it was cut at all. It runs inside
+	// the build the budget measures, so what it writes is within the budget too.
+	settle := func(groups []searchshape.Group, hits []hitView) []searchshape.Group {
+		for g := range groups {
+			n := min(len(hits), len(whole[g]))
+			groups[g].Hits, hits = hits[:n], hits[n:]
+			groups[g].HitsDropped = len(whole[g]) - n
+			groups[g].Truncated = groups[g].HitsDropped > 0 || shortenedHits(whole[g], groups[g].Hits)
+		}
+		return groups
+	}
+	kept := s.fitHitLists(flat, func(hits []hitView) any {
 		c := *out
-		c.Hits = rows
+		c.Groups = settle(append([]searchshape.Group(nil), out.Groups...), hits)
 		return &c
 	})
-	out.HitsDropped = len(out.Hits) - len(kept)
-	out.Hits = kept
+	settle(out.Groups, kept)
+}
+
+// shortenedHits says whether the hits a group kept were cut shorter than they came: a text or a snippet
+// of one differs from the original.
+func shortenedHits(whole, kept []hitView) bool {
+	for i := range kept {
+		if kept[i].Text != whole[i].Text || kept[i].Snippet != whole[i].Snippet {
+			return true
+		}
+	}
+	return false
 }
 
 // carriesSnippet says whether the answer's hits carry a snippet: a projection

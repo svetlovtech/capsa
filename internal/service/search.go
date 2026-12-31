@@ -111,6 +111,10 @@ type Query struct {
 	// Where keeps the concepts whose frontmatter carries every named key with the value as its scalar
 	// text; nil is no filter.
 	Where map[string]string `json:"where,omitempty"`
+	// Facets asks for the counts of the candidates by type and by the first folder of their path beside the
+	// hits — the first FacetsCandidates of the order, after the filters. The pool a search reads is then at
+	// least that wide.
+	Facets bool `json:"facets,omitempty"`
 	// Unlogged leaves the query log alone and counts no show: a search the server made on its own is not
 	// one an agent asked for, and a search asked with inspect=true over the HTTP API is a look, not a use.
 	// No tool sets it.
@@ -182,6 +186,8 @@ type Result struct {
 	// QueryRunes is the query's length in characters when it was over MaxQueryRunes and was cut to
 	// its first MaxQueryRunes before both legs were asked; absent when the query was searched whole.
 	QueryRunes int `json:"query_runes,omitempty"`
+	// Facets are the candidates counted by type and by folder, when the query asked for them; nil otherwise.
+	Facets *Facets `json:"facets,omitempty"`
 }
 
 // hitKey is a chunk of a search's state: its base, its concept and its place in the concept. A concept's id is
@@ -350,10 +356,17 @@ func (s *search) Search(ctx context.Context, tok *store.Token, q *Query) (*Resul
 	// word answer is judged (wordDoubt).
 	st.threshold = s.baseThreshold(ctx, filter.BundleID)
 	st.keepStale(filter.Stale, start)
+	// The facets count the order as the legs fused it, after the filters and before a reranker and the cut
+	// to the limit choose from it.
+	var facets *Facets
+	if q.Facets {
+		facets = facetsOf(st.hits)
+	}
 	s.rerankStage(ctx, text, &st, q, limit)
 	st.order(text, limit)
 	st.nearestOnly()
 	res := s.hitsView(&st, start)
+	res.Facets = facets
 	if err := s.listing(ctx, &st, res, text); err != nil {
 		return nil, err
 	}

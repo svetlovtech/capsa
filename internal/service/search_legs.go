@@ -336,7 +336,15 @@ func (s *search) candidateWidth(mode string, q *Query, limit int) int {
 		limit = s.maxLimit
 	}
 	if !s.rerankWanted(mode, q) {
-		return max(limit*4, s.rerankCandidates)
+		return max(limit*4, s.rerankCandidates, facetsWidth(q))
 	}
-	return max(limit*4, 5*s.rerankCandidates)
+	return max(limit*4, 5*s.rerankCandidates, facetsWidth(q))
+}
+
+// facetsWidth is the least pool a search asked for its facets reads: the candidates they are counted over.
+func facetsWidth(q *Query) int {
+	if q.Facets {
+		return FacetsCandidates
+	}
+	return 0
 }

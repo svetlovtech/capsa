@@ -42,7 +42,9 @@ const (
 const searchSchema = `{
   "type": "object",
   "properties": {
-    "query": {"type": "string", "minLength": 1, "description": "Any language; longer than 8192 characters is searched as its first 8192"},
+    "query": {"type": "string", "minLength": 1, "description": "Any language; longer than 8192 characters is searched as its first 8192. One query, or queries for several in one call"},
+    "queries": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 5, "description": "Several queries in one call, 1 to 5: the other arguments apply to each, and groups answers one a query, in their order, within one byte budget — the last hits of the last groups go first. Never with query"},
+    "facets": {"type": "boolean", "description": "Also answer facets: the candidates counted by type and by the first folder of the path, over the first 200 of the order after the filters — where the answer lives before a second call"},
     "bundle": {"type": "string", "description": "` + descBundleOptional + `"},
     "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
@@ -63,7 +65,6 @@ const searchSchema = `{
     "where": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}, "maxProperties": 16, "description": "Only concepts whose frontmatter carries every key with this scalar value, e.g. {\"status\": \"active\"}; a non-scalar value never matches"},
     "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version", "snippet", "links", "tags", "updated"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of each hit; absent: path, title, heading, score, snippet, and bundle when none is given. text: the passage; path and score: the search-then-get pattern"}
   },
-  "required": ["query"],
   "additionalProperties": false
 }`
 
@@ -101,7 +102,12 @@ func contextSchema() json.RawMessage {
 	}
 	delete(search.Properties, "limit")
 	delete(search.Properties, "fields")
+	// The listing's own two: facets and several queries in one call are memory_search's, not the pack's.
+	delete(search.Properties, "facets")
+	delete(search.Properties, "queries")
 	maps.Copy(search.Properties, packProperties)
+	// The pack takes one query: memory_search's schema leaves query to the handler, which reads queries too.
+	search.Required = []string{"query"}
 	raw, err := json.Marshal(struct {
 		Type                 string                     `json:"type"`
 		Properties           map[string]json.RawMessage `json:"properties"`
