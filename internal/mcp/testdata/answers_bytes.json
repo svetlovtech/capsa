@@ -4,14 +4,14 @@
     {"tool": "memory_search", "call": "{\"bundle\":\"ops\",\"query\":\"alpha\"}", "bytes": 1180},
     {"tool": "memory_context", "call": "{\"bundle\":\"ops\",\"query\":\"rollback\"}", "bytes": 3680},
     {"tool": "memory_read", "call": "{\"bundle\":\"ops\",\"paths\":[\"runbooks/restore\",\"notes/b\"],\"query\":\"backup\"}", "bytes": 1101},
-    {"tool": "memory_get", "call": "{\"bundle\":\"ops\",\"path\":\"runbooks/restore\"}", "bytes": 520},
+    {"tool": "memory_get", "call": "{\"bundle\":\"ops\",\"path\":\"runbooks/restore\"}", "bytes": 519},
     {"tool": "memory_get", "call": "{\"bundle\":\"ops\",\"paths\":[\"notes/a\",\"notes/b\",\"notes/c\",\"notes/old\",\"notes/restore-old\"]}", "bytes": 8789},
     {"tool": "memory_links", "call": "{\"bundle\":\"ops\",\"path\":\"notes/a\"}", "bytes": 147},
     {"tool": "memory_store", "call": "{\"bundle\":\"ops\",\"path\":\"notes/new\",\"content\":\"---\\ntype: Note\\ntitle: New\\n---\\n# New\\n\\nA new note.\\n\"}", "bytes": 455},
     {"tool": "memory_edit", "call": "{\"bundle\":\"ops\",\"path\":\"notes/new\",\"section\":\"New\",\"content\":\"A new note, edited.\"}", "bytes": 77},
     {"tool": "memory_attach", "call": "{\"bundle\":\"ops\",\"url\":\"<stand>/harbour.txt\"}", "bytes": 199},
-    {"tool": "memory_attach", "call": "{\"bundle\":\"ops\",\"path\":\"harbour/notes.txt\",\"content_base64\":\"VGhlIGhhcmJvdXIgbGlnaHRzIGFyZSBvbiBmcm9tIHRoZSBmaXJzdCBvZiBOb3ZlbWJlci4KClRoZSBmZXJyeSBsZWF2ZXMgYXQgc2l4Lgo=\",\"mime_type\":\"text/plain\",\"title\":\"The notes\"}", "bytes": 624},
-    {"tool": "memory_file", "call": "{\"bundle\":\"ops\",\"path\":\"harbour/notes\"}", "bytes": 841},
+    {"tool": "memory_attach", "call": "{\"bundle\":\"ops\",\"path\":\"harbour/notes.txt\",\"content_base64\":\"VGhlIGhhcmJvdXIgbGlnaHRzIGFyZSBvbiBmcm9tIHRoZSBmaXJzdCBvZiBOb3ZlbWJlci4KClRoZSBmZXJyeSBsZWF2ZXMgYXQgc2l4Lgo=\",\"mime_type\":\"text/plain\",\"title\":\"The notes\"}", "bytes": 630},
+    {"tool": "memory_file", "call": "{\"bundle\":\"ops\",\"path\":\"harbour/notes\"}", "bytes": 847},
     {"tool": "memory_deprecate", "call": "{\"bundle\":\"ops\",\"path\":\"notes/old\",\"superseded_by\":\"runbooks/restore\"}", "bytes": 123},
     {"tool": "memory_move", "call": "{\"bundle\":\"ops\",\"path\":\"notes/new\",\"to\":\"notes/moved\"}", "bytes": 79},
     {"tool": "memory_merge", "call": "{\"bundle\":\"ops\",\"keep\":\"runbooks/restore\",\"drop\":\"notes/restore-old\"}", "bytes": 121},
@@ -21,11 +21,12 @@
     {"tool": "task_create", "call": "{\"bundle\":\"ops\",\"title\":\"Write the changelog\",\"body\":\"1. List the changes\\n\"}", "bytes": 109},
     {"tool": "task_list", "call": "{\"bundle\":\"ops\"}", "bytes": 252},
     {"tool": "task_claim", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\"}", "bytes": 413},
-    {"tool": "task_note", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\",\"text\":\"Halfway.\"}", "bytes": 144},
+    {"tool": "task_note", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\",\"text\":\"Halfway.\"}", "bytes": 145},
     {"tool": "task_update", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\",\"action\":\"complete\"}", "bytes": 79},
     {"tool": "memory_map", "call": "{\"bundle\":\"ops\"}", "bytes": 373},
     {"tool": "memory_start", "call": "{\"queue\":true,\"health\":true}", "bytes": 710},
-    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2072},
-    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4079}
+    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2073},
+    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4080},
+    {"tool": "memory_digest", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 3834}
   ]
 }
