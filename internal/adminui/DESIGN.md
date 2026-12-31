@@ -1081,6 +1081,37 @@ stamp: a chart's days are a scale (`dayKey`, the server's UTC days), and Board's
 - A token's name already taken is a 409 in the form with its reason.
 - A task opened from the board finds its row in the catalogue.
 
+## The audit of 2027-01
+
+The walk of 2026-12-31, the first half: the nine screens of the rail, each at
+1440 and at 800 in the light theme, on a server of the walk's own — the branch's
+binary, the pinned image in a container, `testdata/smoke` as `smoke`, one
+administrator, no embeddings provider; Chrome over Playwright, a shot at once
+after the route changed and one 1.5 s later. **Not walked yet:** the views
+behind the switchers (Replay, Pulse, Journal, Tokens, Users, Plugins, the base
+at a glance, the reader, the lint, the files, the eval, the graph), the error
+and the partial states, the keyboard's way (Tab, Escape, the palette), the dark
+theme at 800. Their rows come with the second half. A row is closed by the
+commit that fixes it and by its issue when it is left for the owner's choice.
+
+**Held, and kept:** one `<dialog>` behind the fifteen named dialogs
+(`ui.jsx`); one focus ring (`:focus-visible`); every table in its `table-wrap`
+with a `thead`; one `h1` a screen; no button and no link without a name; no
+text under 11px; no sideways scroll at 800; the tokens — 309 `var(--)` in
+`styles.css`, twelve raw colours, all in the sky of the Replay.
+
+| # | rank | the screen | what was seen | where |
+|---|---|---|---|---|
+| 1 | slowed | the login → Today | the address keeps `#/login` under Today: a sign-in re-reads `/me` and the shell draws, and the route is not replaced | `app.jsx` (`onSignedIn={check}`), `login.jsx` |
+| 2 | slowed | State, the rail | the version three times on one screen: the lede, the first figure at 24px over three lines, the rail's footer — and the footer breaks inside the number (`4b28fd2ff541` on its own line at 1440 and at 800); a pseudo-version says nothing a person reads where «the latest» does | `state.jsx`, `shell.jsx` (`.rail-foot`) |
+| 3 | slowed | Activity, the feed | while the feed loads, its filter line says «The newest **0 of 0** changes read» over «Loading the change feed…» — a count that reads as empty | `logs.jsx` |
+| 4 | slowed | Search | the lede promises «Compare word and vector results side by side» while Vector is refused («no embeddings provider»); the choice is a checked box styled as a button beside a disabled one — two controls for one choice; the primary «Search» stands washed out before a query | `search.jsx` |
+| 5 | slowed | API | 135 routes on one page — 137 KB of text and 139 buttons, sixteen groups down one scroll, no contents and no anchor; a field a line | `api.jsx` |
+| 6 | slowed | Activity, the figures | at 800 the timeline's last label (`12-31`) is cut by the panel's edge; «SEARCHES EMPTY» and «LATENCY, P50» answer «—» and then a sentence says it again | `logs.jsx`, the timeline |
+| 7 | polish | every screen | the loading copy in two voices: «Reading the boards / searches / near edges / hygiene / graph…» and «Loading the figures / change feed / query log / audit rows…» — forty `Loading` against six «Reading»; this page says «Reading …» | the screens |
+| 8 | polish | Today | the dark band is the one dark surface of the light theme, and its «0 of 3» with a bar at 0 % is said again by the card under it («0 / 3 indexed»); State's lede leaves «now.» alone on its second line | `home.jsx`, `state.jsx` |
+| 9 | polish | State | the figures are sentences in the mono — «words only», «as written» — beside counts («1», «3»): one row, two kinds of figure | `state.jsx` |
+
 ## How it is built
 
 The sources are under `ui/`: `main.jsx` (the entry), `api.js` (every request to the
