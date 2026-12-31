@@ -160,14 +160,11 @@ func TestReorderTask(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A reorder's renumber is under the lease rule of its caller, as the rank's
-// own write is: in a column where another token's lease holds a task, the
-// reorder renumbers the rest — the caller's own leased task among them — the
-// count leaves that task out, and its rank and its version stand.
-func TestReorderRenumberLeavesAnotherTokensLeasedTaskAlone(t *testing.T) {
-	f := newServiceFixture(t)
-	writer := token(t, f.svc, store.ScopeWrite)
-	claimer := token(t, f.svc, store.ScopeWrite)
+// inProgressColumn is three tasks of the fixture's bundle, all in progress
+// under a live lease and in the board's order: Alpha and Delta are the
+// writer's, and between them Bravo the claimer's.
+func inProgressColumn(t *testing.T, f serviceFixture, writer, claimer *store.Token) [3]string {
+	t.Helper()
 	ctx := t.Context()
 	var p [3]string
 	for i, title := range []string{"Alpha", "Bravo", "Delta"} {
@@ -175,43 +172,90 @@ func TestReorderRenumberLeavesAnotherTokensLeasedTaskAlone(t *testing.T) {
 		require.NoError(t, err)
 		p[i] = v.Path
 	}
-	// All three in progress, in the board's order: Alpha is the writer's,
-	// Bravo the claimer's, Delta the writer's again.
-	claim := func(tok *store.Token) string {
-		got, err := f.svc.ClaimNextTask(ctx, tok, f.slug, "", "w")
+	for i, h := range []struct {
+		tok    *store.Token
+		holder string
+	}{{writer, "writer-h"}, {claimer, "claimer-h"}, {writer, "writer-h"}} {
+		got, err := f.svc.ClaimNextTask(ctx, h.tok, f.slug, "", h.holder)
 		require.NoError(t, err)
 		require.NotNil(t, got, "a task is ready")
-		return got.Path
+		require.Equal(t, p[i], got.Path, "the board's order")
 	}
-	require.Equal(t, p[0], claim(writer))
-	require.Equal(t, p[1], claim(claimer))
-	require.Equal(t, p[2], claim(writer))
+	return p
+}
 
-	// Neighbours with no integer between them: the holder alone sets Bravo's.
-	for _, m := range []struct {
-		path string
-		rank int64
-		tok  *store.Token
-	}{{p[0], 10, writer}, {p[1], 11, claimer}, {p[2], 12, writer}} {
-		_, err := f.svc.ReorderTask(ctx, m.tok, f.slug, m.path, ReorderInput{Rank: new(m.rank)})
+// setColumnRanks sets the three ranks as the board would, Bravo's by its
+// holder alone.
+func setColumnRanks(t *testing.T, f serviceFixture, writer, claimer *store.Token, p [3]string, ranks [3]int64) {
+	t.Helper()
+	for i, path := range p {
+		tok := writer
+		if i == 1 {
+			tok = claimer
+		}
+		_, err := f.svc.ReorderTask(t.Context(), tok, f.slug, path, ReorderInput{Rank: &ranks[i]})
 		require.NoError(t, err)
 	}
-	rank := func(path string) int64 { return *storedConcept(t, f, f.slug, path).Rank }
-	bravo := storedConcept(t, f, f.slug, p[1])
+}
 
+// columnRanks are the three ranks as stored.
+func columnRanks(t *testing.T, f serviceFixture, p [3]string) []int64 {
+	t.Helper()
+	out := make([]int64, len(p))
+	for i, path := range p {
+		out[i] = *storedConcept(t, f, f.slug, path).Rank
+	}
+	return out
+}
+
+// A reorder's renumber is under the lease rule of its caller, as the rank's
+// own write is. A task of the column that another token's lease holds and
+// whose rank would change refuses the reorder: nothing is written — no rank,
+// no row — and the refusal is the one the rank's own write answers, naming
+// the task and the holder. Once the lease is gone the same reorder lands.
+func TestReorderRenumberIsRefusedUnderAnotherTokensLease(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	claimer := token(t, f.svc, store.ScopeWrite)
+	ctx := t.Context()
+	p := inProgressColumn(t, f, writer, claimer)
+	// Neighbours with no integer between them: the reorder has to renumber
+	// the column.
+	setColumnRanks(t, f, writer, claimer, p, [3]int64{10, 11, 12})
+	rows := len(auditEntries(t, f.repo))
+
+	_, err := f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Before: &p[2]})
+	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	assert.Contains(t, err.Error(), p[1]+" is held by claimer-h until")
+	assert.Equal(t, []int64{10, 11, 12}, columnRanks(t, f, p), "no rank is written")
+	assert.Len(t, auditEntries(t, f.repo), rows, "and no row")
+
+	// The claim ends: Bravo is back in the open column, and Alpha goes before
+	// Delta with a rank to spare.
+	_, err = f.svc.ReleaseTask(ctx, claimer, f.slug, p[1])
+	require.NoError(t, err)
 	res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Before: &p[2]})
 	require.NoError(t, err)
-	assert.Equal(t, 2, res.Renumbered, "Alpha and Delta were renumbered; Bravo, held by another token, was not")
-	assert.Equal(t, []int64{25_000, 11, 30_000}, []int64{rank(p[0]), rank(p[1]), rank(p[2])})
-	after := storedConcept(t, f, f.slug, p[1])
-	assert.Equal(t, bravo.Version, after.Version, "no version is written")
+	assert.Equal(t, ReorderResult{Rank: 11}, *res)
+	assert.Equal(t, []int64{11, 11, 12}, columnRanks(t, f, p))
+}
 
-	row := mustAudit(t, f.repo, store.ActionTaskReorder, p[0])
-	var detail struct {
-		Renumbered int `json:"renumbered"`
-	}
-	require.NoError(t, json.Unmarshal(row.Detail, &detail))
-	assert.EqualValues(t, 2, detail.Renumbered, "the row carries the count")
+// A task of the column that another token's lease holds and that already
+// stands at the rank the spread gives it is not written: it refuses nothing,
+// and the column is renumbered around it.
+func TestReorderRenumberWritesNoRankThatStands(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	claimer := token(t, f.svc, store.ScopeWrite)
+	p := inProgressColumn(t, f, writer, claimer)
+	// Alpha and Bravo stand where the spread would put them; Alpha goes before
+	// Delta, which is one rank away from Bravo.
+	setColumnRanks(t, f, writer, claimer, p, [3]int64{10_000, 20_000, 20_001})
+
+	res, err := f.svc.ReorderTask(t.Context(), writer, f.slug, p[0], ReorderInput{Before: &p[2]})
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Renumbered, "Delta alone took a new rank")
+	assert.Equal(t, []int64{25_000, 20_000, 30_000}, columnRanks(t, f, p))
 }
 
 // The rank travels as x-capsa-rank — on every task, also one whose rank is

@@ -1745,13 +1745,16 @@ before the rank existed and never overwrites one that stands. `SetTaskRank`
 is the rank alone under the lease rule of a put, with the audit row
 `task.reorder` written last. `RenumberTaskRanks` is one transaction of
 guarded statements, one a task, as the calling token: each checked against
-the rank that was read and under the lease rule of a put, so a task another
-token's lease holds, ran out or not, keeps its rank and is not counted.
+the rank that was read and under the lease rule of a put. A move onto a
+task another token's lease holds, ran out or not, lands on nothing and
+refuses the renumber whole — nothing of it stands, the moves before that
+one included — with `ErrLeaseHeld` naming the holder, the end and the
+task.
 
 | Error | When |
 | --- | --- |
 | `ErrBadClaimant` | An identifier of the claim is outside its grammar. Refused before anything is sent. |
-| `ErrLeaseHeld` (`*LeaseHeldError`: the holder and the end) | A reorder or a note under a lease of another token, ran out or not. |
+| `ErrLeaseHeld` (`*LeaseHeldError`: the holder and the end; the task too, of a renumber) | A reorder, a renumber or a note under a lease of another token, ran out or not. |
 | `ErrNotFound` | A reorder or a note where no task of the bundle stands at the path; a handoff on a task that is not there. |
 | `ErrInvalidTaskNote` | A note's text is empty after trimming or longer than `MaxTaskNoteText` characters; a handoff on a creation, on a concept of another type, or on a write without its audit row or its token's id. |
 

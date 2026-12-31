@@ -21,7 +21,7 @@ type ReorderInput struct {
 }
 
 // ReorderResult is a reorder's answer: the rank the task has now, and how many tasks of its column were renumbered to
-// make room — a task another token's lease holds keeps its rank and is not one.
+// make room — one already at the rank the spread gives it is not written, and is not one.
 type ReorderResult struct {
 	Rank       int64 `json:"rank"`
 	Renumbered int   `json:"renumbered"`
@@ -38,10 +38,11 @@ const rankStep = 10_000
 // is renumbered by rankStep in its own order first, in the same call: no
 // row of the feed for a renumbered task, and the reorder's own row carries
 // the count. The renumber is under the lease rule as the rank's own write
-// is: a task another token's lease holds is not renumbered, and the count
-// leaves it out. The reorder is one guarded set of the property under the
-// lease rule: another token's lease refuses it with ErrLeaseHeld. No
-// version, no content.
+// is: a task of the column that another token's lease holds and whose rank
+// would change refuses the reorder — and the renumber — with ErrLeaseHeld,
+// naming the task and the holder, and nothing is written. The reorder
+// itself is one guarded set of the property under the lease rule: another
+// token's lease refuses it with ErrLeaseHeld. No version, no content.
 func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conceptPath string, in ReorderInput) (*ReorderResult, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
@@ -128,13 +129,24 @@ func rankBetween(prev, next *int64) (target int64, ok bool) {
 
 // renumberColumn spreads a column by rankStep in its own order, as the token
 // and under the lease rule of a put: a task another token's lease holds
-// keeps its rank. It returns how many ranks it changed.
+// refuses the renumber whole — nothing is written — and the refusal is the
+// one the rank's own write answers, naming the task and the holder. A task
+// already at the rank the spread gives it is not written, so it refuses
+// nothing. It returns how many ranks it changed.
 func (s *Service) renumberColumn(ctx context.Context, repo store.Tasks, tok *store.Token, col []store.TypedConcept) (int, error) {
-	moves := make([]store.TaskRank, len(col))
+	moves := make([]store.TaskRank, 0, len(col))
 	for j := range col {
-		moves[j] = store.TaskRank{ID: col[j].ID, Path: col[j].Path, Was: col[j].Rank, Becomes: int64(j+1) * rankStep}
+		becomes := int64(j+1) * rankStep
+		if col[j].Rank != nil && *col[j].Rank == becomes {
+			continue
+		}
+		moves = append(moves, store.TaskRank{ID: col[j].ID, Path: col[j].Path, Was: col[j].Rank, Becomes: becomes})
 	}
 	n, err := repo.RenumberTaskRanks(ctx, tok.ID, moves)
+	if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
+		return 0, fmt.Errorf("%w: %s is held by %s until %s; the column is not renumbered while the lease stands, and the reorder is asked again once it is gone",
+			store.ErrLeaseHeld, held.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
+	}
 	return n, wrap("renumber the column", err)
 }
 

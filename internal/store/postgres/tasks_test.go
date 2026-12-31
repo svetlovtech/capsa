@@ -386,7 +386,7 @@ func TestTaskRankIsTheBoardsOrder(t *testing.T) {
 	assert.Equal(t, int64(500), *rankOfTheTask(t, r))
 
 	// A renumber is guarded by the rank that was read, and by the lease rule of a put: tok2 holds the task, so the
-	// holder calls. Another token's move is TestRenumberLeavesALeasedTaskAlone's.
+	// holder calls. Another token's renumber is TestRenumberIsRefusedWholeUnderAnotherTokensLease's.
 	written, err := r.RenumberTaskRanks(ctx, "tok2", []store.TaskRank{
 		{ID: task.ID, Path: "a", Was: new(int64(999)), Becomes: 20},
 		{ID: task.ID, Path: "a", Was: new(int64(500)), Becomes: 10},
