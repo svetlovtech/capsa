@@ -39,6 +39,7 @@ type Store interface {
 	Plugins
 	Review
 	EvalCases
+	Acronyms
 }
 
 // AuditLog is the audit log and the change feed read from it: a write's row, the head, the pages. Its types: types.go (AuditEntry, Change).
