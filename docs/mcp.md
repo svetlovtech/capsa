@@ -108,25 +108,27 @@ joined the instructions and `memory_get`'s description took an example of its tw
 in every set that lists the tool, and the instructions 109 bytes more to a token with the task tools and the
 store, 110 to one without the task tools and 112 to one that cannot store; then every tool took a `title`,
 a few words for the clients that show one (Code Mode's catalog searches weigh p90 27.6 KB, 2026-12-30):
-547 bytes more on `all` and 142 on `core`, within every ceiling:
+547 bytes more on `all` and 142 on `core`; then `memory_get`'s description named `path` beside
+`offset=next_offset` — a cut entry of a batch is asked again with `path`, for a list takes no `offset`
+of its own — 5 bytes more in every set that lists the tool, within every ceiling:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 31 345 | 31 345 |
-| `all` | `write` | 22 | 54 192 | 54 192 |
-| `all` | `all` | 22 | 54 192 | 54 192 |
-| `memory` | `read` | 8 | 22 984 | 22 984 |
-| `memory` | `write` | 15 | 38 360 | 38 360 |
-| `memory` | `all` | 15 | 38 360 | 38 360 |
-| `memory+lint` | `read` | 10 | 29 154 | 29 154 |
-| `memory+lint` | `write` | 17 | 44 530 | 44 530 |
-| `memory+lint` | `all` | 17 | 44 530 | 44 530 |
-| `memory+tasks` | `read` | 9 | 25 175 | 25 175 |
-| `memory+tasks` | `write` | 20 | 48 022 | 48 022 |
-| `memory+tasks` | `all` | 20 | 48 022 | 48 022 |
-| `core` | `read` | 4 | 12 552 | 12 552 |
-| `core` | `write` | 6 | 19 462 | 19 462 |
-| `core` | `all` | 6 | 19 462 | 19 462 |
+| `all` | `read` | 11 | 31 350 | 31 350 |
+| `all` | `write` | 22 | 54 197 | 54 197 |
+| `all` | `all` | 22 | 54 197 | 54 197 |
+| `memory` | `read` | 8 | 22 989 | 22 989 |
+| `memory` | `write` | 15 | 38 365 | 38 365 |
+| `memory` | `all` | 15 | 38 365 | 38 365 |
+| `memory+lint` | `read` | 10 | 29 159 | 29 159 |
+| `memory+lint` | `write` | 17 | 44 535 | 44 535 |
+| `memory+lint` | `all` | 17 | 44 535 | 44 535 |
+| `memory+tasks` | `read` | 9 | 25 180 | 25 180 |
+| `memory+tasks` | `write` | 20 | 48 027 | 48 027 |
+| `memory+tasks` | `all` | 20 | 48 027 | 48 027 |
+| `core` | `read` | 4 | 12 557 | 12 557 |
+| `core` | `write` | 6 | 19 467 | 19 467 |
+| `core` | `all` | 6 | 19 467 | 19 467 |
 | — | `instructions` | — | 2 391 |
 | — | `instructions, eight rules` | — | 1 879 |
 | — | `instructions, seven rules` | — | 1 388 |
