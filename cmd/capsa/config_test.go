@@ -32,6 +32,7 @@ const (
 	envRerankAPIKey     = "CAPSA_RERANK_API_KEY"
 	envAdminPassword    = "CAPSA_ADMIN_PASSWORD"
 	envInstructionsFile = "CAPSA_INSTRUCTIONS_FILE"
+	envWarmQueriesFile  = "CAPSA_WARM_QUERIES_FILE"
 	envTools            = "CAPSA_TOOLS"
 	envPlugins          = "CAPSA_PLUGINS"
 	msgUnknownCommand   = `unknown command "extra"`
@@ -54,6 +55,8 @@ func configured(t *testing.T) markers {
 		adminPassword: "MARKER-admin password"}
 	instructions := filepath.Join(t.TempDir(), "instructions.md")
 	require.NoError(t, os.WriteFile(instructions, []byte("Pick a tool before you guess.\n"), 0o600))
+	warm := filepath.Join(t.TempDir(), "warm.txt")
+	require.NoError(t, os.WriteFile(warm, []byte("# the frequent questions\nhow is a token scoped\n"), 0o600))
 	for k, v := range map[string]string{
 		envDatabaseURL:                       "postgres://u:" + m.urlPassword + "@127.0.0.1:5440/db",
 		"CAPSA_ADMIN_LOGIN":                  "ops-root",
@@ -81,6 +84,7 @@ func configured(t *testing.T) markers {
 		"CAPSA_RERANK_CANDIDATES":            "5",
 		"CAPSA_RERANK_MIN_SCORE":             "0.85",
 		envInstructionsFile:                  instructions,
+		envWarmQueriesFile:                   warm,
 		"CAPSA_MCP_MAX_RESULT_BYTES":         "4096",
 		"CAPSA_MCP_UNCHANGED_MIN":            "0",
 		envTools:                             "memory,tasks",
@@ -230,7 +234,7 @@ func TestSettingsTableMatchesEnvExample(t *testing.T) {
 	for _, name := range keysOf(local) {
 		assert.NotContains(t, keysOf(shared), name)
 	}
-	assert.Equal(t, []string{envInstructionsFile}, keysOf(byFile))
+	assert.Equal(t, []string{envInstructionsFile, envWarmQueriesFile}, keysOf(byFile))
 	assert.Subset(t, keysOf(shared), []string{envDatabaseURL, envEmbeddingsModel, envTools, envPlugins})
 	for _, c := range []struct {
 		plugins []string
@@ -299,6 +303,8 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	assert.Contains(t, file, "copy the file, then uncomment")
 	assert.Contains(t, file, "# CAPSA_INSTRUCTIONS_FILE=")
 	assert.NotContains(t, file, "\nCAPSA_INSTRUCTIONS_FILE=", "a path the other machine may not have travels commented out")
+	assert.Contains(t, file, "# CAPSA_WARM_QUERIES_FILE=")
+	assert.NotContains(t, file, "\nCAPSA_WARM_QUERIES_FILE=", "the warm-up file's path travels commented out too")
 	for _, k := range keysOf(shared) {
 		assert.Contains(t, file, "\n"+k+"=", "%s is written", k)
 	}
@@ -318,7 +324,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	assert.Equal(t, false, got["redacted"])
 	assert.Equal(t, keysOf(shared), namesOf(t, got["written"]))
 	assert.Equal(t, []string{}, namesOf(t, got["redacted_keys"]))
-	assert.Equal(t, []string{envInstructionsFile}, namesOf(t, got["commented"]))
+	assert.Equal(t, []string{envInstructionsFile, envWarmQueriesFile}, namesOf(t, got["commented"]))
 	assert.Equal(t, leftOutKeys(), namesOf(t, got["left_out"]))
 
 	// The file alone loads to the same shared configuration.
@@ -366,7 +372,7 @@ func assertSameShared(t *testing.T, before *capsa.Config, path string) {
 	after, err := capsa.LoadConfig(path)
 	require.NoError(t, err)
 	for _, c := range []*capsa.Config{before, &after} {
-		c.HTTPAddr, c.LogLevel, c.LogFormat, c.InstructionsFile = "", "", "", ""
+		c.HTTPAddr, c.LogLevel, c.LogFormat, c.InstructionsFile, c.WarmQueriesFile = "", "", "", "", ""
 	}
 	assert.Equal(t, *before, after, "the export carries every shared setting")
 }

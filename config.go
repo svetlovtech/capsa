@@ -329,6 +329,11 @@ type Config struct {
 	// InstructionsFile names a file whose text is sent after the MCP server's built-in instructions, the
 	// agreement; empty: the agreement alone.
 	InstructionsFile string
+	// WarmQueriesFile names a file whose lines are the queries the worker warms the vectors of — a line a
+	// query, at the start and again when the file changes (CAPSA_WARM_QUERIES_FILE); empty: nothing is warmed.
+	// The file is read when the worker runs, so it may be absent at the load and appear later; the query log
+	// is never its source (docs/design.md, §7).
+	WarmQueriesFile string
 	// MaxResultBytes bounds every MCP tool answer, as JSON (CAPSA_MCP_MAX_RESULT_BYTES; 0: mcp.DefaultMaxResultBytes).
 	MaxResultBytes int
 	// MCPUnchangedMin is how many minutes a whole file a token read is answered by a marker on the same
@@ -670,6 +675,7 @@ func defaultConfig() Config {
 		RerankCandidates:           defaultRerankCandidates,
 		ConnectionPage:             defaultConnectionPage,
 		InstructionsFile:           strings.TrimSpace(os.Getenv("CAPSA_INSTRUCTIONS_FILE")),
+		WarmQueriesFile:            strings.TrimSpace(os.Getenv("CAPSA_WARM_QUERIES_FILE")),
 		MaxResultBytes:             mcp.DefaultMaxResultBytes,
 		MCPUnchangedMin:            defaultUnchangedMin,
 	}
