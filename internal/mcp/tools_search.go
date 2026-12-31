@@ -384,8 +384,8 @@ func (s *Server) fitSearch(out *searchOutput) {
 // is given for them. They are cut first, all to one cap of content bytes — the longest that fits and
 // never under minOpenBytes — so every opened hit keeps the start of its document with the way on
 // (truncated, next_offset). When even that cap stands nowhere, the documents go from the end: the
-// lowest-ranked opened hit's first, and its hit is not opened. The measurements are made on copies:
-// opened leaves a hit only once the answer is final.
+// lowest-ranked opened hit's first, those that stay cut to that cap — and its hit is not opened. The
+// measurements are made on copies: opened leaves a hit only once the answer is final.
 func (s *Server) fitDocuments(out *searchOutput) {
 	capped := func(n int) *searchOutput {
 		c := *out
@@ -397,41 +397,83 @@ func (s *Server) fitDocuments(out *searchOutput) {
 		}
 		return &c
 	}
-	hi := 0
+	hi, ends := 0, []int{}
 	for _, doc := range out.docs {
 		if doc.d != nil {
 			hi = max(hi, doc.d.limit)
+			ends = append(ends, len(doc.d.text)-doc.d.offset)
 		}
 	}
-	// The longest cap that fits: the answer only grows with it.
-	lo, best := minOpenBytes, 0
+	fits := func(n int) bool { return s.fits(capped(n)) }
+	if best := longestCap(fits, minOpenBytes, hi, ends); best > 0 {
+		*out = *capped(best)
+		return
+	}
+	least := capped(minOpenBytes)
+	// A hit whose document went is measured without its mark, as it will be answered: the candidate's
+	// hits are a copy, and the marks are cleared for good once the list is final.
+	kept := fitRows(s, least.Documents, func(rows []documentOutput) any {
+		c := *least
+		c.Documents = rows
+		c.Hits = slices.Clone(out.Hits)
+		unmarked(c.Hits, out.docs, len(rows))
+		return &c
+	})
+	unmarked(out.Hits, out.docs, len(kept))
+	out.Documents, out.docs = least.Documents[:len(kept)], out.docs[:len(kept)]
+	if len(kept) == 0 {
+		out.Documents, out.docs = nil, nil
+	}
+}
+
+// unmarked takes opened off every hit whose read stands at or after keep among the docs: opened is
+// said of a document alone that stands in the answer.
+func unmarked(hits []hitView, docs []openDoc, keep int) {
+	for i, doc := range docs {
+		if doc.d != nil && i >= keep {
+			hits[doc.hit].Opened = false
+		}
+	}
+}
+
+// longestCap is the longest cap from lo to hi under which the answer fits the byte budget — fits is
+// the answer with every document cut to the cap — and 0 when none does. The answer's size grows with
+// the cap but at one step: at a document's end its window's keys go (next_offset, content_bytes), and
+// the answer is smaller there than a byte before. ends, the documents' lengths, part the range into
+// stretches on which the size only grows: from lo to the first end less a byte, then from each end to
+// the next one less a byte, the last to hi. They are searched from the longest cap down, and the
+// first with a fitting cap holds the longest one.
+func longestCap(fits func(n int) bool, lo, hi int, ends []int) int {
+	slices.Sort(ends)
+	top := hi
+	for _, end := range slices.Backward(ends) {
+		if end <= lo {
+			break
+		}
+		if end > top {
+			continue
+		}
+		if n := capWithin(fits, end, top); n > 0 {
+			return n
+		}
+		top = end - 1
+	}
+	return capWithin(fits, lo, top)
+}
+
+// capWithin is the longest cap from lo to hi under which the answer fits — 0 when none does — on a
+// stretch where its size only grows with the cap.
+func capWithin(fits func(n int) bool, lo, hi int) int {
+	best := 0
 	for lo <= hi {
 		mid := (lo + hi) / 2
-		if s.fits(capped(mid)) {
+		if fits(mid) {
 			best, lo = mid, mid+1
 		} else {
 			hi = mid - 1
 		}
 	}
-	if best > 0 {
-		*out = *capped(best)
-		return
-	}
-	whole := out.Documents
-	kept := fitRows(s, whole, func(rows []documentOutput) any {
-		c := *out
-		c.Documents = rows
-		return &c
-	})
-	for i, doc := range out.docs { // over every read, before the list is cut: a hit that loses its document is not opened
-		if doc.d != nil && i >= len(kept) {
-			out.Hits[doc.hit].Opened = false
-		}
-	}
-	out.Documents, out.docs = whole[:len(kept)], out.docs[:len(kept)]
-	if len(kept) == 0 {
-		out.Documents, out.docs = nil, nil
-	}
+	return best
 }
 
 // cutDocument is a hit's document cut to n content bytes from its start, as one call of memory_get

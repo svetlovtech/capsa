@@ -152,8 +152,8 @@ func TestSearchOpenHoldsTheBundleRestriction(t *testing.T) {
 
 // Under the byte budget the passage texts go first, then the documents are cut to one cap — never under
 // 256 bytes — and when even that cap stands nowhere the documents go from the end: the lowest-ranked
-// opened hit's first, and its hit is not opened. The hits stay: a hit that went would take its document
-// with it, and the documents are ever the first hits'.
+// opened hit's first, those that stay cut to that cap, and its hit is not opened. The hits stay: a hit
+// that went would take its document with it, and the documents are ever the first hits'.
 func TestSearchOpenUnderTheByteBudget(t *testing.T) {
 	check := func(t *testing.T, answer map[string]any, opened int) {
 		t.Helper()
@@ -188,5 +188,11 @@ func TestSearchOpenUnderTheByteBudget(t *testing.T) {
 		check(t, answer, 4)
 		documents, _ := openedPaths(answer)
 		assert.Less(t, len(documents), 4, "fields %q: a budget that holds four documents nowhere drops from the end", fields)
+		// Those that stay are cut to the least cap, and the hits take the rest: one document stands beside
+		// four listing hits, whole to open_bytes none — measured 2026-12-31.
+		assert.Len(t, documents, 1, "fields %q: the documents that stay are those cut to the least cap", fields)
+		for _, doc := range packObjects(t, answer, "documents") {
+			assert.Equal(t, 256, len(doc["content"].(string)), "fields %q: cut to the least cap", fields)
+		}
 	}
 }
