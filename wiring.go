@@ -79,7 +79,8 @@ func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Sto
 	}
 	// A Config built by hand may carry a unit in any case: the build is given the server's spelling.
 	buildMem, _ := indexBuildMem(c.IndexBuildMem)
-	st, facts, err := openStore(ctx, db, c.VectorWidth(), postgres.Options{IndexBuildMem: buildMem, VectorHalf: c.VectorHalf})
+	st, facts, err := openStore(ctx, db, c.VectorWidth(), postgres.Options{IndexBuildMem: buildMem, VectorHalf: c.VectorHalf,
+		WordK1: &c.FTSK1, WordB: &c.FTSB})
 	if err != nil {
 		_ = db.Close()
 		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", named, doorWord(err))
