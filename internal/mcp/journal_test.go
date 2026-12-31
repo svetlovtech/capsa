@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -291,4 +292,15 @@ func TestJournalUnitReadsTheCall(t *testing.T) {
 	for _, c := range cases {
 		assert.Equal(t, c.outcome, journalOutcome(c.call, c.res, c.err, skipped, bounds, c.started), c.name)
 	}
+}
+
+// TestAnswerBytesIsTheEncodedAnswer: a row's bytes are the encoded output's size — the number the byte budget
+// measures — and a refusal's the text it carries; a call the protocol failed answers 0.
+func TestAnswerBytesIsTheEncodedAnswer(t *testing.T) {
+	answered := &gomcp.CallToolResult{StructuredContent: json.RawMessage(`{"bundles":[{"bundle":"notes"}]}`)}
+	assert.Equal(t, len(`{"bundles":[{"bundle":"notes"}]}`), answerBytes(answered))
+	refused := fail(toolMemoryGet, errors.New("no such bundle"))
+	assert.Equal(t, len("Error: memory_get: no such bundle"), answerBytes(refused), "a result in error is measured by its text")
+	assert.Zero(t, answerBytes(nil), "the protocol failed the call: no answer")
+	assert.Zero(t, answerBytes(&gomcp.ListToolsResult{}), "not a tool's answer")
 }

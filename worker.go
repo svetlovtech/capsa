@@ -115,6 +115,8 @@ func (s *server) allPasses(first bool) []workerPass {
 				}
 				return false
 			}),
+		// The ledger's fold stands before the journal's retention: a row is deleted only once a fold has counted it.
+		{Name: "fold-journal", Bound: passBound, Run: s.foldJournal},
 		s.retention(workerPass{Name: "prune-journal", Stamp: &hour.journal, Bound: passBound},
 			func(c *Config) bool { return c.JournalRetentionDays > 0 },
 			func(ctx context.Context, now time.Time) bool {
@@ -416,6 +418,32 @@ func (s *server) foldQueryLog(ctx context.Context) error {
 	}
 	return nil
 }
+
+// foldJournal is one pass of the ledger's fold: pages of the journal's rows go
+// into the ledger of the answers' bytes while a page comes back full, at most
+// ten — whatever the retention. A failure is one line and never stops the
+// worker: the next pass folds, and the retention leaves the unfolded rows.
+func (s *server) foldJournal(ctx context.Context) error {
+	folded := 0
+	for range journalFoldPages {
+		n, err := s.svc.FoldJournal(ctx, store.JournalFoldPage)
+		if err != nil {
+			s.failure(ctx, "capsa: folding the journal", err)
+			return stopped(ctx)
+		}
+		folded += n
+		if n < store.JournalFoldPage {
+			break
+		}
+	}
+	if folded > 0 {
+		s.logger.Info("capsa: journal rows folded", "count", folded)
+	}
+	return nil
+}
+
+// journalFoldPages bounds one pass of the ledger's fold: pages of store.JournalFoldPage rows, at most this many.
+const journalFoldPages = 10
 
 // relinkOnce is the relink pass at start, for a write that stopped between its
 // two steps. Once a run, never on a timer: a write keeps the links current. A

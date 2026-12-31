@@ -1139,13 +1139,24 @@ func TestHealthTool(t *testing.T) {
 	assert.Empty(t, cut["by_writer"], "the first table to go")
 	assert.Len(t, cut["by_folder"], 2)
 
-	// A line is never cut under its figures: the lines that fit stay whole.
-	tiny := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: len(compact(t, list)) + 110})), token: f.plain[tokenReader]}
+	// A line is never cut under its figures: the lines that fit stay whole. The budget is the answer that keeps one
+	// line — the first of the two the token reads now — with the fields of the truncation and more_tools standing,
+	// and no line of the bytes: two lines do not fit it, and the lines of the bytes — which grow with every call,
+	// this one's own counted before it — go before a bundle's line does: none stands, and more_tools says so.
+	require.NotNil(t, list["bytes"], "calls were answered before this one: the ledger has a line")
+	first := e.must(toolMemoryHealth, `{}`)["bundles"].([]any)
+	require.Len(t, first, 2)
+	one := map[string]any{"bundles": first[:1], "embeddings": list["embeddings"], "truncated": true, "rest_in": healthRestNamed, "more_tools": true}
+	tiny := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: len(compact(t, one))})), token: f.plain[tokenReader]}
 	cutList := tiny.must(toolMemoryHealth, `{}`)
 	kept := cutList["bundles"].([]any)
 	assert.Equal(t, true, cutList["truncated"])
 	assert.Equal(t, healthRestNamed, cutList["rest_in"])
+	assert.Equal(t, true, cutList["more_tools"], "the lines of the bytes went to the budget: none stands")
+	assert.NotContains(t, cutList, "bytes")
+	assert.LessOrEqual(t, len(compact(t, cutList)), len(compact(t, one)), "the answer is within the budget")
 	require.Len(t, kept, 1)
+	assert.Equal(t, first[0], kept[0], "the first line stays whole")
 	for _, k := range lineFigures {
 		assert.Contains(t, kept[0], k, "a line keeps its figures")
 	}
