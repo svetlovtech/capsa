@@ -50,15 +50,19 @@ const (
 // the catalog carries no `required`.
 type Hit struct {
 	service.Hit
-	keep map[string]bool
+	// Bytes is the content's size, taken from the service's hit by NewHit: written when the projection names
+	// it alone — never by a default answer, whole or listing. It stands over the service's own, which no door
+	// marshals with its hit.
+	Bytes int `json:"bytes,omitempty"`
+	keep  map[string]bool
 }
 
-// NewHit is the service's hit as the answer carries it — a copy, its score at two decimals —,
-// projected to the keys keep names; nil is the whole hit.
+// NewHit is the service's hit as the answer carries it — a copy, its score at two decimals, its size beside —,
+// projected to the keys keep names; nil is the whole hit, and no whole hit carries the size.
 func NewHit(h *service.Hit, keep map[string]bool) Hit {
 	c := *h
 	c.Score = TwoDecimals(c.Score)
-	return Hit{Hit: c, keep: keep}
+	return Hit{Hit: c, Bytes: h.Bytes, keep: keep}
 }
 
 // TwoDecimals is a score as every answer writes it: rounded to two decimals — 0.82, 27.01 — a
@@ -78,8 +82,12 @@ func (h Hit) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiv
 	if !Named(h.keep, FieldBytes) {
 		h.Bytes = 0
 	}
-	return Project(h.Hit, HitKeys, h.keep)
+	return Project(hitJSON(h), HitKeys, h.keep)
 }
+
+// hitJSON is a Hit as encoding/json reads its fields: the same type without the MarshalJSON above, which
+// would answer again.
+type hitJSON Hit
 
 // Named says whether a projection names a key: nil names nothing of the keys that are asked for alone.
 func Named(keep map[string]bool, key string) bool { return keep != nil && keep[key] }
