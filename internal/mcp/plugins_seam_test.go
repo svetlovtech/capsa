@@ -48,7 +48,9 @@ func TestAnExtensionsRowsJoinTheTableThroughTheSeam(t *testing.T) {
 
 	listed, _, _ := s.registerTools(gomcp.NewServer(&gomcp.Implementation{Name: "capsa"}, nil), scRead, on, ext)
 	builtIn, _, _ := s.registerTools(gomcp.NewServer(&gomcp.Implementation{Name: "capsa"}, nil), scRead, on, nil)
-	require.Equal(t, append(builtIn[:len(builtIn)-1:len(builtIn)-1], "fake_ping"), listed[:len(listed)-1],
+	// A listing closes on memory_whoami and memory_start: an extension's row stands before the two.
+	require.Equal(t, []string{toolMemoryWhoami, toolMemoryStart}, listed[len(listed)-2:], "whoami, then start, close a listing")
+	require.Equal(t, append(builtIn[:len(builtIn)-2:len(builtIn)-2], "fake_ping"), listed[:len(listed)-2],
 		"the extension's row stands after the built-ins' rows and before memory_whoami")
 	assert.Equal(t, builtIn[len(builtIn)-1], listed[len(listed)-1], "memory_whoami is still last")
 
@@ -88,7 +90,7 @@ func TestARegisteredExtensionSToolsJoinTheCatalog(t *testing.T) {
 	plain, ticketer := with(groupMemory), with(groupMemory, fakeGroup)
 
 	before, names := mustNames(t, plain), mustNames(t, ticketer)
-	assert.Equal(t, append(slices.Clone(before[:len(before)-1]), "fake_ping"), names[:len(names)-1],
+	assert.Equal(t, append(slices.Clone(before[:len(before)-2]), "fake_ping"), names[:len(names)-2],
 		"the extension's row after the built-ins' and before memory_whoami")
 	assert.Equal(t, before[len(before)-1], names[len(names)-1], "memory_whoami is still last")
 	assert.Equal(t, true, ticketer.must("fake_ping", `{}`)["ok"], "the tool answers")
