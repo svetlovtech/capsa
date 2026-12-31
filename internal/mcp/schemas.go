@@ -232,8 +232,6 @@ const listSchema = `{
   "additionalProperties": false
 }`
 
-// contentProperty is memory_store's `content`, the single shape's and an item's of the list: the whole file.
-// The YAML sentence teaches the one mistake a hand-written frontmatter makes: a colon-space read as a mapping.
 // readSchema is memory_read's input: the documents by their paths in one bundle, the question each is read
 // by, the bytes of a passage and a section. The bounds are the tool's: twenty paths, 8192 characters, 4000
 // bytes of a passage.
@@ -251,6 +249,8 @@ const readSchema = `{
   "additionalProperties": false
 }`
 
+// contentProperty is memory_store's `content`, the single shape's and an item's of the list: the whole file.
+// The YAML sentence teaches the one mistake a hand-written frontmatter makes: a colon-space read as a mapping.
 const contentProperty = `{"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown. YAML: a value with a colon-space or a space-hash is quoted"}`
 
 // putSchema is memory_store's input, in one of two shapes: a concept — `path`, `content` and an optional
