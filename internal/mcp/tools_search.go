@@ -132,6 +132,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if res != nil {
 		return res, out, nil
 	}
+	q.Unlogged = inspected(ctx)
 	r, err := s.svc.Search(ctx, tok, q)
 	if err != nil {
 		return fail("memory_search", err), out, nil
@@ -169,6 +170,7 @@ func (s *Server) searchGroups(ctx context.Context, tok *store.Token, in *searchI
 	if res != nil {
 		return res
 	}
+	q.Unlogged = inspected(ctx)
 	out.Hits = []hitView{}
 	out.Groups = make([]searchshape.Group, 0, len(in.Queries))
 	// empty says no query found a path under the prefix: a hit proves the prefix, and the store would name
@@ -270,7 +272,7 @@ func (s *Server) openDocuments(ctx context.Context, tok *store.Token, out *searc
 			bundle = in.Bundle
 		}
 		mark := readMark(ctx)
-		one := getInput{Bundle: bundle, Path: h.Path, Limit: openBytes}
+		one := getInput{Bundle: bundle, Path: h.Path, Limit: openBytes, Inspect: inspected(ctx)}
 		d, res, err := s.readDocument(ctx, tok, &one, false) // one call with the path and the limit: every key, as memory_get answers it
 		if err != nil && !refusedRead(err) {
 			return fail("memory_search", err)
@@ -307,9 +309,12 @@ func (s *Server) countOpened(ctx context.Context, out *searchOutput) {
 		}
 	}
 	readSince(ctx, out.mark+standing)
+	look := inspected(ctx) // a transport of a measurement's: the opening is counted nowhere, the bookkeeping ends the same
 	for i, doc := range out.docs {
 		if doc.d != nil {
-			s.svc.Opened(ctx, doc.d.view)
+			if !look {
+				s.svc.Opened(ctx, doc.d.view)
+			}
 			out.Documents[i].Reads = doc.d.view.Reads
 		}
 	}
