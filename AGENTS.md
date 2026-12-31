@@ -375,7 +375,11 @@ refused, never dropped: that is a person's decision, and `capsa doctor` names
 it. The one exception is the vector index: when the database has none at the
 provider's width it is dropped and built again at that width, and a start that
 finds it there changes nothing — with no width configured, nothing is built
-(`ensureVectorIndex`, `internal/store/postgres/search_vector.go`).
+(`ensureVectorIndex`, `internal/store/postgres/search_vector.go`). The word
+indexes follow a setting the same way: a store opened with `CAPSA_FTS_K1` and
+`CAPSA_FTS_B` builds `chunks_by_words` again where it stands at another pair of
+BM25's parameters, and the index of the normalised words where that setting is
+on; a store opened without a pair touches neither (`fts_params.go`).
 
 **Add a property that holds content.** Only `internal/store/postgres` reads or
 writes it: the column, plaintext, in the one place the row is written and in the

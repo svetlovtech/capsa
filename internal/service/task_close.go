@@ -22,16 +22,64 @@ func (s *Service) FailTask(ctx context.Context, tok *store.Token, slug, conceptP
 	return s.closeTask(ctx, tok, slug, conceptPath, okf.TaskFailed, reason, store.ActionTaskFail)
 }
 
+// ClosedTask is a task closed with its last note: the task as it stands, and the note.
+type ClosedTask struct {
+	*ConceptView
+	// Note is the closing note, written under the claim before the transition's version. Absent
+	// when the transition carried none.
+	Note *store.TaskNote `json:"note,omitempty"`
+}
+
+// CompleteTaskWithNote is CompleteTask carrying the task's last note: the note is written under
+// the claim as task_note writes it — the journal, a row of its own — and the transition follows.
+// The note is 1 to store.MaxTaskNoteText characters after trimming.
+func (s *Service) CompleteTaskWithNote(ctx context.Context, tok *store.Token, slug, conceptPath, note string) (*ClosedTask, error) {
+	return s.closeTaskWith(ctx, tok, slug, conceptPath, okf.TaskDone, "", store.ActionTaskComplete, note)
+}
+
+// FailTaskWithNote is FailTask carrying the task's last note, as CompleteTaskWithNote does.
+func (s *Service) FailTaskWithNote(ctx context.Context, tok *store.Token, slug, conceptPath, reason, note string) (*ClosedTask, error) {
+	return s.closeTaskWith(ctx, tok, slug, conceptPath, okf.TaskFailed, reason, store.ActionTaskFail, note)
+}
+
 // closeTask is CompleteTask and FailTask: the status and the outcome are one
 // version, and the lease goes after it. A crash in between leaves a closed
 // task with a lease the janitor sweeps — never an open task nobody holds.
 // The write is conditional on the lease being this token's when it lands.
 func (s *Service) closeTask(ctx context.Context, tok *store.Token, slug, conceptPath, status, outcome, action string) (*ConceptView, error) {
-	b, _, c, lease, err := s.held(ctx, tok, slug, conceptPath)
+	out, err := s.closeTaskWith(ctx, tok, slug, conceptPath, status, outcome, action, "")
 	if err != nil {
 		return nil, err
 	}
-	return s.closeHeld(ctx, tok, b, c, &lease, status, outcome, action)
+	return out.ConceptView, nil
+}
+
+// closeTaskWith is closeTask with or without a closing note. The lease's rule is asked first — only
+// its token closes, and only its token notes — then the note, as task_note writes it, then the
+// transition: two requests, two rows, the note's before the transition's. A transition refused after
+// its note landed leaves the note, as the two calls leave it.
+func (s *Service) closeTaskWith(ctx context.Context, tok *store.Token, slug, conceptPath, status, outcome, action, note string) (*ClosedTask, error) {
+	text, err := noteTextOf(note, "a note")
+	if err != nil {
+		return nil, err
+	}
+	b, repo, c, lease, err := s.held(ctx, tok, slug, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	var written *store.TaskNote
+	if text != "" {
+		added, _, _, err := s.addTaskNote(ctx, tok, repo, b, c, text)
+		if err != nil {
+			return nil, err
+		}
+		written = &added
+	}
+	v, err := s.closeHeld(ctx, tok, b, c, &lease, status, outcome, action)
+	if err != nil {
+		return nil, err
+	}
+	return &ClosedTask{ConceptView: v, Note: written}, nil
 }
 
 // closeHeld is the write of complete or fail once held() has said the lease is the token's. It

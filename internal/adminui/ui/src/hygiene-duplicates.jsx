@@ -35,7 +35,7 @@ import { useInspect } from './inspect.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { Dialog, Failure, Loading, View, When } from './ui.jsx'
+import { Dialog, Failure, Reading, View, When } from './ui.jsx'
 import './duplicates.css'
 
 const enc = encodeURIComponent
@@ -191,7 +191,7 @@ function Pairs({ slug, me }) {
     return (
       <View title={title}>
         {head}
-        <Loading what="the duplicates of the base" />
+        <Reading what="the duplicates of the base" />
       </View>
     )
   if (loaded.error)
@@ -260,7 +260,7 @@ function Pairs({ slug, me }) {
       {next && (
         <div className="state-actions">
           <button type="button" className="btn btn-quiet" onClick={loadMore} disabled={more.loading}>
-            {more.loading ? 'Loading…' : 'More'}
+            {more.loading ? 'Reading…' : 'More'}
           </button>
         </div>
       )}

@@ -77,17 +77,21 @@ func packDoc(t *testing.T, docs []map[string]any, path string) map[string]any {
 	return docs[i]
 }
 
+// everyListingKey is a hit's keys but the passage and the size, as a search's `fields` names them: the fifteen.
+var everyListingKey = []string{"bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "score", "version", "snippet", "links", "tags", "updated"}
+
 // memory_context answers the search's hits in the search's order, each as the search's listing answers
-// it, with its passage and the neighbours of its hops; the pack's own arguments choose what is read.
+// it under the same fields, with its passage — and its neighbours when hops asks; the default carries
+// none.
 func TestContextAnswersTheSearchsDocuments(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
 	packBase(t, f)
 
-	// The pack keeps every key of a listing's hit — the fifteen — while the search's default answers
-	// five: the search asks for the fifteen here.
-	search := e.must(toolMemorySearch, `{"query":"rollback","bundle":"ops","limit":5,"fields":["bundle","path","type","title","description","status","trust_tier","stale","heading","score","version","snippet","links","tags","updated"]}`)
-	pack := e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops"}`)
+	// The default: a document is the search's default listing hit — its five keys — beside its passage,
+	// and no neighbour.
+	search := e.must(toolMemorySearch, `{"query":"rollback","bundle":"ops","limit":5,"mode":"word"}`)
+	pack := e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","mode":"word"}`)
 	hits, docs := packObjects(t, search, "hits"), packObjects(t, pack, "documents")
 	require.NotEmpty(t, hits, "the search answers")
 	assert.Equal(t, packNamed(hits), packNamed(docs), "the pack's documents are the search's hits, in its order")
@@ -98,10 +102,51 @@ func TestContextAnswersTheSearchsDocuments(t *testing.T) {
 		listed := map[string]any{}
 		maps.Copy(listed, doc)
 		delete(listed, "passage")
-		delete(listed, "neighbors")
-		assert.Equal(t, hits[i], listed, "a document is the listing's hit beside its passage and its neighbours")
+		assert.Equal(t, hits[i], listed, "a document is the listing's hit beside its passage")
+		assert.NotContains(t, doc, "neighbors", "the default walks no link")
+		assert.NotContains(t, doc, "type", "a key fields did not name is not carried")
 	}
-	deploy := packDoc(t, docs, "notes/deploy")
+
+	// fields names the keys, as the search's does: every one of the fifteen with hops 1 is the shape the
+	// default answered before the neighbours were asked for; one alone, the document carries alone.
+	all := `["bundle","path","type","title","description","status","trust_tier","stale","heading","score","version","snippet","links","tags","updated"]`
+	listed := e.must(toolMemorySearch, `{"query":"rollback","bundle":"ops","limit":5,"mode":"word","fields":`+all+`}`)
+	full := e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","mode":"word","hops":1,"fields":`+all+`}`)
+	listedHits, fullDocs := packObjects(t, listed, "hits"), packObjects(t, full, "documents")
+	for i, doc := range fullDocs {
+		kept := map[string]any{}
+		maps.Copy(kept, doc)
+		delete(kept, "passage")
+		delete(kept, "neighbors")
+		assert.Equal(t, listedHits[i], kept, "with every key named, a document is the search's hit beside its passage and its neighbours")
+		assert.Contains(t, doc, "neighbors", "hops 1 answers the neighbours")
+	}
+	for key, value := range map[string]any{"type": "Note", keyStatus: "stable", keyVersion: float64(1)} {
+		for _, doc := range packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","mode":"word","fields":["`+key+`"]}`), "documents") {
+			assert.Equal(t, map[string]any{key: value, "passage": doc["passage"]}, doc, "%s alone, the passage always beside", key)
+		}
+	}
+	for _, doc := range packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","mode":"word","fields":["path"]}`), "documents") {
+		assert.Len(t, doc, 2, "path and the passage, nothing else")
+	}
+	// A base is carried where the search named none — by the default, and by a projection that names it.
+	for _, doc := range packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","mode":"word","bundle":"ops","fields":["path"]}`), "documents") {
+		assert.NotContains(t, doc, keyBundle)
+	}
+	for _, c := range []struct {
+		args string
+		want bool
+	}{
+		{`{"query":"rollback deploy registry mirror","mode":"word"}`, true},
+		{`{"query":"rollback deploy registry mirror","mode":"word","fields":["path"]}`, false},
+		{`{"query":"rollback deploy registry mirror","mode":"word","fields":["bundle","path"]}`, true},
+	} {
+		for _, doc := range packObjects(t, e.must(toolMemoryContext, c.args), "documents") {
+			_, named := doc[keyBundle]
+			assert.Equal(t, c.want, named, "the base where no one is named, named by fields otherwise: %s", c.args)
+		}
+	}
+	deploy := packDoc(t, fullDocs, "notes/deploy")
 	passage, _ := deploy["passage"].(string)
 	assert.Contains(t, passage, "bakes an image", "the passage is the chunk the search matched")
 	assert.Equal(t, []string{"notes/registry out 1", "notes/rollback out 1"}, packRows(t, deploy), "those that leave, by path; the one that reaches it is the same concept, once")
@@ -113,12 +158,12 @@ func TestContextAnswersTheSearchsDocuments(t *testing.T) {
 	two := e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","hops":2}`)
 	assert.Equal(t, []string{"notes/registry out 1", "notes/rollback out 1", "notes/mirror in 2 via notes/registry"}, packRows(t, packDoc(t, packObjects(t, two, "documents"), "notes/deploy")))
 
-	// hops 0 answers no neighbour; passage_bytes 0 answers no passage — the other stays.
-	for _, doc := range packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","hops":0}`), "documents") {
+	// hops 0, the default, answers no neighbour; passage_bytes 0 answers no passage — the other stays.
+	for _, doc := range packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","hops":0,"passage_bytes":800}`), "documents") {
 		assert.NotContains(t, doc, "neighbors")
 		assert.Contains(t, doc, "passage")
 	}
-	for _, doc := range packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","passage_bytes":0}`), "documents") {
+	for _, doc := range packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","hops":1,"passage_bytes":0}`), "documents") {
 		assert.NotContains(t, doc, "passage")
 		assert.Contains(t, doc, "neighbors")
 	}
@@ -129,8 +174,8 @@ func TestContextAnswersTheSearchsDocuments(t *testing.T) {
 	}
 
 	// limit 1 is the search's first hit alone; 20 is every hit there is.
-	assert.Equal(t, packNamed(docs)[:1], packNamed(packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","limit":1}`), "documents")))
-	assert.Equal(t, packNamed(docs), packNamed(packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","limit":20}`), "documents")))
+	assert.Equal(t, packNamed(docs)[:1], packNamed(packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","mode":"word","limit":1}`), "documents")))
+	assert.Equal(t, packNamed(docs), packNamed(packObjects(t, e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","mode":"word","limit":20}`), "documents")))
 
 	// A query with no hit answers an empty pack, and no error.
 	empty := e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","path_prefix":"nowhere/"}`)
@@ -143,13 +188,17 @@ func TestContextRefusals(t *testing.T) {
 	e := f.endpoint(t, f.plain[tokenReader])
 	packBase(t, f)
 
-	// What the schema refuses: the bounds of the three of the pack's own, and the listing's fields.
+	// What the schema refuses: the bounds of the three of the pack's own; and a key of fields that is
+	// no document's — the search's passage and size, and one nobody's.
 	for args, want := range map[string]string{
 		`{"query":"rollback","limit":0}`:            "limit",
 		`{"query":"rollback","limit":21}`:           "limit",
 		`{"query":"rollback","hops":3}`:             "hops",
 		`{"query":"rollback","passage_bytes":4001}`: "passage_bytes",
-		`{"query":"rollback","fields":["path"]}`:    "fields",
+		`{"query":"rollback","fields":["text"]}`:    "fields",
+		`{"query":"rollback","fields":["bytes"]}`:   "fields",
+		`{"query":"rollback","fields":["passage"]}`: "fields",
+		`{"query":"rollback","fields":[]}`:          "fields",
 		`{}`:                                        "query",
 	} {
 		text := e.fails(toolMemoryContext, args)
@@ -218,7 +267,8 @@ func TestContextRefusals(t *testing.T) {
 }
 
 // The pack's input is the search's choosing arguments as the search's schema spells them — never a
-// second spelling — without the listing's two, and with the pack's own four.
+// second spelling — without the listing's limit, its fields the listing's keys, and with the pack's
+// own four.
 func TestContextSchemaMirrorsTheSearch(t *testing.T) {
 	var search, pack struct {
 		Properties map[string]any `json:"properties"`
@@ -229,8 +279,17 @@ func TestContextSchemaMirrorsTheSearch(t *testing.T) {
 	require.NoError(t, json.Unmarshal(contextSchema(), &pack))
 	assert.Equal(t, []string{"query"}, pack.Required)
 	assert.False(t, pack.Additional, "a misspelled argument is an error")
-	assert.NotContains(t, pack.Properties, "fields", "the listing's projection is not the pack's")
 	assert.NotEqual(t, search.Properties["limit"], pack.Properties["limit"], "the pack's limit is its own: the hits it holds")
+	// The pack's fields is the search's without its passage and its size — the listing's fifteen, the search's
+	// constant — with the pack's own default said: its bounds are the search's, and it is described on its own.
+	searchFields, packFieldsInput := search.Properties["fields"].(map[string]any), pack.Properties["fields"].(map[string]any)
+	assert.Subset(t, searchFields["items"].(map[string]any)["enum"], everyListingKey, "each of the pack's is a key of the search's")
+	enum, err := json.Marshal(packFieldsInput["items"].(map[string]any)["enum"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `["bundle","path","type","title","description","status","trust_tier","stale","heading","score","version","snippet","links","tags","updated"]`, string(enum), "the pack names the listing's keys, and nothing else")
+	assert.Equal(t, searchFields["uniqueItems"], packFieldsInput["uniqueItems"])
+	assert.Equal(t, searchFields["minItems"], packFieldsInput["minItems"])
+	assert.NotEqual(t, searchFields[keyDescription], packFieldsInput[keyDescription], "the pack's default is said in its own words")
 	delete(search.Properties, "limit")
 	delete(search.Properties, "fields")
 	// open and open_bytes shape the search's answer alone: the pack reads its hits itself.
@@ -238,6 +297,7 @@ func TestContextSchemaMirrorsTheSearch(t *testing.T) {
 		assert.NotContains(t, pack.Properties, name, "not the pack's")
 		delete(search.Properties, name)
 	}
+	delete(pack.Properties, "fields")
 	for _, name := range []string{"limit", "passage_bytes", "hops", "inspect"} {
 		assert.Contains(t, pack.Properties, name)
 		delete(pack.Properties, name)
@@ -282,9 +342,10 @@ func TestContextFitsTheByteBudget(t *testing.T) {
 	require.Len(t, r.Hits, 3)
 	sized := func(budget int) *Server { return New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget}) }
 	texts := chunkTexts(r.Hits)
-	whole, err := sized(1<<20).contextPack(t.Context(), tok, r, packOptions{limit: maxContextLimit, passageBytes: defaultPassageBytes, hops: defaultContextHops})
+	// The neighbours are asked for here: the fit is read on a pack that has them to lose.
+	whole, err := sized(1<<20).contextPack(t.Context(), tok, r, packOptions{limit: maxContextLimit, passageBytes: defaultPassageBytes, hops: 1, keep: packKeep(nil, opsBundle)})
 	require.NoError(t, err)
-	bare, err := sized(1<<20).contextPack(t.Context(), tok, r, packOptions{limit: maxContextLimit, passageBytes: 0, hops: defaultContextHops})
+	bare, err := sized(1<<20).contextPack(t.Context(), tok, r, packOptions{limit: maxContextLimit, passageBytes: 0, hops: 1, keep: packKeep(nil, opsBundle)})
 	require.NoError(t, err)
 	require.Len(t, bare.Documents[0].Neighbors, maxPackNeighbors)
 	order := packViews(whole.Documents)

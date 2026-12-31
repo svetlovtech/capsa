@@ -57,6 +57,7 @@ const taskUpdateSchema = `{
     "action": {"type": "string", "enum": ["complete", "fail", "cancel", "assign", "seen", "declined", "release", "reopen"]},
     "assign": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9._@-]{0,64}$", "description": "With assign: the addressee's login, an account of this installation given the bundle; an empty string clears the addressee"},
     "reason": {"type": "string", "description": "With fail: why (stored under ## Outcome); with declined: why you decline, required — 1 to 2000 characters after trimming (stored under x-capsa-receipt-reason)"},
+    "note": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "With complete or fail: the task's last note, as task_note writes it, before the transition (1 to 2000 characters after trimming)"},
     "handoff": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "With release alone: where you stopped and what is next, a note the next holder reads on the claim (1 to 2000 characters after trimming)"}
   },
   "required": ["bundle", "path", "action"],

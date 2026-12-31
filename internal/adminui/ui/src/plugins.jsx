@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, sessionChanged } from './api.js'
 import { Link } from './router.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { Failure, Loading, View, When } from './ui.jsx'
+import { Failure, Reading, View, When } from './ui.jsx'
 import {
   FIXED_LINE,
   KEEPS_LINE,
@@ -155,7 +155,7 @@ export default function PluginsScreen() {
           <p>The plugins were not read.</p>
         </Failure>
       )}
-      {!error && !rows && <Loading what="the plugins" />}
+      {!error && !rows && <Reading what="the plugins" />}
       {rows && (
         <>
           {rows.length === 0 && <p className="state">This build has no plugin: one comes with a release.</p>}

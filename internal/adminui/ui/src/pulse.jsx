@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin } from './access.js'
 import { icon } from './icons.jsx'
-import { Failure, Loading, View, When, dayKey } from './ui.jsx'
+import { Failure, Reading, View, When, dayKey } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { Link } from './router.jsx'
 import { ANOMALY_DAYS, anomalies, dayWords, standOutWords } from './pulse-anomalies.js'
@@ -987,7 +987,7 @@ export default function PulseScreen({ me }) {
   if (!data && !error) {
     return (
       <View title="Pulse">
-        <Loading what="the pulse of the instance" />
+        <Reading what="the pulse of the instance" />
       </View>
     )
   }

@@ -16,7 +16,7 @@ import { InspectSwitch, useInspect } from './inspect.jsx'
 import { browseTo } from './reader.jsx'
 import { Link, addressOf } from './router.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { Failure, Loading, View, When } from './ui.jsx'
+import { Failure, Reading, View, When } from './ui.jsx'
 import { basesOf, dayOf, leftWords, mergePage, nextOf, purgeLine, reasonWords, restoredWords, restoreOne, rowName, trashURL, withoutRow } from './trash-data.js'
 import './trash.css'
 
@@ -157,7 +157,7 @@ function Base({ slug, me }) {
         <InspectSwitch />
       </div>
       {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
-      {!error && !rows && <Loading what={`the trash of ${slug}`} />}
+      {!error && !rows && <Reading what={`the trash of ${slug}`} />}
       {rows && (
         <section className="trash-section" aria-labelledby="trash-list-title">
           <h2 id="trash-list-title">Deleted documents</h2>
@@ -180,7 +180,7 @@ function Base({ slug, me }) {
           {next && (
             <div className="state-actions">
               <button type="button" className="btn btn-quiet" onClick={more} disabled={loading}>
-                {loading ? 'Loading…' : 'More'}
+                {loading ? 'Reading…' : 'More'}
               </button>
             </div>
           )}
@@ -213,7 +213,7 @@ function Bases() {
       <p className="lede">What was deleted, base by base: bring a document back before the purge takes it.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
-      {!error && !rows && <Loading what="the bases" />}
+      {!error && !rows && <Reading what="the bases" />}
       {rows && rows.length === 0 && <p className="state">No base to read yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles.</p>}
       {rows && rows.length > 0 && (
         <ul className="trash-bases">
