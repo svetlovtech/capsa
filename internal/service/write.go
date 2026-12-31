@@ -73,7 +73,9 @@ const writeAttempts = 4
 //
 // The read is not locked. It holds because the write carries the version it saw: two writers that read
 // the same version cannot both pass, and a stale answer comes back as a conflict, answered with a new
-// pre-read (writeAttempts) unless the caller's write is a checked one.
+// pre-read (writeAttempts) unless the caller's write is a checked one — or went out as a creation: its
+// read met nothing, so its conflict says a concept stands at the path now, and that refusal is the
+// write's answer. To read again would be to meet the rival and write over it.
 //
 // The bundle is a stored one or a draft the request creates: a refused write leaves no empty bundle behind.
 // The store is the base's (storeOf, on the row the write's bundle resolved to): a base in a database of its
@@ -101,11 +103,15 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 	// database starts a count of its own, so the version conflicts met in the home leave it every attempt. The
 	// file as parsed stands apart: a decision that fails answers no concept, and the next pass reads it again.
 	parsed := c
+	// A pass sent again after a move reads again where the write goes — except for a write whose caller read the
+	// path free: that one is a creation wherever it is sent, and the store there refuses it over a concept that
+	// stands, as the store here would. The write's own condition answers a pre-read that went stale.
+	freeKnown := o.resolved != nil && o.resolved.read && o.resolved.stored == nil
 	attempts, moved := 0, false
 	for attempts < writeAttempts {
 		attempts++
 		next, row, stored, err = s.decideConcept(ctx, tok, repo, b, p, parsed, known, knownNow, o.keepGeneration)
-		known, knownNow = nil, false
+		known, knownNow = nil, freeKnown
 		if err != nil {
 			// The home may hold nothing of the concept because the base moved since the store was chosen: the
 			// registry is asked, and the write is read and decided again in the database it names.
@@ -124,7 +130,8 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		if err := mayWriteReceipt(tok, stored, next, o.taskFields); err != nil {
 			return nil, nil, res, err
 		}
-		res, err = repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, next, stored, bundleManifest(b)))
+		so := storeWrite(tok, &o, next, stored, bundleManifest(b))
+		res, err = repo.UpsertConceptIn(ctx, row, b, tok.Name, so)
 		if errors.Is(err, store.ErrMoved) && !moved {
 			// The base was moved while the write waited at its row: nothing landed here, and the registry
 			// names the database now. The write runs there from its read, once.
@@ -135,10 +142,10 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 			b, repo, moved, attempts = current, other, true, 0
 			continue
 		}
-		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
-			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
+		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked || so.MustNotExist {
+			break // the write's answer: a checked conflict, a creation's, a lease, a failure — or the write itself
 		}
-		// An unchecked write that met another: read again, decide again.
+		// An unchecked write that met a concept, moved on since: read again, decide again.
 	}
 	if err != nil {
 		return nil, nil, store.UpsertConceptResult{}, s.writeAnswer(ctx, repo, tok, stored, err)
