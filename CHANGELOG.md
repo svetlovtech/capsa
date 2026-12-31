@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **mcp** — `memory_get` takes `items`: a mixed batch of up to twenty `{path, section?, offset?, limit?}` in one call, each answered under `documents` as one call with its path, section and limit answers it, one `error` per item that cannot be read. The byte budget keeps the longest prefix of whole items and the answer carries the rest under `next_items`, as they were asked and in their order, beside `dropped`: the call that goes on takes that list as it stands. An item that fits whole nowhere is cut as one call cuts it, `next_items` is never cut, and a list that cannot be answered while every item is named is refused — the way on always ends. `paths` and `sections` keep their cut and `dropped_paths` through the same reader. The batch form `paths` was used in 3 of 392 reads over seventeen days — it took neither sections nor limits, and a cut batch had no way on.
+
 ### Changed
 
 - **mcp** — `memory_search` answers ten hits by default, twenty before: the default is the tool's own, and the HTTP doors' search is answered the service's eight and `memory_context` holds five documents, as they were; `limit`, 1 to 50, is honoured as before. The default moves by its measure (2026-12-30): on the stand the page cut at its elbow moved no question at R@1 or at R@5 in any of the three modes while its answer fell to a quarter of the fifty's, and live twenty listing hits weigh 10 455 bytes and ten 5 364 — five 2 872, with the same top five; ten is the cautious half, and the way to five stays open by measure ([docs/mcp.md](docs/mcp.md) §4). The byte budget's rule is unchanged: a listing is cut from the end, counted in `hits_dropped`, only when the listing alone is over it. The catalog's bytes do not move: the schema's `limit` says the new default.

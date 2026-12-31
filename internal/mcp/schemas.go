@@ -135,7 +135,8 @@ const getSchema = `{
     "inspect": {"type": "boolean", "description": "` + descInspect + `"},
     "outline": {"type": "boolean", "description": "The headings in their order and no content; with section, those under it alone. Takes neither offset nor limit"},
     "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Paths in place of path: under documents, one entry per path as path alone answers, one that cannot be read with error. Takes neither offset nor limit, nor sections"},
-    "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Headings in place of section: under documents, one entry per heading as path with section answers"}
+    "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Headings in place of section: under documents, one entry per heading as path with section answers"},
+    "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "section": {"type": "string", "minLength": 1, "description": "` + descSection + `"}, "offset": {"type": "integer", "minimum": 0, "description": "` + descOffset + `"}, "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes of this item"}}, "required": ["path"], "additionalProperties": false}, "description": "In place of path, a mixed batch, e.g. [{path: runbooks/restore, section: Rollback}, {path: runbooks/rollback, limit: 800}]: under documents, one entry per item as path with its section, offset and limit answers it, one that cannot be read with error; those the byte budget left whole out come back under next_items. Takes neither path, paths, sections nor offset and limit of its own"}
   },
   "required": ["bundle"],
   "additionalProperties": false
