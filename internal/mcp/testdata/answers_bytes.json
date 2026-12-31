@@ -24,7 +24,8 @@
     {"tool": "task_update", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\",\"action\":\"complete\"}", "bytes": 79},
     {"tool": "memory_map", "call": "{\"bundle\":\"ops\"}", "bytes": 373},
     {"tool": "memory_start", "call": "{\"queue\":true,\"health\":true}", "bytes": 710},
-    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2072},
-    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4084}
+    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2074},
+    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4082},
+    {"tool": "memory_digest", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 3836}
   ]
 }
