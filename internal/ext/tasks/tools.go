@@ -42,16 +42,16 @@ var (
 	}
 	taskClaimTool = &gomcp.Tool{
 		Name: "task_claim",
-		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix, path that task; " +
-			"task:null when none is claimable: empty, blocked, addressed to another account or held; task_list shows them; " +
-			"renewed:true when this token already holds it. Call again before lease_expires_at; close with task_update.",
+		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix and counts the rest (queue_left); " +
+			"path takes that task; task:null when none is claimable: empty, blocked, another's or held; " +
+			"renewed:true when this token holds it. Call again before lease_expires_at; close with task_update.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
-		Description: "When the work is done, fails or changes hands, close, address or answer the task: complete, fail, cancel, " +
-			"assign, seen or declined (the addressee's receipt, with a reason), release with a handoff; reopen a closed one. " +
+		Description: "When the work is done, fails or changes hands, close, address or answer the task: complete or fail with its last note, " +
+			"cancel, assign, seen or declined (the addressee's receipt), release with a handoff; reopen. " +
 			"A claimed task is its holder's alone; an open one is any writer's.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
@@ -256,6 +256,10 @@ type taskClaimOutput struct {
 	// Context is what the memory holds on the task: present on a fresh
 	// claim that asked for it, absent otherwise (tasks_context.go).
 	Context *taskContextView `json:"context,omitempty"`
+	// QueueLeft is how many tasks are ready under the prefix after the one taken, the queue's own count
+	// by the board's order: an agent skips task_list before the next claim. Answered by next:true alone,
+	// when a task was taken; absent when none was (nothing is ready) and on a claim by path.
+	QueueLeft *int `json:"queue_left,omitempty"`
 }
 
 type taskUpdateInput struct {
@@ -266,6 +270,9 @@ type taskUpdateInput struct {
 	// Handoff goes with action release alone: where the holder stopped, a
 	// note of the task's journal written with the release, in one request.
 	Handoff string `json:"handoff"`
+	// Note goes with action complete or fail alone: the task's last note, written under the
+	// claim before the transition.
+	Note string `json:"note"`
 	// Assign goes with action assign alone: the addressee's login, or an empty
 	// string that clears it.
 	Assign *string `json:"assign"`
@@ -276,7 +283,7 @@ type taskUpdateOutput struct {
 	Path    string `json:"path"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
-	// Note is the handoff the release wrote; absent without one.
+	// Note is the note the action wrote — a release's handoff, or the last note of a complete or a fail; absent without one.
 	Note *noteRef `json:"note,omitempty"`
 	// Assign is the addressee the task stands with after the action — the one an assign stored, or the one every
 	// other action leaves as it was; absent when the task is addressed to nobody.
@@ -485,6 +492,7 @@ func (t *tools) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in ta
 		return nil, out, nil // nothing ready: task:null
 	}
 	out.Renewed = renewed
+	out.QueueLeft = task.QueueLeft
 	out.Task = t.claimed(task, nil)
 	if in.Context && !renewed {
 		// A read of its own, after the claim: a renewal answers none, as it
@@ -593,6 +601,10 @@ func (t *tools) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *ta
 	if in.Reason != "" && in.Action != "fail" && in.Action != "declined" {
 		return t.door.Invalid("task_update", "reason goes with action fail or declined alone: a %s writes no reason", in.Action), out, nil
 	}
+	if in.Note != "" && in.Action != "complete" && in.Action != "fail" {
+		// The schema cannot refuse the mix of two optional properties.
+		return t.door.Invalid("task_update", "note goes with action complete or fail alone: a %s writes no note", in.Action), out, nil
+	}
 	v, note, res := t.taskTransition(ctx, tok, in)
 	if res != nil {
 		return res, out, nil
@@ -613,10 +625,15 @@ func (t *tools) taskTransition(ctx context.Context, tok *store.Token, in *taskUp
 		err  error
 	)
 	switch in.Action {
-	case "complete":
-		v, err = t.door.Service().CompleteTask(ctx, tok, in.Bundle, in.Path)
-	case "fail":
-		v, err = t.door.Service().FailTask(ctx, tok, in.Bundle, in.Path, in.Reason)
+	case "complete", "fail":
+		if in.Note != "" {
+			return t.closedWithNote(ctx, tok, in)
+		}
+		if in.Action == "complete" {
+			v, err = t.door.Service().CompleteTask(ctx, tok, in.Bundle, in.Path)
+		} else {
+			v, err = t.door.Service().FailTask(ctx, tok, in.Bundle, in.Path, in.Reason)
+		}
 	case "cancel":
 		v, err = t.door.Service().CancelTask(ctx, tok, in.Bundle, in.Path)
 	case "release":
@@ -644,6 +661,24 @@ func (t *tools) taskTransition(ctx context.Context, tok *store.Token, in *taskUp
 		return nil, nil, t.taskUpdateFailure(ctx, in, err)
 	}
 	return v, note, nil
+}
+
+// closedWithNote is a complete or a fail carrying the task's last note: the note is written under the claim
+// first, then the transition — and the note is for the answer. A refusal or a failure is the answer.
+func (t *tools) closedWithNote(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
+	var (
+		out *service.ClosedTask
+		err error
+	)
+	if in.Action == "fail" {
+		out, err = t.door.Service().FailTaskWithNote(ctx, tok, in.Bundle, in.Path, in.Reason, in.Note)
+	} else {
+		out, err = t.door.Service().CompleteTaskWithNote(ctx, tok, in.Bundle, in.Path, in.Note)
+	}
+	if err != nil {
+		return nil, nil, t.taskUpdateFailure(ctx, in, err)
+	}
+	return out.ConceptView, &noteRef{ID: out.Note.ID, At: out.Note.At}, nil
 }
 
 // released is a release: with a handoff, through the release that writes the note with its version —

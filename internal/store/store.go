@@ -374,6 +374,9 @@ type Tasks interface {
 	CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error)
 	TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts map[int64]int, heads map[int64]TaskNote, err error)
 	ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, account, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
+	// CountReadyTasksIn counts the ready tasks of the bundle under the prefix by the queue's rule — what ClaimNextReadyTaskIn
+	// hands out, a task whose lease is live aside. A read of its own, in no transaction: the count of a moment.
+	CountReadyTasksIn(ctx context.Context, b *Bundle, prefix, account string) (int, error)
 	FillTaskRanks(ctx context.Context) (filled int, err error)
 	SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error
 	RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error)
