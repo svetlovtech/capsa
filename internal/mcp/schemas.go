@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"maps"
+	"slices"
 )
 
 // The input schemas of the tools, JSON Schema 2020-12 as the clients see them. Each tool's arguments are
@@ -116,14 +117,35 @@ func contextSchema() json.RawMessage {
 
 // packFields is the pack's `fields`: the search's keys of a hit but its passage — the listing's, the
 // same fifteen names, read from the search's constant — and the search's default set when absent. The
-// passage is the pack's own (passage_bytes), and a hit's size is no document's.
+// passage is the pack's own (passage_bytes), and a hit's size is no document's. The property is encoded
+// from its parts, never written as a text: a name is never spliced into a literal.
 var packFields = func() json.RawMessage {
-	names, err := json.Marshal(listingKeys)
-	if err != nil {
-		panic("memory_context's fields: " + err.Error()) // a constant of this package
+	var search struct {
+		Properties map[string]json.RawMessage `json:"properties"`
 	}
-	return json.RawMessage(`{"type":"array","items":{"type":"string","enum":` + string(names) +
-		`},"uniqueItems":true,"minItems":1,"description":"Keys of each document of a hit's but the passage, which the pack always carries; absent: path, title, heading, score, snippet, and bundle when none is given"}`)
+	if err := json.Unmarshal([]byte(searchSchema), &search); err != nil {
+		panic("memory_search's input schema: " + err.Error()) // a constant of this package
+	}
+	var fields struct {
+		Type  string `json:"type"`
+		Items struct {
+			Type string   `json:"type"`
+			Enum []string `json:"enum"`
+		} `json:"items"`
+		UniqueItems bool   `json:"uniqueItems"`
+		MinItems    int    `json:"minItems"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(search.Properties["fields"], &fields); err != nil {
+		panic("memory_search's input schema: fields: " + err.Error()) // a constant of this package
+	}
+	fields.Items.Enum = slices.Clone(listingKeys)
+	fields.Description = "Keys of each document of a hit's but the passage, which the pack always carries; absent: path, title, heading, score, snippet, and bundle when none is given"
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		panic("memory_context's fields: " + err.Error()) // the parts encode, as the search's did
+	}
+	return raw
 }()
 
 // packProperties are the pack's own four arguments, each a bound the schema names.
