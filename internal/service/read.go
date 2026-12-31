@@ -120,10 +120,15 @@ func (s *Service) ReadPassages(ctx context.Context, tok *store.Token, req *ReadR
 			sec = readSectionOf(body, section)
 		}
 		first := -1
-		for i := range chunks {
-			if chunkHolds(chunks[i], sec) {
-				first = i
-				break
+		switch {
+		case section == "":
+			first = 0
+		case sec != nil:
+			for i := range chunks {
+				if chunkHolds(chunks[i], sec) {
+					first = i
+					break
+				}
 			}
 		}
 		switch {
