@@ -482,12 +482,17 @@ a server: it needs the database.`,
 func newIndexCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "index",
-		Short: "Embed chunks a write or an import left pending — pictures by a model that takes them — and make the near edges",
+		Short: "Embed chunks a write or an import left pending — pictures by a model that takes them — and make the near edges and the table of the acronyms",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
 			if err != nil {
 				return err
+			}
+			// The table of the acronyms is made first: a bundle imported before it has none, and the pass asks no provider.
+			acronyms, err := svc.AcronymsPass(cmd.Context())
+			if err != nil {
+				return fmt.Errorf("make the table of the acronyms: %w", err)
 			}
 			step, err := embedPending(cmd.Context(), svc, true)
 			noteRefused(os.Stderr, step.IndexResult)
@@ -501,8 +506,9 @@ func newIndexCmd(c *cli) *cobra.Command {
 				service.IndexResult
 				Normalised int  `json:"normalised_words,omitempty"`
 				Near       int  `json:"near_edges,omitempty"`
+				Acronyms   int  `json:"acronyms,omitempty"`
 				Analyzed   bool `json:"analyzed"`
-			}{step.IndexResult, step.Normalised, step.Near, analyzed})
+			}{step.IndexResult, step.Normalised, step.Near, acronyms, analyzed})
 			if err != nil {
 				return err
 			}
