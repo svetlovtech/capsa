@@ -317,7 +317,7 @@ func TestAPictureTheModelRefusesIsAskedOnceAModel(t *testing.T) {
 	assert.Zero(t, again.Images+again.ImagesUnembedded, "judged so before: the tick writes nothing")
 
 	// Another identity — the title before the text — is another model: the picture is asked again and judged again.
-	svc.cfg.EmbeddingsTitleFirst = true
+	svc.cfg.EmbeddingsRecipe = RecipeV2
 	other, err := svc.IndexPass(t.Context(), 8)
 	require.NoError(t, err)
 	assert.Equal(t, 4, r.refusals, "the batch and the picture alone, for the other model")

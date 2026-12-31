@@ -171,7 +171,7 @@ func (s *Store) ListPendingChunks(ctx context.Context, limit int, model string) 
 // ($2 is the store's width): a page reads its rows' vectors, never the table's. A chunk of an empty text — a
 // picture's, whose vector is a multimodal model's and no text's — is in no page: nothing is sent of it.
 var pendingAfterHead = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, c.id, c.path, c.version, COALESCE(c.data->>'title', ''),
-	(` + fmt.Sprintf(otherWidth, "k", 2) + `)
+	COALESCE(c.data->>'description', ''), (` + fmt.Sprintf(otherWidth, "k", 2) + `)
 	FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE k.pending AND k.queued > $1 AND k.text <> ''`
 
 // pendingAfterOrder is the page's order.

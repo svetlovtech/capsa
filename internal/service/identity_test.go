@@ -17,15 +17,17 @@ import (
 // was a setting) the identity is the bare model's name, or `<model>@v2` — so every database already stored
 // stays valid whatever the shipped width becomes; at another width it is another identity, never ranked with the configured one.
 func TestVectorIdentityCarriesTheWidth(t *testing.T) {
-	assert.Empty(t, VectorIdentity("", false, 768), "no model: no identity")
-	assert.Equal(t, "m", VectorIdentity("m", false, store.VectorDim), "the shipped width keeps the bare name")
-	assert.Equal(t, "m@v2", VectorIdentity("m", true, store.VectorDim), "and the recipe's form")
-	assert.Equal(t, "m", VectorIdentity("m", false, store.FirstVectorDim), "the first width keeps the bare name too: a database stored at it stays valid")
-	assert.Equal(t, "m@v2", VectorIdentity("m", true, store.FirstVectorDim))
-	assert.Equal(t, "m@768", VectorIdentity("m", false, 768))
-	assert.Equal(t, "m@v2@768", VectorIdentity("m", true, 768), "the recipe, then the width")
-	assert.Equal(t, "m@64", VectorIdentity("m", false, 64))
-	assert.NotEqual(t, VectorIdentity("m", false, 768), VectorIdentity("m", false, 640), "two widths are two identities")
+	assert.Empty(t, VectorIdentity("", RecipeV1, 768), "no model: no identity")
+	assert.Equal(t, "m", VectorIdentity("m", RecipeV1, store.VectorDim), "the shipped width keeps the bare name")
+	assert.Equal(t, "m@v2", VectorIdentity("m", RecipeV2, store.VectorDim), "and the recipe's form")
+	assert.Equal(t, "m", VectorIdentity("m", RecipeV1, store.FirstVectorDim), "the first width keeps the bare name too: a database stored at it stays valid")
+	assert.Equal(t, "m@v2", VectorIdentity("m", RecipeV2, store.FirstVectorDim))
+	assert.Equal(t, "m@768", VectorIdentity("m", RecipeV1, 768))
+	assert.Equal(t, "m@v2@768", VectorIdentity("m", RecipeV2, 768), "the recipe, then the width")
+	assert.Equal(t, "m@v3", VectorIdentity("m", RecipeV3, store.VectorDim), "v3 is its own identity")
+	assert.Equal(t, "m@v3@768", VectorIdentity("m", RecipeV3, 768))
+	assert.Equal(t, "m@64", VectorIdentity("m", RecipeV1, 64))
+	assert.NotEqual(t, VectorIdentity("m", RecipeV1, 768), VectorIdentity("m", RecipeV1, 640), "two widths are two identities")
 }
 
 // A corpus of a 768-wide model is stored, searched and found at 768: the service records every

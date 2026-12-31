@@ -20,6 +20,11 @@ type Stats struct {
 	// did not make, waiting to be made again by the worker or `capsa index`.
 	// Zero without a provider.
 	StaleEmbeddings int `json:"stale_embeddings"`
+	// VectorIdentities counts the chunks that carry a vector, by the identity recorded on them — the model, the
+	// recipe and the width as one string (`<model>@v3`): the recipe every stored vector is at, beside the configured
+	// one (`stale_embeddings` is their sum under another identity). Over every database, as NearWaiting; empty
+	// with no vector stored.
+	VectorIdentities map[string]int64 `json:"vector_identities"`
 	// NearWaiting counts the concepts that wait for their near edges: made by
 	// the worker's pass or by `capsa index`, from the vectors already stored.
 	NearWaiting int64 `json:"near_waiting"`
@@ -72,6 +77,10 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
+	identities, err := s.vectorIdentities(ctx)
+	if err != nil {
+		return nil, err
+	}
 	words, err := s.waitingNormalisedWords(ctx)
 	if err != nil {
 		return nil, err
@@ -97,9 +106,30 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 		return nil, err
 	}
 	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, NearWaiting: waiting,
-		WordsWaiting: words, BlobsWaiting: blobsWaiting, AssetsUnread: unread, ImagesUnembedded: images,
+		WordsWaiting: words, VectorIdentities: identities,
+		BlobsWaiting: blobsWaiting, AssetsUnread: unread, ImagesUnembedded: images,
 		ImagesUnembeddedBy: imagesBy, Blobs: blobs,
 		Resends: s.repo.Resends()}, nil
+}
+
+// vectorIdentities is the count of the chunks that carry a vector, by the identity recorded on them, over every
+// database — the home's first, and the sum.
+func (s *Service) vectorIdentities(ctx context.Context) (map[string]int64, error) {
+	out := map[string]int64{}
+	err := s.walkDatabases(ctx, "vector_identities", func(ctx context.Context, repo store.Store, _ string) error {
+		m, err := repo.CountVectorIdentities(ctx, "")
+		if err != nil {
+			return fmt.Errorf("count the vectors by their identity: %w", err)
+		}
+		for identity, n := range m {
+			out[identity] += n
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, wrap("vector identities", err)
+	}
+	return out, nil
 }
 
 // imagesUnembedded is the count of the pictures without a vector for the configured model over every database — the
