@@ -1045,3 +1045,34 @@ func TestEvalRunUnderTheArmsOfTheWords(t *testing.T) {
 		assert.Equal(t, 100.0, metrics["R@5"], "%s: the gold document retrieved", name)
 	}
 }
+
+// The pseudo-relevance feedback finds a document the first pass alone cannot, through the command. The fixture's index
+// counts thirty six chunks, so a term three of them hold stands in the frequency band (`eval.PRFBandLow`..`PRFBandHigh`,
+// a term's share of the indexed chunks): the question's words reach two documents on its subject and neither is the gold
+// one, which shares a term with them and not one word with the question — the first pass cannot rank it, and `--mode fts`
+// alone leaves it out of the five hits; the term joins the query, and `--arm prf-words` retrieves it.
+func TestEvalRunFindsThroughTheGrownQuery(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	fixture, err := filepath.Abs("../../internal/eval/testdata/prf/band")
+	require.NoError(t, err)
+	run := func(arms ...string) map[string]any {
+		code, printed := runArgs(t, append([]string{cmdEval, cmdEvalRun, flagCorpus, filepath.Join(fixture, "bundle"), flagQuestions,
+			filepath.Join(fixture, "questions.json"), flagMode, modeFTS, "--slug", "prf-band"}, arms...)...)
+		require.Equal(t, 0, code, printed.stderr)
+		doc := mustJSON(t, printed)
+		assert.EqualValues(t, 1, doc["answerable"], "the question with a gold document")
+		return doc
+	}
+	r5 := func(doc map[string]any) any {
+		metrics, ok := doc["metrics"].(map[string]any)
+		require.True(t, ok)
+		return metrics["R@5"]
+	}
+	assert.Equal(t, 0.0, r5(run()), "the first pass alone: the gold document is not among the five hits")
+	grown := run("--arm", "prf-words")
+	arm, ok := grown["arm"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "prf-words", arm["fusion"])
+	assert.Equal(t, 100.0, r5(grown), "the term the first pass's documents hold joins the query: the gold document is retrieved")
+}
