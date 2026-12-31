@@ -161,8 +161,10 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 	// replace_with joined them with the substitute, and its clear with the frontmatter's operation; memory_deprecate's
 	// source — memory_search's own entry, taken by the filter form — closed the thirteen; the tasks' three joined
 	// them with an addressee, each a login of at most 64 characters: task_create's assign, task_list's assignee and
-	// task_update's assign; task_update's note, a closing note of at most 2000 characters, joined them last.
-	assert.Equal(t, 17, bounded, "the bounded arguments of the writer's catalog")
+	// task_update's assign; task_update's note, a closing note of at most 2000 characters, joined them
+	// last; memory_read's query, the question each document is read by, at most 8192 characters, joined
+	// them after.
+	assert.Equal(t, 18, bounded, "the bounded arguments of the writer's catalog")
 
 	// under carries no maxLength, as rename does: its bound is the request's own, and on this door the body
 	// stands over it before an argument is read — the answer names that bound, never a word of the value.

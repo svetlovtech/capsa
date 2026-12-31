@@ -305,12 +305,12 @@ func TestMemoryReadNamesASectionTheOutlineHolds(t *testing.T) {
 
 	// The breadcrumb's last link names a section of its own: the text is that section's, and the heading
 	// the breadcrumb whole.
-	f.put(t, opsBundle, "notes/deep", "---\ntype: Note\ntitle: Deep\n---\n# Top\n\n"+strings.Repeat("top line. ", 80)+"\n\n## Top > Deep\n\ndeep line here\n")
-	deep := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/deep"],"query":"deep","section":"Deep"}`)
+	f.put(t, opsBundle, "notes/deep", "---\ntype: Note\ntitle: Deep\n---\n# Top\n\n"+strings.Repeat("top line. ", 80)+"\n\n## Interior\n\ninterior line here\n")
+	deep := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/deep"],"query":"interior","section":"Interior"}`)
 	docs = packObjects(t, deep, "documents")
 	require.Len(t, docs, 1)
-	assert.Equal(t, "Top > Deep", docs[0]["heading"])
-	assert.Contains(t, docs[0]["passage"], "deep line here")
+	assert.Equal(t, "Top > Interior", docs[0]["heading"], "the heading is the breadcrumb whole")
+	assert.Contains(t, docs[0]["passage"], "interior line here")
 	assert.NotContains(t, docs[0]["passage"], "top line", "the parent section's text stays out")
 }
 
@@ -318,7 +318,7 @@ func TestMemoryReadNamesASectionTheOutlineHolds(t *testing.T) {
 // the chunk the query's terms are in, and the vectors say pending only when no vector of the configured
 // identity stands. The ordinary searches keep the tasks out; a read of one named document admits it.
 func TestMemoryReadsANamedTask(t *testing.T) {
-	taskFile := "---\ntype: Task\nstatus: open\ntitle: Ship\n---\n# One\n\n" + strings.Repeat("first task line. ", 50) + "\n\n# Two\n\n" + strings.Repeat("the second task waits. ", 50) + "kubernetes\n"
+	taskFile := "---\ntype: Task\nstatus: open\ntitle: Ship\n---\n# One\n\n" + strings.Repeat("first task line. ", 45) + "\n\n# Two\n\nkubernetes, " + strings.Repeat("the second task waits. ", 32) + "\n"
 
 	// The words: the chunk the query's term is in answers, not the task's first.
 	f := newFixtureWithoutProvider(t)
@@ -396,66 +396,85 @@ func TestMemoryReadKeysAndCountsTheDocumentsItKeeps(t *testing.T) {
 	assert.Equal(t, float64(1), readsOf(e, "notes/c"))
 	assert.Equal(t, float64(0), readsOf(e, "notes/b"), "the document the call did not name")
 
-	// The byte budget drops a document from the end: it is not named, and no opening is counted for it.
-	// The budget is one byte under the answer that holds all three with no passage, so no cap fits and
-	// the third document goes.
-	probe := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"query":"note","passage_bytes":0,"inspect":true}`)
-	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: jsonBytes(probe) - 1})
+	// The byte budget drops documents from the end: a dropped document is not named and counts no
+	// opening, a kept one is named and counts one. The budget is the answer that holds the three with
+	// no passage: with the flag the cut raises (truncated) it is over it at every cap, and the
+	// documents go until the answer is under it again.
+	probeThree := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"query":"note","passage_bytes":0,"inspect":true}`)
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: jsonBytes(probeThree) + 8})
 	wide := f.endpoint(t, f.plain[tokenReader])
+	before := map[string]float64{}
+	for _, p := range []string{"notes/a", "notes/b", "notes/c"} {
+		before[p] = readsOf(e, p)
+	}
 	got := wide.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"query":"note"}`)
-	require.Equal(t, float64(1), got["dropped"], "the third document is dropped")
-	assert.Equal(t, []string{key("notes/a"), key("notes/b")}, last().Targets, "the dropped document is not named")
-	assert.Equal(t, float64(2), readsOf(wide, "notes/a"), "the kept documents are the openings")
-	assert.Equal(t, float64(1), readsOf(wide, "notes/c"), "a dropped document is no read of it")
-	assert.Equal(t, float64(0), readsOf(wide, "notes/b"), "the document the first call did not keep")
-
+	row := last() // the read's own row, before any list makes one
+	dropped, ok := got["dropped"].(float64)
+	require.True(t, ok && dropped > 0, "the budget drops a document")
+	gone := map[string]bool{}
+	for _, p := range got["dropped_paths"].([]any) {
+		gone[p.(string)] = true
+	}
+	require.Len(t, got["documents"].([]any), 3-int(dropped), "the answer holds the kept documents alone")
+	for _, d := range packObjects(t, got, "documents") {
+		p := d["path"].(string)
+		if gone[p] {
+			continue
+		}
+		assert.Contains(t, row.Targets, key(p), "%s: a kept document is named", p)
+		assert.Equal(t, before[p]+1, readsOf(e, p), "%s: a kept document is one opening", p)
+	}
+	for p := range gone {
+		assert.NotContains(t, row.Targets, key(p), "%s: a dropped document is not named", p)
+		assert.Equal(t, before[p], readsOf(e, p), "%s: a dropped document is no read of it", p)
+	}
 	// An inspected call is a look: no row, and no opening.
-	before := readsOf(wide, "notes/a")
+	opened := readsOf(wide, "notes/a")
 	count := rows()
 	inspected := wide.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/a"],"query":"note","inspect":true}`)
 	require.Len(t, listed(t, inspected), 1)
 	assert.Equal(t, count, rows(), "an inspected call leaves no row")
-	assert.Equal(t, before, readsOf(wide, "notes/a"), "inspect counts nothing")
+	assert.Equal(t, opened, readsOf(wide, "notes/a"), "inspect counts nothing")
 }
 
 // The cap the budget cuts the passages by is the largest that fits: a passage's size does not grow with
 // the cap — a cut one ends in a marker and a whole one does not — so the breakpoints stand beside the
-// search by halves, and the answer is never a smaller cap than the largest that fits.
+// search by halves, and the answer is never a smaller cap than the largest that fits. The budget stands
+// at the answer that holds the short passage whole and the long one cut by one byte, so every larger cap
+// is over it, and the largest cap that fits is the crossing itself.
 func TestMemoryReadCutsToTheLargestCapThatFits(t *testing.T) {
 	f := newFixture(t)
 	small := &Server{opts: f.srv.opts}
 	title := strings.Repeat("t", 500) // a long title: the answer's weight beside the passages
 	long, short := strings.Repeat("x", 800), strings.Repeat("y", 201)
-	build := func() (*readOutput, []string) {
-		out := &readOutput{Mode: "vector", Documents: []service.ReadDocument{
-			{Path: "a", Title: title, Passage: long, Score: 1, Version: 1},
-			{Path: "b", Title: title, Passage: short, Score: 1, Version: 1},
+	const passageBytes = 800
+	at := func(c int) readOutput {
+		return readOutput{Mode: "vector", Truncated: true, Documents: []service.ReadDocument{
+			{Path: "a", Title: title, Passage: packPassage(long, c), Score: 1, Version: 1},
+			{Path: "b", Title: title, Passage: packPassage(short, c), Score: 1, Version: 1},
 		}}
-		return out, []string{long, short}
 	}
-	const passageBytes, budget = 800, 1029
-	small.opts.MaxResultBytes = budget
-	out, texts := build()
-	small.fitRead(out, texts, passageBytes)
-	require.True(t, small.fits(out), "the answer is within the budget")
-	require.Len(t, out.Documents, 2, "nothing was dropped")
+	// The budget at the answer of cap 201, where the short passage turns whole: a cap above cuts the
+	// long passage by one byte less and is over the budget by the byte the marker loses — and the
+	// search by halves alone, refused at 200, never asks above the 199 it stepped down to.
+	small.opts.MaxResultBytes = jsonBytes(at(201))
 
-	// The cap is the largest that fits: the whole answer at it, byte for byte — a search by halves alone
-	// steps over the cap that crosses a passage from cut to whole.
+	out := at(passageBytes)
+	texts := []string{long, short}
+	small.fitRead(&out, texts, passageBytes)
+	require.True(t, small.fits(&out), "the answer is within the budget")
+	require.Len(t, out.Documents, 2, "nothing was dropped")
+	require.True(t, out.Truncated)
+
 	largest := 0
 	for c := passageBytes; c >= 0; c-- {
-		candidate := *out
-		candidate.Documents = slices.Clone(out.Documents)
-		for i := range candidate.Documents {
-			candidate.Documents[i].Passage = packPassage(texts[i], c)
-		}
-		if small.fits(&candidate) {
+		if small.fits(at(c)) {
 			largest = c
 			break
 		}
 	}
 	require.Positive(t, largest, "a cap that fits stands")
-	assert.Equal(t, packPassage(long, largest), out.Documents[0].Passage, "the largest cap that fits")
-	assert.Equal(t, packPassage(short, largest), out.Documents[1].Passage, "the largest cap that fits")
-	assert.True(t, out.Truncated)
+	require.Equal(t, 201, largest, "the cap the short passage turns whole at")
+	assert.Equal(t, packPassage(long, largest), out.Documents[0].Passage, "the answer is the largest cap that fits")
+	assert.Equal(t, packPassage(short, largest), out.Documents[1].Passage, "the answer is the largest cap that fits")
 }

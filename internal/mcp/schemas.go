@@ -239,7 +239,7 @@ const listSchema = `{
 const readSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
     "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "The documents to read, 1 to 20; each is answered in this order, a wrong one with its error"},
     "query": {"type": "string", "minLength": 1, "maxLength": 8192, "description": "The question each document is read by"},
     "passage_bytes": {"type": "integer", "minimum": 0, "maximum": 4000, "description": "Bytes of each passage; default 800, 0 none"},
