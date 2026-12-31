@@ -119,20 +119,21 @@ of its own — 5 bytes more in every set that lists the tool, within every ceili
 schema, `queries` and `facets` in its input and its anyOf of the two, 2 558 bytes more on the tool's entry
 in every set and profile — and every set lists the tool:
 Then, over that tree, `feat(mcp): memory_get reads a folder as a stream: a prefix and a cursor, whole files to the byte budget` (#1577) landed: +667 B on all/all, all/read, all/write, core/all, core/read, core/write, memory+lint/all, memory+lint/read, memory+lint/write, memory+tasks/all, memory+tasks/read, memory+tasks/write, memory/all, memory/read, memory/write (measured on the merged tree by the hand, between two landings).
+Then, over that tree, `feat(mcp): task_list takes fields and answers the board's counts, task_claim with context answers passages` (#1567) landed: +663 B on all/all, all/write, memory+tasks/all, memory+tasks/write; +592 B on all/read, memory+tasks/read (measured on the merged tree by the hand, between two landings).
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 353 68 | 353 68 |
-| `all` | `write` | 22 | 582 15 | 582 15 |
-| `all` | `all` | 22 | 582 15 | 582 15 |
+| `all` | `read` | 11 | 359 60 | 359 60 |
+| `all` | `write` | 22 | 588 78 | 588 78 |
+| `all` | `all` | 22 | 588 78 | 588 78 |
 | `memory` | `read` | 8 | 270 07 | 270 07 |
 | `memory` | `write` | 15 | 423 83 | 423 83 |
 | `memory` | `all` | 15 | 423 83 | 423 83 |
 | `memory+lint` | `read` | 10 | 331 77 | 331 77 |
 | `memory+lint` | `write` | 17 | 485 53 | 485 53 |
 | `memory+lint` | `all` | 17 | 485 53 | 485 53 |
-| `memory+tasks` | `read` | 9 | 291 98 | 291 98 |
-| `memory+tasks` | `write` | 20 | 520 45 | 520 45 |
-| `memory+tasks` | `all` | 20 | 520 45 | 520 45 |
+| `memory+tasks` | `read` | 9 | 297 90 | 297 90 |
+| `memory+tasks` | `write` | 20 | 527 08 | 527 08 |
+| `memory+tasks` | `all` | 20 | 527 08 | 527 08 |
 | `core` | `read` | 4 | 165 75 | 165 75 |
 | `core` | `write` | 6 | 234 85 | 234 85 |
 | `core` | `all` | 6 | 234 85 | 234 85 |
