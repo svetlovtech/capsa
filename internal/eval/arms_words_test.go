@@ -100,7 +100,7 @@ func (f *fakeWords) SearchFTSGrown(_ context.Context, text string, terms []strin
 	f.grownText, f.grownTerms, f.grown = text, terms, filter
 	return f.hits, f.refusing
 }
-func (f *fakeWords) TermDocs(context.Context, []string) (int, map[string]int, error) {
+func (f *fakeWords) TermDocs(context.Context, []string) (indexed int, docs map[string]int, err error) {
 	return f.indexed, f.docs, f.refusing
 }
 func (f *fakeWords) IndexWords(text string) []string {
@@ -111,9 +111,9 @@ func (f *fakeWords) IndexWords(text string) []string {
 }
 
 // walkOf is a WordsOf over the databases given, in their order; the walk is counted.
-func walkOf(databases ...*fakeWords) (WordsOf, *int) {
-	walks := new(int)
-	return func(_ context.Context, tok *store.Token, ask func(Words) error) error {
+func walkOf(databases ...*fakeWords) (of WordsOf, walks *int) {
+	walks = new(int)
+	return func(_ context.Context, _ *store.Token, ask func(Words) error) error {
 		*walks++
 		for _, d := range databases {
 			if err := ask(d); err != nil {

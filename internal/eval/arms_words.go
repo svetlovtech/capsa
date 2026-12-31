@@ -94,8 +94,11 @@ func (e *everyWords) FillDualWords(ctx context.Context) (int, error) {
 	var total int
 	err := e.each(ctx, func(w Words) error {
 		n, err := w.FillDualWords(ctx)
+		if err != nil {
+			return fmt.Errorf("a database: %w", err)
+		}
 		total += n
-		return err
+		return nil
 	})
 	return total, err
 }
@@ -124,13 +127,12 @@ func (e *everyWords) SearchFTSGrown(ctx context.Context, text string, terms []st
 	return e.merged(ctx, limit, func(w Words) ([]store.Hit, error) { return w.SearchFTSGrown(ctx, text, terms, f, limit) })
 }
 
-func (e *everyWords) TermDocs(ctx context.Context, terms []string) (int, map[string]int, error) {
-	var indexed int
-	docs := make(map[string]int, len(terms))
-	err := e.each(ctx, func(w Words) error {
+func (e *everyWords) TermDocs(ctx context.Context, terms []string) (indexed int, docs map[string]int, err error) {
+	docs = make(map[string]int, len(terms))
+	err = e.each(ctx, func(w Words) error {
 		n, d, err := w.TermDocs(ctx, terms)
 		if err != nil {
-			return err
+			return fmt.Errorf("a database: %w", err)
 		}
 		indexed += n
 		for t, c := range d {
