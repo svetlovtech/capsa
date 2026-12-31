@@ -27,22 +27,25 @@ import (
 
 var (
 	taskCreateTool = &gomcp.Tool{
-		Name: "task_create",
+		Name:  "task_create",
+		Title: "Create a task",
 		Description: "When the user speaks of a task, leave work in capsa for later or for another agent; depends_on are tasks to finish first; " +
 			"assign names the account it is for. Does not claim it: task_claim does.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskCreateSchema),
 	}
 	taskListTool = &gomcp.Tool{
-		Name: "task_list",
+		Name:  "task_list",
+		Title: "List tasks",
 		Description: "To see what is open: a bundle's tasks in path order, the order task_claim next follows; " +
 			"ready ones, blocked ones with blocked_by; other statuses with status; assignee (a login or mine): every bundle without bundle; " +
-			"fields picks a row's keys; view board: ready ones; counts always. memory_search never shows them.",
+			"fields picks keys, view board: ready ones, counts always. memory_search never shows them. Follow next_cursor.",
 		Annotations: &mcp.ReadOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
 	taskClaimTool = &gomcp.Tool{
-		Name: "task_claim",
+		Name:  "task_claim",
+		Title: "Claim a task",
 		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix and counts the rest (queue_left); " +
 			"path takes that task; task:null when none is claimable: empty, blocked, another's or held; " +
 			"renewed:true when this token holds it. Call again before lease_expires_at; close with task_update.",
@@ -50,7 +53,8 @@ var (
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
-		Name: "task_update",
+		Name:  "task_update",
+		Title: "Update a task",
 		Description: "When the work is done, fails or changes hands, close, address or answer the task: complete or fail with its last note, " +
 			"cancel, assign, seen or declined (the addressee's receipt), release with a handoff; reopen. " +
 			"A claimed task is its holder's alone; an open one is any writer's.",
@@ -58,7 +62,8 @@ var (
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
 	taskNoteTool = &gomcp.Tool{
-		Name: "task_note",
+		Name:  "task_note",
+		Title: "Note a task",
 		Description: "As you work, under your claim, leave a note — where you stopped; task_claim's answer carries the newest notes. " +
 			"Refused under another token's claim. Writes no status, no version; under your live lease it renews the lease. " +
 			"A note is 2000 characters at most; longer work is memory_store's.",

@@ -28,7 +28,8 @@ const fixApply = "apply"
 const fixDryRun = "dry_run"
 
 var lintTool = &gomcp.Tool{
-	Name: "okf_lint",
+	Name:  "okf_lint",
+	Title: "Lint a bundle",
 	Description: "Before you store a draft (content, with path as its id), or to judge a bundle or one concept (bundle and path), check OKF conformance: errors are non-conformance, warnings what an agent trips on. " +
 		"Changes nothing unless fix is apply (write scope, a whole bundle).",
 	Annotations: &additive,

@@ -1,6 +1,6 @@
 package mcp
 
-// The agreement — the server's built-in instructions — as the tests hold it: its eight rules by
+// The agreement — the server's built-in instructions — as the tests hold it: its nine rules by
 // their opening words, what a scope set keeps of them, the house's text after it.
 
 import (
@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ruleOpenings are the eight rules by their opening words, in their order: the contract.
+// ruleOpenings are the nine rules by their opening words, in their order: the contract.
 var ruleOpenings = []string{
 	"**Search before you decide.**",
 	"**Read whole what matters.**",
@@ -24,6 +24,7 @@ var ruleOpenings = []string{
 	"**Name the source.**",
 	"**capsa is the store.**",
 	"**No secrets.**",
+	"**Batch reads.**",
 }
 
 // ruleIndex is where a text carries a rule, numbered at its place; -1 when it does not.
@@ -68,14 +69,14 @@ func openingCount(text string) (int, bool) {
 
 // agreements are the three agreements a scope set reads, by the count of their rules.
 var agreements = map[string]string{
-	"eight rules": defaultInstructions,
-	"seven rules": agreement(false, true),
-	"six rules":   agreement(false, false),
+	"nine rules":  defaultInstructions,
+	"eight rules": agreement(false, true),
+	"seven rules": agreement(false, false),
 }
 
-func TestAgreementIsEightRulesInOrder(t *testing.T) {
+func TestAgreementIsNineRulesInOrder(t *testing.T) {
 	text := defaultInstructions
-	assert.True(t, opensWithCount(text, 8), "the opening names eight rules")
+	assert.True(t, opensWithCount(text, 9), "the opening names nine rules")
 	place, ok := inOrder(text, ruleOpenings)
 	assert.True(t, ok, "rule %d is not at its place", place)
 	assert.True(t, strings.HasSuffix(text, "\n\n"+agreementClosing), "the closing line stands last")
@@ -86,26 +87,26 @@ func TestAgreementIsEightRulesInOrder(t *testing.T) {
 	}
 }
 
-// TestAgreementWithoutTheTaskTools: the seven rules, numbered as seven, and no task's name.
+// TestAgreementWithoutTheTaskTools: the eight rules, numbered as eight, and no task's name.
 func TestAgreementWithoutTheTaskTools(t *testing.T) {
 	text := agreement(false, true)
-	assert.True(t, opensWithCount(text, 7), "the opening names seven rules")
-	place, ok := inOrder(text, []string{ruleOpenings[0], ruleOpenings[1], ruleOpenings[3], ruleOpenings[4], ruleOpenings[5], ruleOpenings[6], ruleOpenings[7]})
+	assert.True(t, opensWithCount(text, 8), "the opening names eight rules")
+	place, ok := inOrder(text, []string{ruleOpenings[0], ruleOpenings[1], ruleOpenings[3], ruleOpenings[4], ruleOpenings[5], ruleOpenings[6], ruleOpenings[7], ruleOpenings[8]})
 	assert.True(t, ok, "rule %d is not at its place", place)
 	assert.NotContains(t, text, "task_")
-	assert.NotContains(t, text, "\n\n8. ")
+	assert.NotContains(t, text, "\n\n9. ")
 }
 
-// TestAgreementWithoutTheStore: a read token has no memory_store — the six rules that name no tool
-// it lacks, numbered as six; the two rules of a fact stand, for they name no tool.
+// TestAgreementWithoutTheStore: a read token has no memory_store — the seven rules that name no tool
+// it lacks, numbered as seven; the two rules of a fact and the batch stand, for they name no tool it lacks.
 func TestAgreementWithoutTheStore(t *testing.T) {
 	text := agreement(false, false)
-	assert.True(t, opensWithCount(text, 6), "the opening names six rules")
-	place, ok := inOrder(text, []string{ruleOpenings[0], ruleOpenings[1], ruleOpenings[4], ruleOpenings[5], ruleOpenings[6], ruleOpenings[7]})
+	assert.True(t, opensWithCount(text, 7), "the opening names seven rules")
+	place, ok := inOrder(text, []string{ruleOpenings[0], ruleOpenings[1], ruleOpenings[4], ruleOpenings[5], ruleOpenings[6], ruleOpenings[7], ruleOpenings[8]})
 	assert.True(t, ok, "rule %d is not at its place", place)
 	assert.NotContains(t, text, "task_")
 	assert.NotContains(t, text, toolMemoryStore)
-	assert.NotContains(t, text, "\n\n7. ")
+	assert.NotContains(t, text, "\n\n8. ")
 }
 
 // TestAgreementCountsItsRules: the opening names as many rules as the text numbers — on the three
@@ -135,8 +136,8 @@ func TestAgreementCeiling(t *testing.T) {
 // TestAgreementNamesNoToolOutsideTheCatalog: on every group set and scope profile, a rule that
 // names a tool stands in the instructions exactly when tools/list has the tool, and every tool
 // the instructions name is one the token has. The rules that name no tool a set lacks stand in
-// every set: read whole what matters (memory_get, which every set has), one fact to one document
-// and the source named.
+// every set: read whole what matters and the batch (memory_get, which every set has), one fact to
+// one document and the source named.
 func TestAgreementNamesNoToolOutsideTheCatalog(t *testing.T) {
 	for _, set := range groupSets {
 		for _, p := range scopeProfiles {
@@ -153,8 +154,8 @@ func TestAgreementNamesNoToolOutsideTheCatalog(t *testing.T) {
 						assert.NotContains(t, instructions, rule, "a set without %s reads no rule that names it", named)
 					}
 				}
-				for _, rule := range []string{ruleOneFact, ruleSource} {
-					assert.Contains(t, instructions, rule, "a rule that names no tool stands in every set")
+				for _, rule := range []string{ruleOneFact, ruleSource, ruleBatch} {
+					assert.Contains(t, instructions, rule, "a rule that names no tool the set lacks stands in every set")
 				}
 				for _, named := range namedTool.FindAllStringSubmatch(instructions, -1) {
 					assert.Contains(t, names, named[1], "the instructions name %s: the token has it", named[1])

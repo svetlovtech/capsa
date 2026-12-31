@@ -28,7 +28,8 @@ var attached = gomcp.ToolAnnotations{
 // attachTool is memory_attach: a file by its URL or its path becomes a Document, and bytes become an asset.
 // It summarises nothing: a reader reads the text, as the door of a file does.
 var attachTool = &gomcp.Tool{
-	Name: "memory_attach",
+	Name:  "memory_attach",
+	Title: "Attach a file",
 	Description: "Attach a file to a bundle: by its URL (http, https) or a path under CAPSA_FILE_ROOTS as a Document, " +
 		"or by content_base64 as an asset (CAPSA_FILES_DIR). Bytes stored under their SHA-256; a reader reads the text, " +
 		"never a model. Example: {\"bundle\": \"ops\", \"url\": \"https://example.com/a.pdf\"}.",
