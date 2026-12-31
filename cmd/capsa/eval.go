@@ -684,9 +684,14 @@ func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit in
 // wordsDoors opens the store the arms of the words read through: the dual
 // index is made and filled by the run itself, after its import — never by a
 // start. The answered function closes the store; nil when no arm needs it.
+// An arm of the words is refused here, where the normalisation is off: the
+// store refuses it after, and the import would have written the corpus.
 func (c *cli) wordsDoors(cmd *cobra.Command, fused []eval.Fusion) (eval.Words, func(), error) {
 	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsWordArm(a.Fusion) }) {
 		return nil, nil, nil
+	}
+	if !c.cfg.FTSNorm {
+		return nil, nil, errors.New("an arm of the words asks the index the normaliser of the words makes: CAPSA_FTS_NORM is off")
 	}
 	st, _, _, err := c.openStore(cmd.Context(), &c.cfg)
 	if err != nil {
