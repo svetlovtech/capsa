@@ -1,6 +1,6 @@
 # capsa: the install page for an agent
 
-capsa is a memory and knowledge base for AI agents. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes. A bundle is a directory of OKF Markdown files.
+capsa is a memory and knowledge base for AI agents. An agent searches it by meaning and by words, reads a concept whole, writes under a version check and remembers raw notes. A bundle is a directory of OKF Markdown files.
 
 Whoever reaches the database as capsa's role reads all, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
 
@@ -22,7 +22,7 @@ The questions cover the database, the embeddings, a reranker, the clients found 
 
 An existing database takes `--database URL`; `capsa serve start` runs its server, `capsa serve stop` ends it.
 
-Search by meaning needs an embeddings endpoint: `CAPSA_EMBEDDINGS_BASE_URL`, set before `capsa init` runs; `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees the bundle's every text. `--local-embeddings` starts a local model, with `--docker` alone. Without an endpoint the word search answers.
+Search by meaning needs an embeddings endpoint: `CAPSA_EMBEDDINGS_BASE_URL`, set before `capsa init`; `CAPSA_EMBEDDINGS_API_KEY` for a hosted provider, which sees the bundle's every text. `--local-embeddings` starts a local model, with `--docker` alone. Without an endpoint the word search answers.
 
 ## Check
 
@@ -41,7 +41,7 @@ Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` their commands add it: `opencode`, `claude-code`, `codex`. The token is in neither command line nor file: set it in the environment. All in one, `--apply` finds no client: its `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. As a server's client, `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it; `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. `--apply` adds it to `opencode`, `claude-code` and `codex`. The token is in no command line or file: set it in the environment. All in one, `--apply` finds no client: `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. As a server's client, `capsa mcp` (`CAPSA_SERVER_URL`, `CAPSA_TOKEN`) bridges stdio to it; `capsa import` and `capsa export` carry a bundle. By hand: Cursor, Windsurf, Cline.
 
 ```json
 {
@@ -78,6 +78,7 @@ It becomes bundle `kb`, stored in the database. `pending_chunks` reaches 0 once 
 
 - `memory_search` (`read`): finds by meaning or words; a listing.
 - `memory_context` (`read`): hits, passages; neighbours when asked.
+- `memory_read` (`read`): each document's nearest passage.
 - `memory_get` (`read`): a concept, `outline`, `paths`, `sections`, `frontmatter`, `keys`; `inspect` uncounted.
 - `memory_file` (`read`): a stored file's facts and text.
 - `memory_links` (`read`): a concept's links, both ways.
@@ -110,4 +111,4 @@ It becomes bundle `kb`, stored in the database. `pending_chunks` reaches 0 once 
 
 ## The contract
 
-Every input, every answer's shape and the byte budget: [docs/mcp.md](docs/mcp.md).
+Every input, every answer and the byte budget: [docs/mcp.md](docs/mcp.md).
