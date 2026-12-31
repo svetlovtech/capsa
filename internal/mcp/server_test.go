@@ -1394,8 +1394,9 @@ func TestHealthReview(t *testing.T) {
 		one.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 		budget = max(budget, len(compact(t, one)))
 	}
+	// The calls ask for the detail: the fixtures above are detailed, and the five tables are what goes first.
 	small := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})), token: f.plain[tokenReader]}
-	cut := small.must(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)
+	cut := small.must(toolMemoryHealth, `{"bundle":"ops","review":"all","detail":true}`)
 	kept := reviewPaths(t, cut)
 	assert.NotEmpty(t, kept, "a candidate fits beside the figures")
 	assert.Less(t, len(kept), len(reviewOrder), "the page lost candidates to the budget")
@@ -1412,7 +1413,7 @@ func TestHealthReview(t *testing.T) {
 		if !ok {
 			break
 		}
-		cut = small.must(toolMemoryHealth, `{"bundle":"ops","review":"all","cursor":"`+next+`"}`)
+		cut = small.must(toolMemoryHealth, `{"bundle":"ops","review":"all","detail":true,"cursor":"`+next+`"}`)
 		assert.LessOrEqual(t, len(compact(t, cut)), budget)
 	}
 	assert.Equal(t, reviewOrder, pages, "the pages under the budget, end to end, are the review")
@@ -1420,7 +1421,56 @@ func TestHealthReview(t *testing.T) {
 	// Under a budget that holds no candidate beside the figures the page is an error naming the budget:
 	// it is never answered empty.
 	tiny := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: room})), token: f.plain[tokenReader]}
-	assert.Contains(t, tiny.fails(toolMemoryHealth, `{"bundle":"ops","review":"all"}`), "cannot hold one candidate beside the figures; raise CAPSA_MCP_MAX_RESULT_BYTES")
+	assert.Contains(t, tiny.fails(toolMemoryHealth, `{"bundle":"ops","review":"all","detail":true}`), "cannot hold one candidate beside the figures; raise CAPSA_MCP_MAX_RESULT_BYTES")
+}
+
+// A slim review — no detail — over the byte budget loses candidates to the page's own fit and says so by its
+// cursor alone: the five heavy tables are not in the answer, so no row of the summary went, and `truncated`
+// with the console's `rest_in` would name a cut that nobody can see.
+func TestHealthReviewSlimOverTheBudgetNamesNoConsole(t *testing.T) {
+	f := newFixture(t)
+	for _, c := range reviewLitter {
+		f.put(t, opsBundle, c.path, c.content)
+	}
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.plain[tokenReader])
+	require.NoError(t, err)
+	h, rev, err := f.svc.ReviewHygiene(t.Context(), tok, opsBundle, service.ReviewAll)
+	require.NoError(t, err)
+	// The budget holds one candidate alone beside the figures, as the detailed review's does: two never fit.
+	emb := f.svc.Embeddings()
+	in := &healthInput{Bundle: opsBundle, Review: string(service.ReviewAll)}
+	budget := 0
+	for i := range rev.Candidates {
+		one := &healthOutput{Embeddings: &emb, Hygiene: hygieneViewOf(h, false), Review: reviewPageOf(rev, rev.Candidates[i:i+1], true, in)}
+		one.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
+		budget = max(budget, len(compact(t, one)))
+	}
+	small := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})), token: f.plain[tokenReader]}
+	cut := small.must(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)
+	kept := reviewPaths(t, cut)
+	assert.NotEmpty(t, kept, "a candidate fits beside the figures")
+	assert.Less(t, len(kept), len(reviewOrder), "the page lost candidates to the budget")
+	assert.LessOrEqual(t, len(compact(t, cut)), budget)
+	assert.NotContains(t, cut, "truncated", "no row the answer shows went: the summary's tables are not in it")
+	assert.NotContains(t, cut, "rest_in")
+	hyg, ok := cut["hygiene"].(map[string]any)
+	require.True(t, ok)
+	for _, table := range hygieneHeavy {
+		assert.NotContains(t, hyg, table)
+	}
+	pages := kept
+	for {
+		next, ok := cut["review"].(map[string]any)["next_cursor"].(string)
+		if !ok {
+			break
+		}
+		cut = small.must(toolMemoryHealth, `{"bundle":"ops","review":"all","cursor":"`+next+`"}`)
+		assert.LessOrEqual(t, len(compact(t, cut)), budget)
+		assert.NotContains(t, cut, "truncated")
+		assert.NotContains(t, cut, "rest_in")
+		pages = append(pages, reviewPaths(t, cut)...)
+	}
+	assert.Equal(t, reviewOrder, pages, "the pages under the budget, end to end, are the review")
 }
 
 // A page's cursor compares the paths the review returns, and the candidates are ranked by them: two

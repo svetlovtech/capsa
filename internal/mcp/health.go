@@ -369,8 +369,15 @@ func (v hygieneView) MarshalJSON() ([]byte, error) {
 // (`truncated`, `rest_in`), and both are measured with the rows that stay: the
 // answer is never left over the budget by its own way of saying a row went.
 // A review's page beside the summary is kept whole here: it is the page's own
-// to lose candidates (fitReview).
+// to lose candidates (fitReview). Without detail the five tables are out of
+// the answer already: a row of theirs cut shrinks nothing, so the summary
+// stands as it is — and `truncated` with the console's `rest_in` is not set,
+// since no row the answer shows went; a review's page over the budget is
+// fitted by fitReview, whose cursor says where the rest is.
 func (o *healthOutput) fitSummary(s *Server) {
+	if !o.Hygiene.detail {
+		return
+	}
 	h := o.Hygiene.HygieneSummary
 	asIs := func() any {
 		c := *o
