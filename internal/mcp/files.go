@@ -21,7 +21,8 @@ var filed = gomcp.ToolAnnotations{IdempotentHint: true, ReadOnlyHint: true, Open
 // fileTool is memory_file: the read of an asset — a file memory_attach stored with bytes, or a source's.
 // It summarises nothing: the text is the reader's, as the concept's body holds it, and the bytes are a door's.
 var fileTool = &gomcp.Tool{
-	Name: "memory_file",
+	Name:  "memory_file",
+	Title: "Read a file",
 	Description: "When an upload's file is asked for by name, answer the asset: its facts, its text within the byte budget, and the way to its " +
 		"bytes — an HTTP path to fetch. Reads what memory_attach stored; a concept is memory_get.",
 	Annotations: &filed,

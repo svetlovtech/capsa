@@ -299,6 +299,13 @@ func TestCatalogRatchet(t *testing.T) {
 		assert.LessOrEqual(t, words, maxDescriptionWords, "%s's description is within %d words", tool.Name, maxDescriptionWords)
 		assert.Contains(t, tool.Description, " ", "%s has a description", tool.Name)
 	}
+	// A title of a few words on every tool, for the clients that show one: the display name
+	// precedence is title, annotations.title, then name (the specification's Tool).
+	for _, tool := range everyTool() {
+		assert.NotEmpty(t, tool.Title, "%s has a title", tool.Name)
+		assert.LessOrEqual(t, len(strings.Fields(tool.Title)), 5, "%s's title is within 5 words", tool.Name)
+		assert.NotEqual(t, tool.Name, tool.Title, "%s's title is not its name", tool.Name)
+	}
 	// The sentences a model needs to pick a tool right, each one a wrong call it prevents: a diet must not
 	// bring a wrong call back.
 	for tool, needs := range map[*gomcp.Tool][]string{
@@ -372,6 +379,7 @@ func TestCatalogRatchet(t *testing.T) {
 				assert.LessOrEqual(t, part.got, part.most, "%s of %s grew past its ceiling (%d); measure, cut, or move the number with a reason", part.name, set.name, part.most)
 			}
 			for _, tool := range tools.Tools {
+				assert.NotEmpty(t, tool.Title, "%s: a title on every tool of the listing", tool.Name)
 				// A read carries no write hint; an output schema carries no
 				// validation-only key.
 				if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {

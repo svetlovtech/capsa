@@ -36,7 +36,8 @@ const (
 )
 
 var contextTool = &gomcp.Tool{
-	Name: "memory_context",
+	Name:  "memory_context",
+	Title: "Read a search's hits",
 	Description: "When a search's hits must be read at once, answer a context pack: " +
 		"each with its passage; fields picks the keys; hops the neighbours (none by default). " +
 		"No model and no re-ranking of its own: a configured reranker orders the hits as for memory_search; a neighbour is listed, never searched.",
