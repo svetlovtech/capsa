@@ -184,7 +184,7 @@ const getSchema = `{
     "section": {"type": "string", "minLength": 1, "description": "` + descSection + `; offset and limit are the section's"},
     "version": {"type": "integer", "minimum": 1, "description": "The file as this version wrote it, under the concept's fields as they stand; adds latest_version and current"},
     "inspect": {"type": "boolean", "description": "` + descInspect + `"},
-    "force": {"type": "boolean", "description": "Answer the file although this token read this version inside CAPSA_MCP_UNCHANGED_MIN: never the unchanged marker. Path alone, the whole file as it stands; takes none of section, outline, offset, limit, version, near, frontmatter, keys"},
+    "force": {"type": "boolean", "description": "Answer the whole file although this token read this version within CAPSA_MCP_UNCHANGED_MIN: never the unchanged marker; path alone"},
     "outline": {"type": "boolean", "description": "The headings in their order and no content; with section, those under it alone. Takes neither offset nor limit"},
     "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Paths in place of path: under documents, one entry per path as path alone answers, one that cannot be read with error. Takes neither offset nor limit, nor sections"},
     "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Headings in place of section: under documents, one entry per heading as path with section answers"},
