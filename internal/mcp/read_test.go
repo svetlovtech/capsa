@@ -314,6 +314,61 @@ func TestMemoryReadNamesASectionTheOutlineHolds(t *testing.T) {
 	assert.NotContains(t, docs[0]["passage"], "top line", "the parent section's text stays out")
 }
 
+// The same heading text under two parents is two sections, and the one asked is the outline's own:
+// the words rank the chunk that packs the other parent's section first, and the read keeps to the
+// chunk the outline gives the section — the passage is that section's text alone, never a section
+// that wrote the same heading line under another parent.
+func TestMemoryReadKeepsRepeatedHeadingsApart(t *testing.T) {
+	f := newFixtureWithoutProvider(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	// Three chunks: Port alone, Port > Shared alone, and Starboard packed with its own Shared — the
+	// packed chunk carries the "## Shared" line, and the words of its section outrank the rest.
+	body := "---\ntype: Note\ntitle: Twain\n---\n# Port\n\n" + strings.Repeat("port line. ", 70) +
+		"\n\n## Shared\n\nport shared keeps the " + strings.Repeat("eastern shared line. ", 35) +
+		"\n\n# Starboard\n\n" + strings.Repeat("starboard line. ", 25) +
+		"\n\n## Shared\n\nstarboard shared carries the " + strings.Repeat("western shared line. ", 25) + "\n"
+	f.put(t, opsBundle, "notes/twain", body)
+
+	// The precondition: the words rank the packed chunk first, and the whole document answers it.
+	res := e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/twain"],"query":"western shared"}`)
+	docs := packObjects(t, res, "documents")
+	require.Len(t, docs, 1)
+	assert.Equal(t, "Starboard", docs[0]["heading"], "the words rank the packed chunk")
+	assert.Contains(t, docs[0]["passage"], "western shared line")
+
+	// The section asked is its outline place's own: the packed chunk of the other parent is not
+	// read, though its text alone meets the query.
+	for _, c := range []struct{ section, line, other string }{
+		{"Port > Shared", "eastern shared line", "western shared line"},
+		{"Starboard > Shared", "western shared line", "eastern shared line"},
+	} {
+		res = e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/twain"],"query":"western shared","section":"`+c.section+`"}`)
+		docs = packObjects(t, res, "documents")
+		require.Len(t, docs, 1, c.section)
+		assert.Equal(t, c.section, docs[0]["heading"], c.section)
+		assert.Contains(t, docs[0]["passage"], c.line, c.section)
+		assert.NotContains(t, docs[0]["passage"], c.other, "%s: the other parent's section stays out", c.section)
+		assert.NotContains(t, docs[0]["passage"], "port line", "%s: the parent's text stays out", c.section)
+	}
+
+	// The ranked hit the section keeps is answered with its own score: the words' own chunk of the
+	// section, not the first chunk's none.
+	res = e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/twain"],"query":"eastern shared","section":"Port > Shared"}`)
+	docs = packObjects(t, res, "documents")
+	require.Len(t, docs, 1)
+	assert.Equal(t, "Port > Shared", docs[0]["heading"])
+	assert.Contains(t, docs[0]["passage"], "eastern shared line")
+	assert.Greater(t, docs[0]["score"], float64(0), "the section's chunk was ranked")
+
+	// A bare name addresses the outline's first: Port's Shared, not the packed one.
+	res = e.must(toolMemoryRead, `{"bundle":"ops","paths":["notes/twain"],"query":"western shared","section":"Shared"}`)
+	docs = packObjects(t, res, "documents")
+	require.Len(t, docs, 1)
+	assert.Equal(t, "Port > Shared", docs[0]["heading"], "the outline's first Shared")
+	assert.Contains(t, docs[0]["passage"], "eastern shared line")
+	assert.NotContains(t, docs[0]["passage"], "western shared line")
+}
+
 // A named task is read as the document it is: its chunks are ranked like any document's — the words answer
 // the chunk the query's terms are in, and the vectors say pending only when no vector of the configured
 // identity stands. The ordinary searches keep the tasks out; a read of one named document admits it.

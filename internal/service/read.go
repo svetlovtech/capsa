@@ -119,17 +119,21 @@ func (s *Service) ReadPassages(ctx context.Context, tok *store.Token, req *ReadR
 		if section != "" {
 			sec = readSectionOf(body, section)
 		}
-		first := -1
-		switch {
-		case section == "":
-			first = 0
-		case sec != nil:
-			for i := range chunks {
-				if chunkHolds(chunks[i], sec) {
+		first, holds := 0, []sectionHold(nil)
+		if sec != nil {
+			// The outline's place of the section, and the chunk that holds it: the walk says, one
+			// chunk in order, the run of sections each holds — a heading line the outline has under
+			// another parent is a different section's, whatever its text says.
+			holds = sectionHolds(chunks, sec)
+			first = -1
+			for i := range holds {
+				if holds[i].holds(sec.at) {
 					first = i
 					break
 				}
 			}
+		} else if section != "" {
+			first = -1
 		}
 		switch {
 		case len(chunks) == 0:
@@ -137,7 +141,11 @@ func (s *Service) ReadPassages(ctx context.Context, tok *store.Token, req *ReadR
 		case first < 0:
 			d.Error = "no section of the document is: " + section
 		default:
-			if err := s.readChunk(ctx, repo, &filter, path, text, sec, chunks[first], vec, byWords, &d); err != nil {
+			open := 0
+			if sec != nil {
+				open = holds[first].start
+			}
+			if err := s.readChunk(ctx, repo, &filter, path, text, chunks[first], open, sec, vec, byWords, &d); err != nil {
 				return nil, err
 			}
 		}
@@ -150,9 +158,9 @@ func (s *Service) ReadPassages(ctx context.Context, tok *store.Token, req *ReadR
 // readChunk chooses the document's chunk: the store's order over the document's chunks alone — the one
 // path, exact, its type admitted as the document's own read admitted it — by the vectors or by the words,
 // the section asked when the request names one. A chunk the store does not answer — the words met none, or
-// no vector is the configured identity's — leaves the first chunk of the section to answer; by the vectors
-// that is said (Pending).
-func (s *Service) readChunk(ctx context.Context, repo store.Store, filter *store.Filter, path, text string, sec *readSection, first store.ChunkInput, vec []float32, byWords bool, d *ReadDocument) error {
+// no vector is the configured identity's — leaves the chunk the outline gives the section to answer; by
+// the vectors that is said (Pending). open is the outline index the chunk opens at.
+func (s *Service) readChunk(ctx context.Context, repo store.Store, filter *store.Filter, path, text string, first store.ChunkInput, open int, sec *readSection, vec []float32, byWords bool, d *ReadDocument) error {
 	f := *filter
 	f.PathExact, f.IncludeNotCurrent, f.IncludeNotCurrentTypes = path, true, true
 	f.EmbeddingModel = ""
@@ -183,16 +191,18 @@ func (s *Service) readChunk(ctx context.Context, repo store.Store, filter *store
 	d.Heading, d.Passage = first.Heading, first.Text
 	d.Pending = !byWords
 	if sec != nil {
-		// The section's own text: a chunk holds its heading line and the sections packed after it, and
+		// The section's own text: the chunk holds the section and the sections packed after it, and
 		// the passage is what the section alone holds.
-		if passage, ok := clipToSection(first, sec); ok {
+		if passage, ok := clipOf(first.Text, sec, open); ok {
 			d.Heading, d.Passage = sec.breadcrumb, passage
 		}
 	}
 	var best *store.Hit
 	for i := range hits {
 		h := &hits[i]
-		if h.Path != path || (sec != nil && !chunkHolds(store.ChunkInput{Heading: h.Heading, Text: h.Text}, sec)) {
+		// The section's chunk is one: the walk named it, and a hit of another ordinal is another
+		// chunk's text — another parent's section of the same name among them.
+		if h.Path != path || (sec != nil && h.Ord != first.Ord) {
 			continue
 		}
 		if best == nil || h.Score > best.Score {
@@ -205,7 +215,7 @@ func (s *Service) readChunk(ctx context.Context, repo store.Store, filter *store
 	if best != nil {
 		d.Heading, d.Passage, d.Score, d.Pending = best.Heading, best.Text, best.Score, false
 		if sec != nil {
-			if passage, ok := clipToSection(store.ChunkInput{Heading: best.Heading, Text: best.Text}, sec); ok {
+			if passage, ok := clipOf(best.Text, sec, open); ok {
 				d.Heading, d.Passage = sec.breadcrumb, passage
 			}
 		}
@@ -214,10 +224,13 @@ func (s *Service) readChunk(ctx context.Context, repo store.Store, filter *store
 }
 
 // readSection is the section a read is narrowed to, as the document's own outline resolves it: the
-// breadcrumb the answer names, and the heading line as the chunker writes a piece's own.
+// breadcrumb the answer names, the section's place in the outline — what a heading line repeated
+// under another parent does not say — and every section's heading line at its index, the run a
+// chunk's text is read against.
 type readSection struct {
-	breadcrumb  string
-	headingLine string
+	breadcrumb string
+	at         int
+	lines      []string
 }
 
 // readSectionOf is the section of a document's body a name addresses: the outline's first — a heading text, or
@@ -229,62 +242,95 @@ func readSectionOf(body, name string) *readSection {
 	if !ok {
 		return nil
 	}
-	at := o.At(i)
-	return &readSection{
-		breadcrumb:  strings.Join(at.Breadcrumb, " > "),
-		headingLine: strings.Repeat("#", at.Level) + " " + at.Title,
-	}
-}
-
-// chunkHolds says whether a chunk holds the section asked: the section opens the chunk — its breadcrumb is
-// the chunk's own — or the chunk carries the section's heading line among those it holds after its first.
-// A read with no section takes every chunk.
-func chunkHolds(c store.ChunkInput, sec *readSection) bool {
-	if sec == nil {
-		return true
-	}
-	if strings.EqualFold(c.Heading, sec.breadcrumb) {
-		return true
-	}
-	return lineOffsetOf(c.Text, sec.headingLine) >= 0
-}
-
-// clipToSection is the section's own text inside a chunk that holds it: from the section's heading line in
-// the chunk — or from the chunk's start, when the section opens it — to the chunk's next heading line, or
-// the chunk's end. ok is false when the chunk does not hold the section: a same-named section's chunk the
-// last link of a breadcrumb alone admits.
-func clipToSection(c store.ChunkInput, sec *readSection) (string, bool) {
-	start := 0
-	if !strings.EqualFold(c.Heading, sec.breadcrumb) {
-		at := lineOffsetOf(c.Text, sec.headingLine)
-		if at < 0 {
-			return "", false
+	lines := make([]string, o.Len())
+	for j := range lines {
+		s := o.At(j)
+		if s.Level > 0 {
+			lines[j] = strings.Repeat("#", s.Level) + " " + s.Title
 		}
-		start = min(at+len(sec.headingLine)+1, len(c.Text))
 	}
-	rest := c.Text[start:]
-	if end := nextHeadingLine(rest); end >= 0 {
-		rest = rest[:end]
+	s := o.At(i)
+	return &readSection{
+		breadcrumb: strings.Join(s.Breadcrumb, " > "),
+		at:         i,
+		lines:      lines,
+	}
+}
+
+// sectionHold is the run of outline sections one chunk holds: the section the chunk opens with and
+// the ones packed under it, each the next the outline has.
+type sectionHold struct {
+	start, end int
+}
+
+func (h sectionHold) holds(i int) bool { return h.start <= i && i <= h.end }
+
+// sectionHolds walks a document's chunks with its outline, one a chunk in order: the chunker packs
+// the sections in document order, and a chunk opens where the one before it ended. A heading line
+// the outline does not name next ends that chunk's run there — a body the chunks were not made from
+// can lose a section to the walk, never answer one it does not hold.
+func sectionHolds(chunks []store.ChunkInput, sec *readSection) []sectionHold {
+	out := make([]sectionHold, len(chunks))
+	at := 0
+	for i := range chunks {
+		out[i] = sectionHold{start: at, end: at + runOf(chunks[i].Text, sec, at)}
+		at = out[i].end + 1
+	}
+	return out
+}
+
+// runOf is how many heading lines a chunk's text carries that run with the outline from the section
+// after at: each the next section's own line, and a `#` inside a code fence none of them.
+func runOf(text string, sec *readSection, at int) int {
+	run := 0
+	for k, h := range scanHeadings(text) {
+		if at+1+k >= len(sec.lines) || h.line != sec.lines[at+1+k] {
+			break
+		}
+		run = k + 1
+	}
+	return run
+}
+
+// clipOf is the section's own text inside the chunk that holds it. The chunker leaves the opening
+// section's heading line out of a chunk's text and packs the sections after it under it, each with
+// its line: the passage runs from the section's heading line's end — from the chunk's start, when
+// the section opens the chunk — to the next section's line, or the chunk's end. ok is false when the
+// chunk does not hold the section asked: a chunk answers what the outline gives its place alone,
+// never another section that wrote the same heading line.
+func clipOf(text string, sec *readSection, open int) (string, bool) {
+	headings := scanHeadings(text)
+	for k, h := range headings {
+		if open+1+k >= len(sec.lines) || h.line != sec.lines[open+1+k] {
+			headings = headings[:k]
+			break
+		}
+	}
+	if sec.at < open || sec.at > open+len(headings) {
+		return "", false
+	}
+	start := 0
+	if sec.at > open {
+		at := headings[sec.at-open-1]
+		start = min(at.off+len(at.line)+1, len(text))
+	}
+	rest := text[start:]
+	if at := sec.at - open; at < len(headings) {
+		rest = rest[:headings[at].off-start]
 	}
 	return strings.TrimSpace(rest), true
 }
 
-// lineOffsetOf is the byte offset of a line's start in a text, the line read whole; -1 when none of the
-// text's lines is it.
-func lineOffsetOf(text, line string) int {
-	off := 0
-	for l := range strings.SplitSeq(text, "\n") {
-		if l == line {
-			return off
-		}
-		off += len(l) + 1
-	}
-	return -1
+// headingAt is a heading line of a text and the byte offset of its start.
+type headingAt struct {
+	line string
+	off  int
 }
 
-// nextHeadingLine is where a text's next ATX heading line stands — a `#` inside a code fence not one — the
-// offset of the line's start, or -1 when the text holds none: the section's own text runs to the end then.
-func nextHeadingLine(text string) int {
+// scanHeadings lists a text's heading lines outside code fences, in order, each with the offset of
+// its start — a `#` inside a code fence not one.
+func scanHeadings(text string) []headingAt {
+	var out []headingAt
 	var (
 		fence  bool
 		marker string
@@ -301,12 +347,12 @@ func nextHeadingLine(text string) int {
 			}
 		} else if !fence {
 			if _, _, ok := okf.ATXHeading(l); ok {
-				return off
+				out = append(out, headingAt{line: l, off: off})
 			}
 		}
 		off += len(l) + 1
 	}
-	return -1
+	return out
 }
 
 // maxReadChunks is how many chunks a document's search answers: a document's chunks alone are the
