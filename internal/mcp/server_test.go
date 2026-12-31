@@ -381,7 +381,7 @@ func TestSchemas(t *testing.T) {
 		want   []string
 	}{
 		keyPut:         {putSchema, []string{keyBundle, keyContent, fieldExpectedVersion, "items", keyPath}},
-		"edit":         {editSchema, []string{"all", "append", keyBundle, "clear", keyContent, "delete", fieldExpectedVersion, "find", "move", keyPath, "rename", "replace_with", "section", "set", "under"}},
+		"edit":         {editSchema, []string{"all", "append", keyBundle, "clear", keyContent, "delete", fieldExpectedVersion, "find", "items", "move", keyPath, "rename", "replace_with", "section", "set", "under"}},
 		toolTaskCreate: {schemaOf(toolTaskCreate), []string{"assign", "body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}}, // no citation, and the addressee since the task carries one
 	} {
 		var schema struct {
@@ -503,7 +503,7 @@ func TestToolGroups(t *testing.T) {
 		want []string
 	}{
 		"memory only":    {groupMemory, memory},
-		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:17:17]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami, toolMemoryStart)},
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:18:18]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami, toolMemoryStart)},
 		groupCore:        {groupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
 		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryDigest, toolMemoryDiff, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami, toolMemoryStart}},
@@ -526,8 +526,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
-	// Nothing given: every group, twenty-six tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 26)
+	// Nothing given: every group, twenty-seven tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 27)
 	all, err := parseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -2175,7 +2175,7 @@ func TestMemoryEditFrontmatter(t *testing.T) {
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(editSchema), &schema))
-	assert.Equal(t, []string{"bundle", "path"}, schema.Required, "a frontmatter key is set without a section")
+	assert.Equal(t, []string{"bundle"}, schema.Required, "a frontmatter key is set without a section; a path is the single form's alone — an item of items carries its own")
 	assert.Equal(t, [2]int{1, 1}, [2]int{schema.Properties["set"].MinProperties, schema.Properties["set"].MaxProperties})
 	assert.Equal(t, [2]int{1, 256}, [2]int{schema.Properties["clear"].MinLength, schema.Properties["clear"].MaxLength})
 	// A key's bound is written where a value's is: no schema keyword names it for a property's name,
@@ -2585,7 +2585,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 26, "the writer's tools")
+			require.Len(t, tools.Tools, 27, "the writer's tools")
 			assert.Equal(t, toolMemorySearch, tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolMemoryGet, Arguments: map[string]any{keyBundle: opsBundle, keyPath: "hosts/contabo-main"}})
 			require.NoError(t, err)

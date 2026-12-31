@@ -102,6 +102,36 @@ type editInput struct {
 	Under string `json:"under"`
 	// ExpectedVersion is nil when absent; the schema's minimum is 1.
 	ExpectedVersion *int `json:"expected_version"`
+	// Items is the batch: up to maxEditItems edits in one call, each one edit as the single form takes it, each
+	// its own write. Nil when absent — a call gives the list or the single shape, never both.
+	Items []editItemInput `json:"items"`
+}
+
+// editItemInput is one item of memory_edit's batch: one edit exactly as the single form takes it, the bundle
+// said once for the batch.
+type editItemInput struct {
+	Path            string            `json:"path"`
+	Section         string            `json:"section"`
+	Content         string            `json:"content"`
+	Append          bool              `json:"append"`
+	Delete          bool              `json:"delete"`
+	Rename          string            `json:"rename"`
+	Find            string            `json:"find"`
+	ReplaceWith     *string           `json:"replace_with"`
+	All             bool              `json:"all"`
+	Set             map[string]string `json:"set"`
+	Clear           string            `json:"clear"`
+	Move            string            `json:"move"`
+	Under           string            `json:"under"`
+	ExpectedVersion *int              `json:"expected_version"`
+}
+
+// input is the item as the single form takes an edit: the same arguments under the batch's bundle, so the single
+// form's own checks, refusal and write read them.
+func (it *editItemInput) input(bundle string) editInput {
+	return editInput{Bundle: bundle, Path: it.Path, Section: it.Section, Content: it.Content, Append: it.Append, Delete: it.Delete,
+		Rename: it.Rename, Find: it.Find, ReplaceWith: it.ReplaceWith, All: it.All, Set: it.Set, Clear: it.Clear,
+		Move: it.Move, Under: it.Under, ExpectedVersion: it.ExpectedVersion}
 }
 
 // editOutput is what an edit answers: where it landed, the version after
@@ -124,6 +154,23 @@ type editOutput struct {
 	// Lint is as on memory_store: what the linter found in the file as the
 	// edit left it, absent when nothing.
 	Lint *service.LintCounts `json:"lint,omitempty"`
+	// Edited is the answer of a batch: one entry per item, in the items' order. Absent on the single shape,
+	// whose answer is as it was.
+	Edited []editEntryOutput `json:"edited,omitempty"`
+	// Truncated says the byte budget left entries out, from the end: every item was made as it was asked, and
+	// memory_get reads a path the answer does not name.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// editEntryOutput is one item of memory_edit's batch as it is answered: the path, the version after the edit,
+// whether anything changed and what was done — or, on an item the single form refuses, its path and the refusal's
+// text as the single form words it, with changed false and no version and no op: nothing was written.
+type editEntryOutput struct {
+	Path    string `json:"path"`
+	Version int    `json:"version,omitzero"`
+	Changed bool   `json:"changed"`
+	Op      string `json:"op,omitzero"`
+	Error   string `json:"error,omitzero"`
 }
 
 // deprecateInput is the tool's two forms: one concept — path, with superseded_by and expected_version — or a filter,
@@ -617,13 +664,26 @@ func (s *Server) mergeNotFound(ctx context.Context, in mergeInput, err error) *g
 
 // edit replaces, appends, deletes, renames — or substitutes a text inside — one section, moves its block up,
 // down or under another parent, or sets or clears one key of the frontmatter. The combinations the schema cannot refuse are refused here, before anything is read.
+// The scope is asked once, before anything; `items` is the batch, each item through the single form's own door.
 func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInput) (*gomcp.CallToolResult, editOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out editOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
-	if res := refuseEdit(&in); res != nil {
+	if in.Items == nil {
+		return s.editOne(ctx, tok, &in)
+	}
+	return s.editMany(ctx, tok, &in)
+}
+
+// maxEditItems is how many edits memory_edit's `items` takes: each its own request.
+const maxEditItems = 16
+
+// editOne is memory_edit's single shape: one edit, refused whole or made.
+func (s *Server) editOne(ctx context.Context, tok *store.Token, in *editInput) (*gomcp.CallToolResult, editOutput, error) {
+	var out editOutput
+	if res := refuseEdit(in); res != nil {
 		return res, out, nil
 	}
 	opts, err := writeOptions(in.ExpectedVersion)
@@ -636,13 +696,57 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 		Move: in.Move, Under: in.Under,
 	}
 	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, ed, opts...)
-	if res := s.editFailure(ctx, &in, err); res != nil {
+	if res := s.editFailure(ctx, in, err); res != nil {
 		return res, out, nil
 	}
 	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed, Replaced: ed.Replaced, Key: ed.Key, Renamed: ed.Renamed}
 	out.Lint = s.lintCounts(v)
-	out.Op = editOperation(&in)
+	out.Op = editOperation(in)
 	return nil, out, nil
+}
+
+// editMany is memory_edit's batch: each item one edit as the single form takes it, made in the items' order
+// through the single form's own door — its cross-field rules, its lease rule and its expected_version, its own
+// write and its own audit row. An item the single form refuses is refused on its own — its entry carries the
+// refusal's text as the single form words it — and the others stand. The answer is one entry per item, in the
+// items' order; the entries are small, and a batch the byte budget still cannot hold loses them from the end,
+// which truncated says.
+func (s *Server) editMany(ctx context.Context, tok *store.Token, in *editInput) (*gomcp.CallToolResult, editOutput, error) {
+	var out editOutput
+	switch {
+	case in.singleGiven():
+		return invalid("memory_edit", "items takes the batch alone: an edit's path, section and the rest go in its item"), out, nil
+	case len(in.Items) == 0 || len(in.Items) > maxEditItems:
+		return invalid("memory_edit", "items takes 1 to %d edits, not %d", maxEditItems, len(in.Items)), out, nil
+	}
+	whole := make([]editEntryOutput, 0, len(in.Items))
+	bundle := in.Bundle // the slug as the caller wrote it, until an edit answers the service's
+	for i := range in.Items {
+		one := in.Items[i].input(in.Bundle)
+		res, done, _ := s.editOne(ctx, tok, &one)
+		entry := editEntryOutput{Path: service.NormalizePath(one.Path)}
+		if res != nil {
+			entry.Error = resText(res)
+		} else {
+			entry.Version, entry.Changed, entry.Op, bundle = done.Version, done.Changed, done.Op, done.Bundle
+		}
+		whole = append(whole, entry)
+	}
+	out.Bundle = bundle
+	out.Edited = fitRows(s, whole, func(kept []editEntryOutput) any {
+		c := out
+		c.Edited, c.Truncated = kept, len(kept) < len(whole)
+		return &c
+	})
+	out.Truncated = len(out.Edited) < len(whole)
+	return nil, out, nil
+}
+
+// singleGiven says whether the call carries an edit of the single form beside the batch: any of its arguments,
+// as suppliedOf reads a form — by presence, an empty string as much as a name.
+func (in *editInput) singleGiven() bool {
+	return in.Path != "" || in.Section != "" || in.Content != "" || in.Append || in.Delete || in.Rename != "" || in.Find != "" ||
+		in.ReplaceWith != nil || in.All || in.Set != nil || in.Clear != "" || in.Move != "" || in.Under != "" || in.ExpectedVersion != nil
 }
 
 // refuseEdit is the answer to an edit the schema cannot refuse — two operations at once, or text
