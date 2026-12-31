@@ -108,20 +108,30 @@ func scopeOfSession(tok *store.Token, own string) string {
 }
 
 // SameOrigin tells whether r comes from the console's own origin: `Sec-Fetch-Site` is `same-origin` or `none`, or
-// a request without that header has `Origin` whose host is the console's (`Host`). Anything else is refused: `same-site`
-// is a sibling on the same registrable domain, which SameSite=Strict does not stop; no header at all is not a browser,
-// and scripts have bearer tokens.
+// a request without that header has `Origin` whose host is the console's (`Host`) and whose scheme is the request's —
+// https when the proxy says so, as the cookie's Secure is read, and http otherwise. Anything else is refused: a named
+// `same-site` or `cross-site` whatever the Origin beside it says (`same-site` is a sibling on the same registrable
+// domain, which SameSite=Strict does not stop), and no header at all, which is not a browser — scripts have bearer
+// tokens.
 func SameOrigin(r *http.Request) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "same-origin", "none":
 		return true
+	case "":
+		// No fetch header: the Origin below decides.
+	default:
+		return false
 	}
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return false
 	}
 	u, err := url.Parse(origin)
-	return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
+	scheme := "http"
+	if overTLS(r) {
+		scheme = "https"
+	}
+	return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host) && strings.EqualFold(u.Scheme, scheme)
 }
 
 // Loopback tells whether the request's peer is loopback (127.0.0.0/8, ::1): the TCP peer and nothing a header says,

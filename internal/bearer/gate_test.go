@@ -119,6 +119,7 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 		{"the browser names the site", peerBrowser, theCookie(token)},
 		{"an address typed: no site", peerBrowser, joined(theCookie(token), sameSite, "none")},
 		{"no fetch header: the origin is the console's host", peerBrowser, originOnly(token, "http://127.0.0.1:8116")},
+		{"no fetch header behind TLS: the origin is the console's, in https", peerBrowser, joined(originOnly(token, "https://127.0.0.1:8116"), "X-Forwarded-Proto", "https")},
 		{"another address of the loopback range", "127.9.9.9:1", theCookie(token)},
 		{"IPv6 loopback", "[::1]:4000", theCookie(token)},
 		{"IPv4 mapped in IPv6", "[::ffff:127.0.0.1]:4000", theCookie(token)},
@@ -236,6 +237,14 @@ func TestWrapAdminRefusesForeignOrigins(t *testing.T) {
 		{"a sandboxed origin: null", hostConsole, originOnly(token, "null")},
 		{"not a URL", hostConsole, originOnly(token, "::")},
 		{"no origin at all: not a browser", hostConsole, map[string]string{headerCookie: SessionCookie + "=" + token}},
+		// The fetch header and the Origin come together, and a site that is named and is not the console's is
+		// refused whatever the Origin beside it says: the host alone admitted a page of the same site over
+		// another scheme, which SameSite=Strict does not stop.
+		{"a sibling on the same site, naming the console's host", "capsa.example.com", joined(originOnly(token, "http://capsa.example.com"), sameSite, "same-site", "X-Forwarded-Proto", "https")},
+		{"cross-site, naming the console's host", "capsa.example.com", joined(originOnly(token, "http://capsa.example.com"), sameSite, "cross-site")},
+		// Without the fetch header the Origin's scheme is the request's too, read as the cookie's Secure is.
+		{"an https origin on a plain request", hostConsole, originOnly(token, "https://127.0.0.1:8116")},
+		{"an http origin behind TLS", "capsa.example.com", joined(originOnly(token, "http://capsa.example.com"), "X-Forwarded-Proto", "https")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
