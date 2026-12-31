@@ -5,6 +5,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"math"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -37,8 +39,11 @@ func (s *search) rerankStage(ctx context.Context, text string, st *searchState, 
 		st.fallback, st.fallbackClass = skip.Error(), fallbackRerankerSkipped
 		return
 	}
-	reranked, err := s.rerank(ctx, text, st.hits, limit)
-	s.rerankBreaker.record(err)
+	reranked, cached, err := s.rerank(ctx, text, st.hits, limit)
+	// A cached answer is no call: the breaker records what the reranker answered, never what the cache did.
+	if !cached {
+		s.rerankBreaker.record(err)
+	}
 	if err != nil {
 		st.fallback, st.fallbackClass = "reranker failed: "+shortErr(err), fallbackRerankerFailed
 		s.logger.Warn("capsa: reranker failed, keeping the search order", "error", err)
@@ -274,10 +279,18 @@ func byRowKey(a, b *store.Hit) int {
 // RerankCandidates concepts goes to it with its heading; hits under RerankMinScore are dropped, and the
 // diversity rule still applies. The hits it keeps are made with the capacity of the reranker's scores —
 // a score adds one hit at most — and never with the limit asked for: a request sizes no allocation here,
-// and the limit cuts the answer in diversify alone.
-func (s *search) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
+// and the limit cuts the answer in diversify alone. The scores are asked of the cache first: a hit answers
+// what the call would and says so, and nothing else is read from it.
+func (s *search) rerank(ctx context.Context, query string, hits []store.Hit, limit int) (out []store.Hit, cached bool, err error) {
 	cand := onePerConcept(hits, s.rerankCandidates)
 	n := len(cand)
+	var key [sha256.Size]byte
+	if s.rerankCache != nil {
+		key = rerankKey(s.reranker.Name(), query, cand)
+		if scores, ok := s.rerankCache.get(key); ok {
+			return s.rerankOrdered(scores, cand, limit), true, nil
+		}
+	}
 	texts := make([]string, n)
 	for i := range n {
 		if cand[i].Heading != "" {
@@ -288,8 +301,18 @@ func (s *search) rerank(ctx context.Context, query string, hits []store.Hit, lim
 	}
 	scores, err := s.reranker.Rerank(ctx, query, texts)
 	if err != nil {
-		return nil, fmt.Errorf("rerank %s: %w", s.reranker.Name(), err)
+		return nil, false, fmt.Errorf("rerank %s: %w", s.reranker.Name(), err)
 	}
+	if s.rerankCache != nil {
+		s.rerankCache.put(key, scores)
+	}
+	return s.rerankOrdered(scores, cand, limit), false, nil
+}
+
+// rerankOrdered makes the reranker's answer of its scores: the hits under the floor are dropped, the rest
+// stand by the scores and the row's key, and the diversity rule cuts them to the limit.
+func (s *search) rerankOrdered(scores []rerank.Score, cand []store.Hit, limit int) []store.Hit {
+	n := len(cand)
 	out := make([]store.Hit, 0, len(scores))
 	for _, sc := range scores {
 		if sc.Index < 0 || sc.Index >= n || sc.Value < s.rerankMinScore || math.IsNaN(float64(sc.Value)) {
@@ -300,7 +323,7 @@ func (s *search) rerank(ctx context.Context, query string, hits []store.Hit, lim
 		out = append(out, h)
 	}
 	slices.SortStableFunc(out, byScoreThenPath)
-	return diversify(out, limit), nil
+	return diversify(out, limit)
 }
 
 // onePerConcept keeps, of a search's chunks in their order, the best chunk of each of the first n
