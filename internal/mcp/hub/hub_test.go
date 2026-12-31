@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -341,9 +340,8 @@ func TestHubCatalogASchemaWithoutProperties(t *testing.T) {
 }
 
 func TestHubCatalogOfTheServersThatAnswer(t *testing.T) {
-	work, away := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
-	away.Close()
-	s := startHub(t, nil, work.server("work"), away.server("away"))
+	work := newSpoke(t, workCatalog)
+	s := startHub(t, nil, work.server("work"), newDead(t).server("away"))
 	s.say(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`)
 	got := s.out.await(t, 1)
 	tools := catalogOf(t, got[0])
@@ -422,10 +420,9 @@ func TestHubOwnMethods(t *testing.T) {
 // error.
 func TestHubStart(t *testing.T) {
 	t.Run("one server away", func(t *testing.T) {
-		work, away := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
-		away.Close()
+		work := newSpoke(t, workCatalog)
 		var stderr bytes.Buffer
-		s := startHub(t, slog.New(slog.NewTextHandler(&stderr, nil)), work.server("work"), away.server("away"))
+		s := startHub(t, slog.New(slog.NewTextHandler(&stderr, nil)), work.server("work"), newDead(t).server("away"))
 		s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"work"}}}`)
 		s.out.await(t, 1)
 		require.NoError(t, s.end())
@@ -436,11 +433,8 @@ func TestHubStart(t *testing.T) {
 		assert.NotContains(t, stderr.String(), testBearer)
 	})
 	t.Run("every server away", func(t *testing.T) {
-		one, two := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
-		one.Close()
-		two.Close()
 		err := Hub(context.Background(), &unread{t}, io.Discard, HubOptions{
-			Servers: []HubServer{one.server("one"), two.server("two")},
+			Servers: []HubServer{newDead(t).server("one"), newDead(t).server("two")},
 		})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), ServersFileEnv)
@@ -471,9 +465,7 @@ func TestHubStartEndsTheConnectionItsPingFailed(t *testing.T) {
 	work := newSpoke(t, workCatalog)
 	grumpy := newSpoke(t, homeCatalog)
 	grumpy.refuse.Store(http.StatusUnauthorized)
-	away := newSpoke(t, homeCatalog)
-	away.Close()
-	h := newHub(HubOptions{Servers: []HubServer{work.server("work"), grumpy.server("grumpy"), away.server("away")}})
+	h := newHub(HubOptions{Servers: []HubServer{work.server("work"), grumpy.server("grumpy"), newDead(t).server("away")}})
 	for _, p := range h.peers {
 		conn, err := dial(context.Background(), p.server.URL, p.server.Token, h.who, h.b)
 		require.NoError(t, err)
@@ -489,12 +481,9 @@ func TestHubStartEndsTheConnectionItsPingFailed(t *testing.T) {
 // A server not reached answers its call with an isError naming it, and the next call reaches it
 // again once it is back.
 func TestHubServerNotReachedMidRun(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	address := l.Addr().String()
-	require.NoError(t, l.Close()) // nothing listens: not reached
+	gone := newDead(t)
+	back := gone.server("back")
 	work := newSpoke(t, workCatalog)
-	back := HubServer{Name: "back", URL: "http://" + address, TokenEnv: "CAPSA_TOKEN_BACK", Token: testBearer}
 	s := startHub(t, nil, work.server("work"), back)
 	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"back"}}}`)
 	got := s.out.await(t, 1)
@@ -502,8 +491,9 @@ func TestHubServerNotReachedMidRun(t *testing.T) {
 	// Nothing was sent: no connection was made. The hub may say the call was not carried.
 	assert.Contains(t, toolSaid(t, got[0]), `the server "back"`)
 	assert.Contains(t, toolSaid(t, got[0]), "was not carried to it")
-	// The server is back on its address.
-	again, err := net.Listen("tcp", address)
+	// The server is back on its address: the same socket, made to listen — the port was nobody's
+	// in between.
+	again, err := gone.back()
 	require.NoError(t, err)
 	spoke := &spoke{catalog: homeCatalog}
 	spoke.Server = httptest.NewUnstartedServer(http.HandlerFunc(spoke.serve))
@@ -522,11 +512,10 @@ func TestHubServerNotReachedMidRun(t *testing.T) {
 // reached says unknown.
 func TestHubCheck(t *testing.T) {
 	work := newSpoke(t, workCatalog)
-	away := newSpoke(t, homeCatalog)
-	away.Close()
+	away := newDead(t).server("away")
 	grumpy := newSpoke(t, homeCatalog)
 	grumpy.refuse.Store(http.StatusForbidden)
-	rows, err := Check(context.Background(), HubOptions{Servers: []HubServer{work.server("work"), away.server("away"), grumpy.server("grumpy")}})
+	rows, err := Check(context.Background(), HubOptions{Servers: []HubServer{work.server("work"), away, grumpy.server("grumpy")}})
 	require.NoError(t, err)
 	assert.Equal(t, []hubCheck{
 		{Name: "work", URL: work.URL, Reached: true, Token: "active"},
