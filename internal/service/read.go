@@ -260,10 +260,7 @@ func clipToSection(c store.ChunkInput, sec *readSection) (string, bool) {
 		if at < 0 {
 			return "", false
 		}
-		start = at + len(sec.headingLine) + 1
-		if start > len(c.Text) {
-			start = len(c.Text)
-		}
+		start = min(at+len(sec.headingLine)+1, len(c.Text))
 	}
 	rest := c.Text[start:]
 	if end := nextHeadingLine(rest); end >= 0 {
