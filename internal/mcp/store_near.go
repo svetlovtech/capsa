@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 
+	"github.com/svetlovtech/capsa/internal/searchshape"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -100,10 +101,10 @@ func nearViewOf(n *service.Near) *nearView {
 	v := &nearView{Mode: n.Mode, Fallback: n.Fallback, Related: make([]nearHit, 0, len(n.Related))}
 	for i := range n.Related {
 		h := &n.Related[i]
-		hit := nearHit{Path: h.Path, Type: h.Type, Title: h.Title, Status: h.Status, TrustTier: h.TrustTier, Score: h.Score}
+		hit := nearHit{Path: h.Path, Type: h.Type, Title: h.Title, Status: h.Status, TrustTier: h.TrustTier, Score: searchshape.TwoDecimals(h.Score)}
 		if h.Cosine != nil {
 			cosine := min(*h.Cosine, 1)
-			hit.Score, hit.Cosine = cosine, &cosine
+			hit.Score, hit.Cosine = searchshape.TwoDecimals(cosine), &cosine
 		}
 		v.Related = append(v.Related, hit)
 	}
@@ -119,7 +120,7 @@ func nearWarningOf(n *nearView) *storeWarning {
 	var dup []nearDuplicate
 	for i := range n.Related {
 		if c := n.Related[i].Cosine; c != nil && *c >= nearDuplicateScore {
-			dup = append(dup, nearDuplicate{Path: n.Related[i].Path, Score: *c})
+			dup = append(dup, nearDuplicate{Path: n.Related[i].Path, Score: searchshape.TwoDecimals(*c)})
 		}
 	}
 	if len(dup) == 0 {

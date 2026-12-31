@@ -185,8 +185,16 @@ func (s *Service) InspectConcept(ctx context.Context, tok *store.Token, slug, co
 // request never reaches it. A failure of the count or of the read of the counts leaves the concept
 // answered, without its reads.
 func (s *Service) Opened(ctx context.Context, v *ConceptView) {
-	s.countReads(ctx, s.storeOfView(v), []store.ReadDelta{{ConceptID: v.id, Opened: 1}})
+	s.CountOpened(ctx, v)
 	s.Inspected(ctx, v)
+}
+
+// CountOpened counts the opening alone and answers nothing: the view's reads stand as they were. For a caller
+// that will not answer the counts — an entry of a list whose projection leaves the reads out — so the read of
+// the counts Opened makes is not made for an answer that leaves them out. A failure of the count is the
+// count's own log line.
+func (s *Service) CountOpened(ctx context.Context, v *ConceptView) {
+	s.countReads(ctx, s.storeOfView(v), []store.ReadDelta{{ConceptID: v.id, Opened: 1}})
 }
 
 // Inspected answers the view with its concept's reads as they stand: an inspected read counts no

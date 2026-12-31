@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -84,7 +85,32 @@ func TestHitsCarryATitleAndAnArray(t *testing.T) {
 	raw, err := json.Marshal(hits[0])
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"tags":[]`)
-	assert.Equal(t, searchshape.HitKeys, keysOf(t, raw))
+	assert.Equal(t, writtenKeys, keysOf(t, raw), "every key but the size, which no whole hit carries")
+}
+
+// TestTheSizeIsWrittenWhenNamedAlone: a hit's bytes — the file's size, from the service's hit — is written
+// when a projection names it, whatever else it names, and by no other answer: not the whole hit, not the
+// listing, not a projection of other keys. The service's own hit never marshals it: what the HTTP doors
+// answer is as it was.
+func TestTheSizeIsWrittenWhenNamedAlone(t *testing.T) {
+	h := hit()
+	h.Bytes = 33
+	raw, err := json.Marshal(searchshape.Hits([]service.Hit{h}, nil)[0])
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"bytes"`, "a whole hit carries no size")
+	for _, fields := range [][]string{{searchshape.FieldPath}, {searchshape.FieldPath, searchshape.FieldBytes}, searchshape.ListingKeys, searchshape.HitKeys} {
+		raw, err := json.Marshal(searchshape.Answer(&service.Result{Hits: []service.Hit{h}}, fields, "ops").Hits[0])
+		require.NoError(t, err)
+		if slices.Contains(fields, searchshape.FieldBytes) {
+			assert.Contains(t, string(raw), `"bytes":33`, "%v names the size", fields)
+		} else {
+			assert.NotContains(t, string(raw), `"bytes"`, "%v leaves the size out", fields)
+		}
+	}
+	raw, err = json.Marshal(h)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"bytes"`, "the service's hit never carries it")
+	assert.False(t, searchshape.Named(nil, searchshape.FieldBytes), "no projection names the size")
 }
 
 // TestKeepsIsEveryKeyWithNoProjection: a hit with no projection keeps every key; one with a
@@ -96,9 +122,14 @@ func TestKeepsIsEveryKeyWithNoProjection(t *testing.T) {
 	projected := searchshape.NewHit(&h, searchshape.Projection([]string{searchshape.FieldPath}))
 	assert.True(t, projected.Keeps(searchshape.FieldPath))
 	assert.False(t, projected.Keeps(searchshape.FieldText))
-	assert.Equal(t, slices.DeleteFunc(slices.Clone(searchshape.HitKeys), func(key string) bool { return key == searchshape.FieldText }),
-		searchshape.ListingKeys)
+	assert.Equal(t, searchshape.ListingKeys, slices.DeleteFunc(slices.Clone(searchshape.HitKeys), func(key string) bool {
+		return key == searchshape.FieldText || key == searchshape.FieldBytes
+	}), "the listing is every key but the passage and the size")
 }
+
+// writtenKeys are a hit's keys as a whole hit is written: every key the schema names but the size — a
+// projection names it alone (TestTheSizeIsWrittenWhenNamedAlone).
+var writtenKeys = slices.DeleteFunc(slices.Clone(searchshape.HitKeys), func(key string) bool { return key == searchshape.FieldBytes })
 
 // TestAnswerOfTheNearestWordsIsShort: when only the nearest words answered, a hit is where the concept is —
 // its path and its title — whatever fields asked for, with the bundle beside them where the search named
@@ -127,4 +158,15 @@ func TestAnswerOfTheNearestWordsIsShort(t *testing.T) {
 		assert.Contains(t, searchshape.HitKeys, key, "a key of the nearest words is one a hit has")
 	}
 	assert.NotContains(t, searchshape.SimilarKeys, searchshape.FieldText)
+}
+
+// A hit's score is written at two decimals, whatever the leg measured: a listing's digits were a float's.
+func TestAScoreIsWrittenAtTwoDecimals(t *testing.T) {
+	for in, want := range map[float32]string{27.011: `27.01`, 0.8234: `0.82`, 0.032786885: `0.03`, 0.0049: `0`, 1: `1`, 12.3456: `12.35`} {
+		h := searchshape.NewHit(&service.Hit{Path: "notes/a", Score: in}, nil)
+		raw, err := json.Marshal(h)
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), `"score":`+want, "the score %v", in)
+		assert.Equal(t, want, strconv.FormatFloat(float64(h.Score), 'f', -1, 32))
+	}
 }
