@@ -27,7 +27,7 @@ func newEvalCmd(c *cli) *cobra.Command {
 		Short: "Measure retrieval through the product",
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(newEvalRunCmd(c), newEvalScoreCmd(c), newEvalCompareCmd(c), newEvalReplayCmd())
+	cmd.AddCommand(newEvalRunCmd(c), newEvalScoreCmd(c), newEvalCompareCmd(c), newEvalReplayCmd(), newEvalSessionCmd(c))
 	return cmd
 }
 

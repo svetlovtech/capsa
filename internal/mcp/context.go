@@ -193,6 +193,7 @@ func (s *Server) pack(ctx context.Context, _ *gomcp.CallToolRequest, in contextI
 	if res != nil {
 		return res, out, nil
 	}
+	in.Inspect = in.Inspect || inspected(ctx) // a transport of a measurement's: every call is a look
 	if in.Inspect {
 		markUnjournaled(ctx) // after the scope's gate: its refusal is a row, an inspected call leaves none
 	}
