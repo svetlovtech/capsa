@@ -562,15 +562,20 @@ type standingRead struct {
 }
 
 // countKept counts the opening of every entry that stands, once the list is final: an entry the byte
-// budget dropped counts nothing, and a call that failed before this counts nothing either. Each entry
-// then answers its reads as its opening left them. They were measured with the opening added by hand
-// and a stamp as wide as one answers, so they are never wider than measured — but for an opening
-// another call counted in between: then the reads are left out together, and the answer stands within
-// its budget. An inspected call brings nothing here.
+// budget dropped counts nothing, and a call that failed before this counts nothing either. Each entry that
+// keeps its reads then answers them as its opening left them; one measured without them counts its opening
+// alone and asks no read of the counts, which the answer would leave out. The reads were measured with the
+// opening added by hand and a stamp as wide as one answers, so they are never wider than measured — but for
+// an opening another call counted in between: then the reads are left out together, and the answer stands
+// within its budget. An inspected call brings nothing here.
 func (s *Server) countKept(ctx context.Context, out *getOutput, standing []standingRead) {
 	for _, k := range standing {
-		s.svc.Opened(ctx, k.d.view)
-		out.Documents[k.i].Reads = k.d.view.Reads
+		if k.d.keepsReads() {
+			s.svc.Opened(ctx, k.d.view)
+			out.Documents[k.i].Reads = k.d.view.Reads
+			continue
+		}
+		s.svc.CountOpened(ctx, k.d.view)
 	}
 	if len(standing) > 0 && !s.fits(out) {
 		for _, k := range standing {
