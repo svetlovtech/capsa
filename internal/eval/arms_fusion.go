@@ -138,13 +138,13 @@ func ParseArm(s string) (Fusion, error) {
 		name, cut = strings.TrimSuffix(s, "+"+Cut05), Cut05
 	}
 	// The PPR arms (arms_ppr.go), the substring arms (arms_substr.go), the
-	// shape arms (arms_shape.go) and the page arms (arms_page.go) ride the
-	// same flag, without the cut.
-	if !slices.Contains(Arms, name) && !isPPR(name) && !IsSubstring(name) && !IsShape(name) && !IsPage(name) {
-		return Fusion{}, fmt.Errorf("%w: %q — %s", errUnknownArm, s, strings.Join(slices.Concat(Arms, PPRArms, SubstrArms, ShapeArms, PageArms), ", "))
+	// shape arms (arms_shape.go), the page arms (arms_page.go) and the arms of
+	// the words (arms_words.go) ride the same flag, without the cut.
+	if !slices.Contains(Arms, name) && !isPPR(name) && !IsSubstring(name) && !IsShape(name) && !IsPage(name) && !IsWordArm(name) {
+		return Fusion{}, fmt.Errorf("%w: %q — %s", errUnknownArm, s, strings.Join(slices.Concat(Arms, PPRArms, SubstrArms, ShapeArms, PageArms, WordArms), ", "))
 	}
-	if found && (cut != Cut05 || IsSubstring(name) || IsShape(name) || IsPage(name)) {
-		// The substring, the shape and the page arms ride without the cut, as the PPR arms do.
+	if found && (cut != Cut05 || IsSubstring(name) || IsShape(name) || IsPage(name) || IsWordArm(name)) {
+		// The substring, the shape, the page and the words' arms ride without the cut, as the PPR arms do.
 		return Fusion{}, fmt.Errorf("%w: %q — the switch is +%s, and not for this arm", errUnknownArm, s, Cut05)
 	}
 	return Fusion{Fusion: name, Cut: found}, nil

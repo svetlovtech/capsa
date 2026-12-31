@@ -24,16 +24,18 @@ type loginRequest struct {
 	Password string `json:"password"`
 }
 
-// registerLogin mounts the routes of the login, outside the bearer.
+// registerLogin mounts the routes of the login, outside the bearer. Each
+// answer carries the JSON doors' two headers (httpx.NoStore), a refusal
+// included, as on every route of the two APIs.
 func (h *Handler) registerLogin(mux *http.ServeMux) {
 	// The routes are mounted from the bearer's one list of loopback-only
 	// routes: each goes behind LoopbackOnly with the twin of its pattern,
 	// so from outside every method answers as an unknown path does — and
 	// each refusal is the server's to log.
-	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, h.wrapped(fromConsoleOrigin(h.login)), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, h.wrapped(httpx.NoStore(fromConsoleOrigin(h.login))), h.onRefusal)
 	// The console's own two routes are behind no scope for a session: any live one, whatever the user's role.
-	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.logout))), h.onRefusal)
-	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.me))), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, h.wrapped(httpx.NoStore(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.logout)))), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(httpx.NoStore(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.me)))), h.onRefusal)
 }
 
 // Trusting names the proxies whose X-Forwarded-For names the client to the login's throttle

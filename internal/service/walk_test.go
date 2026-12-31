@@ -138,6 +138,35 @@ func TestAWalkRunsOnTheHomeFirstAndThenOnEveryBaseOneAfterAnother(t *testing.T) 
 	assert.NotContains(t, logs.String(), "base=a")
 }
 
+// A read that walks the stores the search would ask stands on the home's store when every database is left out — as
+// the search falls back to the home's — and on the databases that open alone otherwise: the home's is not added beside
+// them. No base of the caller's lives in the home here, or the home's store would be among the databases asked.
+func TestAWalkOfTheSearchStoresFallsBackToTheHomeWhenEveryDatabaseIsLeftOut(t *testing.T) {
+	home := &walkStore{rows: walkRows[1:]}
+	svc, logs := walkOf(home, nil, nil)
+	t.Cleanup(func() { require.NoError(t, svc.CloseBaseStores()) })
+	var on []store.Store
+	err := svc.WalkSearchStores(t.Context(), &store.Token{}, "eval", func(repo store.Store) error {
+		on = append(on, repo)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, on, 1, "run is asked once, of the home's store")
+	assert.Same(t, home, on[0], "the home's store answers, as the search's does")
+	assert.Contains(t, logs.String(), "read=eval", "each database left out is named for the read")
+
+	svc, _ = walkOf(home, map[string]store.Store{"b_c_da1b528": &walkStore{}}, nil)
+	t.Cleanup(func() { require.NoError(t, svc.CloseBaseStores()) })
+	on = nil
+	err = svc.WalkSearchStores(t.Context(), &store.Token{}, "eval", func(repo store.Store) error {
+		on = append(on, repo)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, on, 1, "the one database that opens alone")
+	assert.NotSame(t, home, on[0], "the home's store is not added beside a database that answered")
+}
+
 // With the setting off a pass asks the home's store alone, and the registry is never read: no path changes.
 func TestWithTheSettingOffAWalkAsksTheHomeAloneAndReadsNoRegistry(t *testing.T) {
 	home := &walkStore{rows: walkRows}

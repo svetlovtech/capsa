@@ -347,6 +347,32 @@ func TestEvalRunExitsOneWhenItsRerankerOrderedNothing(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(out, "last.json"), "a figure without what the run asked for is not kept")
 }
 
+// An arm of the words is refused where the normalisation is off, before the import writes the corpus: the store
+// would refuse the arm after it, and the report would have cost the import for nothing. The other arms do not ask
+// the normaliser and run as they do.
+func TestEvalRunRefusesAnArmOfTheWordsWhereTheNormalisationIsOff(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	set := evalQuestions(t)
+	t.Setenv("CAPSA_FTS_NORM", "0")
+
+	for _, arm := range []string{"dual-token", "prf-words"} {
+		code, out := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, smoke, "--slug", "words-off", flagQuestions, set, flagMode, modeFTS, "--arm", arm)
+		assert.Equal(t, 1, code, out.stderr)
+		assert.Contains(t, out.stderr, "CAPSA_FTS_NORM", arm)
+		assert.Empty(t, out.stdout, arm)
+	}
+	// Nothing was written: the bundle the runs named is not stored.
+	code, out := runArgs(t, cmdEval, cmdEvalRun, "--no-import", "--slug", "words-off", flagQuestions, set, flagMode, modeFTS)
+	assert.Equal(t, 1, code, out.stderr)
+	assert.Contains(t, out.stderr, "the bundle is not stored")
+	// The product's own arm asks the words as written and is not refused for the setting.
+	code, out = runArgs(t, cmdEval, cmdEvalRun, flagCorpus, smoke, flagQuestions, set, flagMode, modeFTS)
+	assert.Equal(t, 0, code, out.stderr)
+}
+
 // evalKept writes a made-up question set and two hit lists: the second has one
 // gold moved out of its first five. It answers the three paths.
 func evalKept(t *testing.T) (set, before, after string) {
@@ -989,4 +1015,64 @@ func TestEvalRunJudgesAPassage(t *testing.T) {
 		assert.NotContains(t, printed.stdout, text)
 		assert.NotContains(t, string(answers), text)
 	}
+}
+
+// The two arms of the words ride `--mode fts` in one process, each apart: the dual index is made by the run after
+// its import and the word leg's feedback asks the leg twice — a document an arm, over the smoke corpus. The corpus
+// stands in a database of its own (the setting's default), and each arm answers its gold document from there: the
+// arms read the databases their search asks, never the home alone, where no chunk of the corpus is.
+func TestEvalRunUnderTheArmsOfTheWords(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	code, printed := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, smoke, flagQuestions, evalQuestions(t), flagMode, modeFTS,
+		"--arm", "dual-token,prf-words")
+	require.Equal(t, 0, code, printed.stderr)
+	var docs []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(printed.stdout), &docs), printed.stdout)
+	require.Len(t, docs, 2)
+	for i, name := range []string{"dual-token", "prf-words"} {
+		arm, ok := docs[i]["arm"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, name, arm["fusion"], "a document an arm, in the order asked")
+		assert.Equal(t, modeFTS, arm["mode"])
+		// The positive question's gold document is among the arm's answer, from the corpus's own database: R@5 is
+		// a hundred times the share of the answerable questions found within five hits.
+		assert.EqualValues(t, 1, docs[i]["answerable"], name)
+		metrics, ok := docs[i]["metrics"].(map[string]any)
+		require.True(t, ok, name)
+		assert.Equal(t, 100.0, metrics["R@5"], "%s: the gold document retrieved", name)
+	}
+}
+
+// The pseudo-relevance feedback finds a document the first pass alone cannot, through the command. The fixture's index
+// counts thirty six chunks, so a term three of them hold stands in the frequency band (`eval.PRFBandLow`..`PRFBandHigh`,
+// a term's share of the indexed chunks): the question's words reach two documents on its subject and neither is the gold
+// one, which shares a term with them and not one word with the question — the first pass cannot rank it, and `--mode fts`
+// alone leaves it out of the five hits; the term joins the query, and `--arm prf-words` retrieves it.
+func TestEvalRunFindsThroughTheGrownQuery(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	fixture, err := filepath.Abs("../../internal/eval/testdata/prf/band")
+	require.NoError(t, err)
+	run := func(arms ...string) map[string]any {
+		code, printed := runArgs(t, append([]string{cmdEval, cmdEvalRun, flagCorpus, filepath.Join(fixture, "bundle"), flagQuestions,
+			filepath.Join(fixture, "questions.json"), flagMode, modeFTS, "--slug", "prf-band"}, arms...)...)
+		require.Equal(t, 0, code, printed.stderr)
+		doc := mustJSON(t, printed)
+		assert.EqualValues(t, 1, doc["answerable"], "the question with a gold document")
+		return doc
+	}
+	r5 := func(doc map[string]any) any {
+		metrics, ok := doc["metrics"].(map[string]any)
+		require.True(t, ok)
+		return metrics["R@5"]
+	}
+	assert.Equal(t, 0.0, r5(run()), "the first pass alone: the gold document is not among the five hits")
+	grown := run("--arm", "prf-words")
+	arm, ok := grown["arm"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "prf-words", arm["fusion"])
+	assert.Equal(t, 100.0, r5(grown), "the term the first pass's documents hold joins the query: the gold document is retrieved")
 }
