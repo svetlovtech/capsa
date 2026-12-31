@@ -51,3 +51,11 @@ test('two stars and one link: the tour says one link and the lines draw it — t
 function star(path, title, links) {
   return { path, title, type: 'Concept', links_in: links, links_out: 0 }
 }
+
+test('a line with an end the frame has not seen is drawn at nothing: the engine’s wires read the draw’s seen through lineOnStage, the still’s own answer', () => {
+  const engine = readFileSync(new URL('../../src/graph3d/engine.js', import.meta.url), 'utf8')
+  assert.match(engine, /import \{ lineOnStage \} from '\.\.\/replay-field\.js'/)
+  assert.match(engine, /const seen = frameState && draw \? draw\.seen : null/)
+  assert.match(engine, /\) \* lineOnStage\(seen, a, b\)\n/, 'every line’s alpha — the lit neighbourhood’s too — is multiplied by it')
+  assert.match(engine, /c\[e \* 8 \+ 3\] = c\[e \* 8 \+ 7\] = k/)
+})

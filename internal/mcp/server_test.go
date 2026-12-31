@@ -675,7 +675,8 @@ func TestSearchFields(t *testing.T) {
 	require.Len(t, full["hits"].([]any), 8)
 	assert.Contains(t, fullText, `"description":"note 000"`, "every key by default")
 	// A hit on the wire is the service's hit, every key and value: the SDK encodes the object itself
-	// (its keys sorted).
+	// (its keys sorted). The one key more is bytes: asked for by name, written from the tool's own shape —
+	// the service's type encodes the size never.
 	env2, rawAnswer := e.call(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":1`+every+`}`)
 	var first struct {
 		Hits []json.RawMessage `json:"hits"`
@@ -685,7 +686,14 @@ func TestSearchFields(t *testing.T) {
 	var hit service.Hit
 	require.NoError(t, json.Unmarshal(first.Hits[0], &hit))
 	again, _ := json.Marshal(hit)
-	assert.JSONEq(t, string(again), string(first.Hits[0]), "every key, as the service's type encodes it")
+	var onWire map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(first.Hits[0], &onWire))
+	var size int
+	require.NoError(t, json.Unmarshal(onWire["bytes"], &size), "bytes is named, and it is on the wire")
+	assert.Positive(t, size)
+	delete(onWire, "bytes")
+	rest, _ := json.Marshal(onWire)
+	assert.JSONEq(t, string(again), string(rest), "every key, as the service's type encodes it")
 
 	thin := e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","score"]}`)
 	thinText := compact(t, thin)

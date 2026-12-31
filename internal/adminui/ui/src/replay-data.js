@@ -7,6 +7,7 @@
 import { api } from './api.js'
 import { targetsOf } from './journal-data.js'
 import { hueOf } from './stars.js'
+import { lineOnStage } from './replay-field.js'
 
 const PAGE = 1000
 // At most twenty pages of the feed and of the query log are read; a window
@@ -145,6 +146,7 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
   for (const l of graph.links || []) {
     if (at.has(l.from) && at.has(l.to) && l.from !== l.to) ends.push([at.get(l.from), at.get(l.to)])
   }
+  const lineIndex = linesByStar(ends, nodes.length)
 
   const actors = []
   const actorAt = new Map()
@@ -219,6 +221,7 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
     from,
     nodes,
     ends,
+    lineIndex,
     actors,
     events,
     walks,
@@ -229,6 +232,26 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
     leftOut: graph.left_out || 0,
     tasks: graph.tasks || 0,
   }
+}
+
+// linesByStar indexes the graph's lines by the stars they touch: off is
+// where the lines of each star begin in idx — a star's lines are
+// idx[off[s] … off[s + 1]) —, a line named once under each of its ends. The
+// frame lights a star's lines at its birth from it, never walking the graph.
+export function linesByStar(ends, n) {
+  const off = new Int32Array(n + 1)
+  for (const [a, b] of ends) {
+    off[a + 1]++
+    off[b + 1]++
+  }
+  for (let i = 0; i < n; i++) off[i + 1] += off[i]
+  const idx = new Int32Array(off[n])
+  const fill = off.slice(0, n)
+  ends.forEach(([a, b], j) => {
+    idx[fill[a]++] = j
+    idx[fill[b]++] = j
+  })
+  return { off, idx }
 }
 
 // A walk is a token's events with gaps under five minutes: its writes, its searches and the
@@ -456,6 +479,12 @@ export function agentModel(model, name) {
 // landing. A star the feed has no row for in the window is drawn at every
 // frame. k is -1 before the first event.
 //
+// lines, a line of the graph each, says which lines are on the stage: one
+// exactly when both of the line's ends are drawn — the lines among the stars
+// that stood before the window from the first frame, and a star's lines from
+// the event that writes it into the frame, the frame its birth is. A line to
+// a star not yet born is nothing until then, whatever stage draws it.
+//
 // The clock makes a frame once (newFrame) and moves it: applyEvent steps it
 // forward by one event, resetFrame makes it the frame after any k again — a
 // step back is a reset, since an event cannot be undone without its
@@ -475,7 +504,21 @@ export function newFrame(model) {
     fetched: new Uint8Array((events || []).length),
     landings: 0,
     event: -1,
+    lines: new Uint8Array((model.ends || []).length),
   }
+}
+
+// NO_LINES is the index of a model without lines.
+const NO_LINES = { off: new Int32Array(1), idx: new Int32Array(0) }
+
+// linesDrawn lights, in the frame's lines, every line whose both ends the
+// frame draws — the whole graph walked once, as a frame is reset; a step
+// lights a written star's lines alone (applyEvent).
+const linesDrawn = (model, frame) => {
+  const { visible, lines } = frame
+  ;(model.ends || []).forEach(([a, b], j) => {
+    lines[j] = lineOnStage(visible, a, b)
+  })
 }
 
 export function resetFrame(model, frame, k) {
@@ -489,6 +532,7 @@ export function resetFrame(model, frame, k) {
     visible[i] = born[i] < 0 ? 1 : 0
     version[i] = nodes[i].version || 0
   }
+  linesDrawn(model, frame)
   fetched.fill(0)
   for (let i = 0; i <= k && i < events.length; i++) if (events[i].kind === 'read') fetched[i] = 1
   frame.landings++
@@ -510,6 +554,13 @@ export function applyEvent(model, frame, e, outrun = false) {
   if (e.kind === 'write') {
     counts.writes++
     frame.visible[e.star] = 1
+    // The star's lines come on the stage with it: those whose other end is drawn.
+    const { off, idx } = model.lineIndex || NO_LINES
+    const { ends } = model
+    for (let p = off[e.star]; p < off[e.star + 1]; p++) {
+      const j = idx[p]
+      frame.lines[j] = lineOnStage(frame.visible, ends[j][0], ends[j][1])
+    }
     if (outrun) return
     frame.version[e.star] = e.version || frame.version[e.star]
     frame.written[e.star] = frame.k
@@ -582,15 +633,23 @@ export function frameAt(model, k) {
 
 // Preserve even a single empty search in a busy column. Other columns
 // show the most frequent kind. Only the index lists grow with the log.
+// A column's label names the events it stands for — its place in the
+// window and what they are — for a pointer resting on it: the scrubber's
+// steps by name.
 export function eventStrip(events) {
   const n = Math.min(events.length, 160)
   const misses = []
-  const bars = Array.from({ length: n }, (_, k) => {
+  const bars = []
+  const labels = []
+  for (let k = 0; k < n; k++) {
     let writes = 0
     let searches = 0
+    let reads = 0
+    let others = 0
     let empty = false
-    const end = Math.floor((k + 1) * events.length / n)
-    for (let i = Math.floor(k * events.length / n); i < end; i++) {
+    const from = Math.floor((k * events.length) / n)
+    const end = Math.floor(((k + 1) * events.length) / n)
+    for (let i = from; i < end; i++) {
       const e = events[i]
       if (e.kind === 'search') {
         searches++
@@ -599,16 +658,39 @@ export function eventStrip(events) {
           misses.push(i)
         }
       } else if (e.kind === 'write' || e.kind === 'delete') writes++
+      else if (e.kind === 'read') reads++
+      else others++
     }
-    if (empty) return 'empty'
-    if (searches > writes) return 'search'
-    return writes ? 'write' : 'other'
-  })
-  return { bars, misses }
+    bars.push(empty ? 'empty' : searches > writes ? 'search' : writes ? 'write' : 'other')
+    labels.push(`Events ${from + 1}–${end} · ${[writes && said(writes, 'write'), searches && said(searches, 'search'), reads && said(reads, 'read'), others && said(others, 'other row')].filter(Boolean).join(', ')}`)
+  }
+  return { bars, misses, labels }
 }
+
+const said = (count, noun) => `${count} ${noun}${count === 1 ? '' : noun.endsWith('row') ? 's' : noun === 'search' ? 'es' : 's'}`
 
 // nextMiss answers the first empty search after the event k, and the first of
 // all once the last is passed: the shortcut visits each one and wraps.
 export function nextMiss(misses, k) {
   return misses.find((i) => i > k) ?? misses[0]
+}
+
+// listedEvents are the events under the stage, oldest first — the newest count
+// at most, ending at the event that landed last. Never by the frame's count:
+// while comets fly, a row that lands at once steps the count while a write's
+// comet is still in flight, and by the count the list would mark the write
+// while the actors' ring names the row. The last row is the list's current
+// one, the event the ring and the search's card stand after. Before the
+// first event the list is empty.
+export function listedEvents(events, landed, count) {
+  if (landed < 0) return []
+  return events.slice(Math.max(0, landed - count + 1), landed + 1)
+}
+
+// columnAt answers the column of the strip under a pointer at x of the
+// strip's width, or -1 outside the columns: the scrubber's input covers the
+// strip, so the column's name is set on the input by where the pointer rests.
+export function columnAt(x, width, n) {
+  if (n < 1 || width <= 0 || x < 0 || x >= width) return -1
+  return Math.min(n - 1, Math.floor((x / width) * n))
 }

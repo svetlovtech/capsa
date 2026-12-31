@@ -77,8 +77,8 @@ It becomes the bundle `kb` — all in one, mounted into the container. `pending_
 ## The tools
 
 - `memory_search` (`read`): finds by meaning or by words; a listing.
-- `memory_context` (`read`): a context pack: hits, passages, links.
-- `memory_get` (`read`): a concept, `outline`, `paths`, `sections`; `inspect` reads uncounted.
+- `memory_context` (`read`): hits, passages, links.
+- `memory_get` (`read`): a concept, `outline`, `paths`, `sections`, `frontmatter`, `keys`; `inspect` is uncounted.
 - `memory_file` (`read`): a stored file's facts and text.
 - `memory_links` (`read`): a concept's links: titles and ids, both ways.
 - `memory_list` (`read`): lists a bundle's concepts.

@@ -211,7 +211,7 @@ func (s *Server) openDocuments(ctx context.Context, tok *store.Token, out *searc
 		}
 		mark := readMark(ctx)
 		one := getInput{Bundle: bundle, Path: h.Path, Limit: openBytes}
-		d, res, err := s.readDocument(ctx, tok, &one)
+		d, res, err := s.readDocument(ctx, tok, &one, false) // one call with the path and the limit: every key, as memory_get answers it
 		if err != nil && !refusedRead(err) {
 			return fail("memory_search", err)
 		}
