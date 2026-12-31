@@ -132,7 +132,8 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
   search by the title alone, unlogged. The other keys are fitted to 2 000
   bytes and the passages to 4 000 beside them; when the passages do not fit,
   every one is cut to a single cap — the longest that fits — with the marker
-  of what was left out, `truncated` saying so. A
+  of what was left out, `truncated` saying so — and where the room holds not
+  even the key's bytes, the key goes with the passages. A
   renewal answers no context.
 - A task may carry an addressee: `task_create` takes `assign`, the login of
   an account of the installation that holds a grant on the bundle; `task_update` with `action: assign` sets it,

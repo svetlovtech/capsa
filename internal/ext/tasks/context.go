@@ -156,9 +156,13 @@ func (t *tools) withPassages(v *taskContextView, hits []service.Hit, meta int) *
 		from = b
 	}
 	if best < 0 {
-		// Not even the markers stand in the room: the passages go, and the way in stays.
+		// Not even the markers stand in the room: the passages go, and the way in stays. The key of the
+		// truncation goes with them where the room holds not even its bytes — the empty passages say it.
 		for i := range v.Related {
 			v.Related[i].Passage = ""
+		}
+		if sdk.JSONBytes(v) > room {
+			v.Truncated = false
 		}
 		return v
 	}

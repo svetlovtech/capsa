@@ -127,12 +127,22 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 		return blockAt, -1
 	}
 
-	// A budget that leaves the room no marker: the passages go.
+	// A budget that leaves the room no marker: the passages go — and the key of the truncation with
+	// them where the room holds not even its bytes, the answer staying within the room either way.
+	// The key's own bytes are what the room measures last: `flag` is what the answer grows by when
+	// it carries the key.
+	flag := sdk.JSONBytes(&taskContextView{Mode: "hybrid", Truncated: true, Related: slices.Clone(rows),
+		DependsOn: []contextTask{}, BlockedBy: []contextTask{}}) - base
 	got = at(base+claimTaskFloor).withPassages(view(), hits, 0)
-	assert.True(t, got.Truncated)
+	assert.False(t, got.Truncated, "the room holds not even the key's bytes")
 	for i := range got.Related {
 		assert.Empty(t, got.Related[i].Passage)
 	}
+	assert.Equal(t, rows, got.Related)
+	assert.LessOrEqual(t, sdk.JSONBytes(got), base, "the answer stays within the room")
+	got = at(base+claimTaskFloor+flag).withPassages(view(), hits, 0)
+	assert.True(t, got.Truncated, "the room holds the key beside the empty passages")
+	assert.LessOrEqual(t, sdk.JSONBytes(got), base+flag, "the answer stays within the room")
 	assert.Equal(t, rows, got.Related)
 
 	// The allowance is the passages' own, beside the context's other keys: a block over claimPassageBytes
