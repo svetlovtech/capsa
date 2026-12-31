@@ -161,17 +161,29 @@ func createdRange(tool string, after, before, updatedAfter, updatedBefore *strin
 	return from, to, updFrom, updTo, nil
 }
 
-// fitSearch brings a search answer within the byte budget: first every chunk text is shortened,
-// all to the same number of bytes, so every hit stays with its path and score; then hits go from
-// the end, counted in hits_dropped. A shortened text ends with a marker saying how many bytes
-// were left out, so a cut is never read for the end of a chunk. A listing over the budget loses its
-// snippets' length first — clipped, all to one cap of characters, never under one —; its hits go from
+// fitSearch brings a search answer within the byte budget: the hints of a wrong prefix go first, whole from
+// the end; then every chunk text is shortened, all to the same number of bytes, so every hit stays with its
+// path and score; then hits go from the end, counted in hits_dropped. A shortened text ends with a marker
+// saying how many bytes were left out, so a cut is never read for the end of a chunk. A listing over the budget
+// loses its snippets' length first — clipped, all to one cap of characters, never under one —; its hits go from
 // the end when the listing alone is over it.
 func (s *Server) fitSearch(out *searchOutput) {
 	if s.fits(out) {
 		return
 	}
 	out.Truncated = true
+	// The hints are the answer's last part and its cheapest loss: a hit outranks a hint, and a folder's name is
+	// never cut — the least similar go, one at a time, as a page loses its rows.
+	if len(out.NearPrefixes) > 0 {
+		out.NearPrefixes = fitRows(s, out.NearPrefixes, func(near []store.NearPrefix) any {
+			c := *out
+			c.NearPrefixes = near
+			return &c
+		})
+		if s.fits(out) {
+			return
+		}
+	}
 	if carriesText(out.Hits) {
 		longest := 0
 		for i := range out.Hits {

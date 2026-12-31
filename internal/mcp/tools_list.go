@@ -114,7 +114,14 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 		return fail("memory_list", err), out, nil
 	}
 	answer := listPage(s, &in, page)
-	answer.NearPrefixes = s.nearPrefixes(ctx, tok, in.Bundle, in.Prefix, len(answer.Concepts) == 0)
+	// The hint is asked with the prefix the listing read — normalized, as its rows were — and is the answer's last
+	// part: fitted after the page, whole from the end while the answer is over the budget, as the page lost its
+	// rows. A folder's name is never cut.
+	answer.NearPrefixes = fitRows(s, s.nearPrefixes(ctx, tok, in.Bundle, q.Prefix, len(answer.Concepts) == 0), func(near []store.NearPrefix) any {
+		c := *answer
+		c.NearPrefixes = near
+		return &c
+	})
 	return nil, *answer, nil
 }
 

@@ -391,7 +391,12 @@ short: `op/` against `ops/` shares two trigrams of five), each with the
 number of the bundle's concepts under it. The read is one statement over the
 bundle's paths — every concept counts, a deprecated one and a Task among
 them — made only when the answer is empty: it names identifiers and counts,
-never content, and nothing of it is logged. A prefix a path starts with
+never content, and nothing of it is logged. The prefix is asked for as the
+read took it that the answer left empty — as `memory_search` was given it,
+normalized as `memory_list` reads it — so `op/` names `ops/` to a search.
+A hint the byte budget cannot hold is left out whole, the least similar
+first: a folder's name is never cut, and the search's `truncated` says a
+hint went. A prefix a path starts with
 answers none, and a search that names no bundle answers none: its hits span
 bundles, and no one trie is theirs. A bundle the token may not read answers
 `bundle not found` as it does to-day, and none of its folders is named.
