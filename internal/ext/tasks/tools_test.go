@@ -73,8 +73,10 @@ func TestTaskAssigneeAnswersUnassignedAsAScopeOfItsOwn(t *testing.T) {
 	f := taskListFilter(&taskListInput{Assignee: "mine"}, assignee, "")
 	assert.False(t, f.Unassigned)
 	assert.Equal(t, "bob", f.Assignee)
-	assert.Equal(t, "*"+service.LoginUnassigned, taskScopeKey("", service.LoginUnassigned), "over every bundle the word is the cursor's scope")
-	assert.Equal(t, service.LoginUnassigned, taskScopeKey("ops", service.LoginUnassigned))
+	assert.Equal(t, "*"+service.LoginUnassigned, taskScopeKey("", service.LoginUnassigned, ""), "over every bundle the word is the cursor's scope")
+	assert.Equal(t, service.LoginUnassigned, taskScopeKey("ops", service.LoginUnassigned, ""))
+	assert.Equal(t, service.LoginUnassigned+"#board", taskScopeKey("ops", service.LoginUnassigned, taskViewBoard), "the board's view is the cursor's, beside the scope")
+	assert.Equal(t, "*"+service.LoginUnassigned+"#board", taskScopeKey("", service.LoginUnassigned, taskViewBoard))
 }
 
 // A note goes with action complete or fail alone: the schema cannot refuse the mix of two optional
