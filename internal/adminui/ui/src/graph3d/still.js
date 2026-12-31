@@ -125,6 +125,9 @@ const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name
 // painted), `hollow` (a deleted star, as drawStar draws it), `grow` (the
 // radius's multiplier; the halo's reach follows it) and `glow` (the halo's
 // alpha's multiplier). Without them the paint is the same, to the count.
+// `lines`, a line of `ends` each, stands over `seen` for the lines where it
+// is given: a Replay's frame says which lines are on the stage (1) — the
+// same answer as both ends seen, given once by the data layer.
 //
 // `cover` is a cover's mark, the Replay's own on a card of its gallery: the
 // base's name — its sky is painted under the stars where no ground is given,
@@ -134,7 +137,7 @@ export function paintStill(ctx, g) {
   const { nodes, ends, screen, fit, width, height } = g
   if (!(width > 0) || !(height > 0)) return
   const dpr = g.dpr || 1
-  const { seen, hollow, grow, glow, cover } = g
+  const { seen, hollow, grow, glow, cover, lines } = g
   const paint = starPaint(ctx)
   const ink = tokenOf(ctx.canvas, '--poster-ink')
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -150,11 +153,12 @@ export function paintStill(ctx, g) {
   for (const near of [false, true]) {
     let any = false
     ctx.beginPath()
-    for (const [a, b] of ends) {
+    for (let j = 0; j < ends.length; j++) {
+      const [a, b] = ends[j]
       const wa = screen[a * 4 + 3]
       const wb = screen[b * 4 + 3]
       if (!(wa > 0 && wb > 0)) continue
-      if ((seen && !seen[a]) || (seen && !seen[b])) continue
+      if (lines ? !lines[j] : (seen && !seen[a]) || (seen && !seen[b])) continue
       if ((wa < fit && wb < fit) !== near) continue
       ctx.moveTo(screen[a * 4], screen[a * 4 + 1])
       ctx.lineTo(screen[b * 4], screen[b * 4 + 1])
