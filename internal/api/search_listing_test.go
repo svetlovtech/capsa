@@ -30,7 +30,9 @@ func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 		"---\ntype: How-to\n---\nКорабль\nПро [деплой порта](harbor.md).\n")
 	require.NoError(t, err)
 
-	const path, snippet = "howto/harbor", "Деплой порта"
+	// Both concepts are hit by the words, so their snippet is the window around the query's terms: a text within
+	// the snippet's bound is answered whole.
+	const path, snippet = "howto/harbor", "Деплой порта\nПервый шаг."
 	q := url.QueryEscape("деплой порта") + "&bundle=" + slugOps
 	// linksOf is what a hit's concept has in the link graph, both ways: the harbor and the ship are
 	// joined by one link, howto/x by none.
@@ -67,10 +69,10 @@ func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 		}
 		switch at {
 		case path:
-			assert.Equal(t, snippet, hit["snippet"], "/api/v1: the first line holding a term of the query")
+			assert.Equal(t, snippet, hit["snippet"], "/api/v1: the window of a hit the words matched")
 			assert.Equal(t, []string{"run", "ops"}, tags, "/api/v1: the tags in their order")
 		case "howto/ship":
-			assert.Equal(t, "Про [деплой порта](harbor.md).", hit["snippet"])
+			assert.Equal(t, "Корабль\nПро [деплой порта](harbor.md).", hit["snippet"])
 			assert.Contains(t, hit, "tags", "/api/v1: the key is in every hit")
 			assert.Empty(t, tags, "/api/v1: a concept without tags answers an empty array")
 			assert.NotNil(t, tags, "/api/v1: never null")

@@ -66,10 +66,10 @@ type Config struct {
 	// EmbeddingsBaseURL is CAPSA_EMBEDDINGS_BASE_URL as configured: where the provider is asked for a vector.
 	// An answer names it as ShowEndpoint does — the scheme and the host — and never as written.
 	EmbeddingsBaseURL string
-	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title before the chunk's text —
-	// and false is recipe v1 (CAPSA_EMBEDDINGS_RECIPE names it). It is part of a vector's identity
+	// EmbeddingsRecipe is what text a chunk is embedded as — RecipeV1, RecipeV2 (the default) or
+	// RecipeV3 (CAPSA_EMBEDDINGS_RECIPE names it; "" is v1). It is part of a vector's identity
 	// (Service.chunkIdentity).
-	EmbeddingsTitleFirst bool
+	EmbeddingsRecipe string
 	// NormalisedWords is the word search's opt-in normalisation (CAPSA_FTS_NORM=1): `capsa index`
 	// makes the `text_norm` of the chunks a write left without it (NormalisedWordsPass). Off, nothing of
 	// it is on any path.
@@ -114,11 +114,13 @@ type Config struct {
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the chunk's breadcrumb and
-// its text (okf.Chunk.Input); RecipeV2 puts the concept's title before the chunk's text. RecipeV2 is
-// the default.
+// its text (okf.Chunk.Input); RecipeV2 puts the concept's title before the chunk's text; RecipeV3
+// puts the concept's description between them where the concept has one — an opt-in, not a default
+// moved. RecipeV2 is the default.
 const (
 	RecipeV1 = "v1"
 	RecipeV2 = "v2"
+	RecipeV3 = "v3"
 )
 
 // defaultRerankCandidates is how many concepts the reranker sees when Config.RerankCandidates is 0.

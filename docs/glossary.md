@@ -140,9 +140,9 @@ A feature the process can run without: compiled in, named by a lower-case id, ke
 
 Links: [docs/plugins.md](plugins.md), [the README](../README.md#plugins)
 
-### recipe (v1, v2)
+### recipe (v1, v2, v3)
 
-What text a chunk is embedded as: `v2`, the default, is the concept's title before the chunk's text; `v1` is the section's breadcrumb and the chunk's text. A switch makes every vector again at the next index pass.
+What text a chunk is embedded as: `v2`, the default, is the concept's title before the chunk's text; `v1` is the section's breadcrumb and the chunk's text; `v3` is the concept's description between the title and the chunk's text. A switch makes every vector again at the next index pass.
 
 Links: [the README](../README.md#configuration), [docs/benchmark.md](benchmark.md)
 

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // storedConcept is a concept read straight from the store of the bundle slug.
@@ -256,6 +257,46 @@ func TestReorderRenumberWritesNoRankThatStands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.Renumbered, "Delta alone took a new rank")
 	assert.Equal(t, []int64{25_000, 20_000, 30_000}, columnRanks(t, f, p))
+}
+
+// The board's move survives the next write of a task whose file names a rank. `capsa export` writes
+// x-capsa-rank on every task, and every transition — the claim's in_progress, the release's open —
+// writes the stored file over with its status changed: the rank that file carries is the one it always
+// carried, not the board's, and the column went back to it with every transition.
+func TestTheBoardsMoveSurvivesTheNextWriteOfATaskWhoseFileNamesARank(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	ctx := t.Context()
+	_, _, err := f.svc.PutConcept(ctx, writer, f.slug, "tasks/ahead.md", "---\ntype: Task\ntitle: Ahead\nx-capsa-rank: 10\n---\nDo it.\n")
+	require.NoError(t, err)
+	moved, _, err := f.svc.PutConcept(ctx, writer, f.slug, "tasks/moved.md", "---\ntype: Task\ntitle: Moved\nx-capsa-rank: 77\n---\nDo it later.\n")
+	require.NoError(t, err)
+	_, err = f.svc.ReorderTask(ctx, writer, f.slug, moved.Path, ReorderInput{Rank: new(int64(5))})
+	require.NoError(t, err)
+	task := func() *store.Concept { return storedConcept(t, f, f.slug, moved.Path) }
+
+	claimed, err := f.svc.ClaimNextTask(ctx, writer, f.slug, "", "w")
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	require.Equal(t, moved.Path, claimed.Path, "the board's first is the queue's first")
+	assert.Equal(t, okf.TaskInProgress, task().Status)
+	assert.Equal(t, int64(5), *task().Rank, "the claim's version leaves the rank where the board put it")
+
+	_, err = f.svc.ReleaseTask(ctx, writer, f.slug, moved.Path)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), *task().Rank, "and the release's")
+
+	again, err := f.svc.ClaimNextTask(ctx, writer, f.slug, "", "w")
+	require.NoError(t, err)
+	require.NotNil(t, again)
+	assert.Equal(t, moved.Path, again.Path, "released, it is the board's first still")
+	_, err = f.svc.ReleaseTask(ctx, writer, f.slug, moved.Path)
+	require.NoError(t, err)
+
+	// A file that names another rank than the stored one's sets it: the rank is the file's when the file moves on.
+	_, _, err = f.svc.PutConcept(ctx, writer, f.slug, moved.Path, "---\ntype: Task\ntitle: Moved\nstatus: open\nx-capsa-rank: 30\n---\nDo it later.\n")
+	require.NoError(t, err)
+	assert.Equal(t, int64(30), *task().Rank, "a file that names another rank sets it")
 }
 
 // The rank travels as x-capsa-rank — on every task, also one whose rank is
