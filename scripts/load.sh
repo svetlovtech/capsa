@@ -72,7 +72,7 @@ step() { printf '[load] == %s: %s\n' "$1" "$2" >&2; }
 # Cleanup: the server process, the container, the temp dir — by what this run
 # started: the pid it wrote down and the container it named, never a pattern.
 # ---------------------------------------------------------------------------
-cleanup() {
+cleanup() { # shellcheck disable=SC2329  # invoked by the EXIT trap below
   local rc=$?
   trap - EXIT INT TERM
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
@@ -190,7 +190,8 @@ else
   # that hands it to k6: never echoed, never on a command line.
   (umask 077; "$CAPSA_BIN" token create --name k6 --scopes read,write | jq -r .token >"$LOAD_TMP/token")
   case "$(head -c 9 "$LOAD_TMP/token")" in sk-capsa-) ;; *) die "token create did not return a token" ;; esac
-  export K6_TOKEN="$(cat "$LOAD_TMP/token")"
+  K6_TOKEN="$(cat "$LOAD_TMP/token")"
+  export K6_TOKEN
   rm -f "$LOAD_TMP/token"
   step 5 "import $FIXTURE as the bundle $K6_BUNDLE"
   [ "$K6_BUNDLE" = smoke ] || die "a throwaway installation imports testdata/smoke as smoke alone: K6_BUNDLE names another bundle"
