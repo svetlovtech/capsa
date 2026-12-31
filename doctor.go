@@ -51,6 +51,8 @@ type doctorConfig struct {
 	identity string
 	// width is the width the index of the vector search is built at; 0: no provider, no index and no check.
 	width uint
+	// half says the index of the vector search is over halfvec at that width (CAPSA_VECTOR_HALF).
+	half bool
 	// plugins is the list CAPSA_PLUGINS names, as its parse read it; nil: the variable is unset, the console's rows decide.
 	plugins []string
 }
@@ -71,6 +73,12 @@ func WithVectorIdentity(identity string) DoctorOption {
 // at the width given, as at every start, and the check says whether it stands.
 func WithVectorWidth(width uint) DoctorOption {
 	return func(c *doctorConfig) { c.width = width }
+}
+
+// WithVectorHalf says the `index` check builds the index over halfvec, as a start does under CAPSA_VECTOR_HALF.
+// It stands after WithVectorWidth; the form is asked with the width alone.
+func WithVectorHalf(half bool) DoctorOption {
+	return func(c *doctorConfig) { c.half = half }
 }
 
 func (r *Report) add(name string, status Status, detail, fix string) {
