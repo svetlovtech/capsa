@@ -93,7 +93,7 @@ func TestPairsOfALongText(t *testing.T) {
 	words := []string{"Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"}
 	var text strings.Builder
 	var want []Pair
-	for round := 0; round < 200; round++ {
+	for range 200 {
 		for _, x := range words {
 			for j, y := range words {
 				z := words[(j+1)%len(words)]
