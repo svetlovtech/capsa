@@ -70,9 +70,12 @@ func TestSearchAnswersSeveralQueriesInOneCall(t *testing.T) {
 	assert.Equal(t, "notes/deploy", second["hits"].([]any)[0].(map[string]any)["path"])
 	assert.NotContains(t, got, "facets", "the answer's own facets are a group's when there are groups")
 
-	// The refusals, before any search: the two together, neither, and nothing but space.
+	// The refusals, before any search: the two together, neither, and nothing but space. Neither is the
+	// schema's refusal — one or the other (anyOf) — and it names both properties.
 	assert.Contains(t, e.fails(toolMemorySearch, `{"query":"реестр","queries":["деплой"],"bundle":"ops"}`), "query and queries")
-	assert.Contains(t, e.fails(toolMemorySearch, `{"bundle":"ops"}`), "query or queries")
+	neither := e.fails(toolMemorySearch, `{"bundle":"ops"}`)
+	assert.Contains(t, neither, `missing properties: ["query"]`)
+	assert.Contains(t, neither, `missing properties: ["queries"]`)
 	assert.Contains(t, e.fails(toolMemorySearch, `{"queries":["реестр","  "],"bundle":"ops"}`), "nothing but space")
 
 	// A row of the query log a query — five for the two calls, the newest first — and none for a refused call.

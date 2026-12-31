@@ -93,7 +93,7 @@ keeps the instructions and, for every group set and scope profile,
 change of the catalog makes the file again with `CAPSA_CATALOG_KEEP=1 go test
 -run TestCatalogKeptBytes ./internal/mcp/`. `TestCatalogBytesDocument` holds
 this table to the file. Measured 2026-12-31, the file made against the tree of this change over `main`
-`472f44dc` — `memory_get` took `frontmatter` and `keys` beside its `items`, two properties more of its
+`4c576c9c` — `memory_get` took `frontmatter` and `keys` beside its `items`, two properties more of its
 input schema, in every set that lists the tool: 497 bytes more in each set and profile, for the tool is
 a read; then
 `bytes` joined the `fields` enum of `memory_search` and `memory_list`, 186 bytes more on every set
@@ -103,27 +103,27 @@ said its default, 0 (over `main` `054aae41`); then `task_update` took `note` and
 `queue_left` — 225 bytes more on `all` and `memory+tasks`, the two sets that list the tasks, in their
 `write` and `all` profiles alone, the two tools being writes (over `main` `578199c0`); then
 `memory_search` answered facets and took several queries in one call: `facets` and `groups`
-in its output schema, `queries` and `facets` in its input, 2 509 bytes more on the tool's entry in every
+in its output schema, `queries` and `facets` in its input and its anyOf of the two, 2 558 bytes more on the tool's entry in every
 set and profile — and every set lists the tool; every other tool stands as on `main`; the instructions
 stand as they were:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 31 080 | 31 080 |
-| `all` | `write` | 22 | 53 647 | 53 647 |
-| `all` | `all` | 22 | 53 647 | 53 647 |
-| `memory` | `read` | 8 | 22 794 | 22 794 |
-| `memory` | `write` | 15 | 37 983 | 37 983 |
-| `memory` | `all` | 15 | 37 983 | 37 983 |
-| `memory+lint` | `read` | 10 | 28 910 | 28 910 |
-| `memory+lint` | `write` | 17 | 44 099 | 44 099 |
-| `memory+lint` | `all` | 17 | 44 099 | 44 099 |
-| `memory+tasks` | `read` | 9 | 24 964 | 24 964 |
-| `memory+tasks` | `write` | 20 | 47 531 | 47 531 |
-| `memory+tasks` | `all` | 20 | 47 531 | 47 531 |
-| `core` | `read` | 4 | 12 462 | 12 462 |
-| `core` | `write` | 6 | 19 322 | 19 322 |
-| `core` | `all` | 6 | 19 322 | 19 322 |
+| `all` | `read` | 11 | 33 638 | 33 638 |
+| `all` | `write` | 22 | 56 205 | 56 205 |
+| `all` | `all` | 22 | 56 205 | 56 205 |
+| `memory` | `read` | 8 | 25 352 | 25 352 |
+| `memory` | `write` | 15 | 40 541 | 40 541 |
+| `memory` | `all` | 15 | 40 541 | 40 541 |
+| `memory+lint` | `read` | 10 | 31 468 | 31 468 |
+| `memory+lint` | `write` | 17 | 46 657 | 46 657 |
+| `memory+lint` | `all` | 17 | 46 657 | 46 657 |
+| `memory+tasks` | `read` | 9 | 27 522 | 27 522 |
+| `memory+tasks` | `write` | 20 | 50 089 | 50 089 |
+| `memory+tasks` | `all` | 20 | 50 089 | 50 089 |
+| `core` | `read` | 4 | 15 020 | 15 020 |
+| `core` | `write` | 6 | 21 880 | 21 880 |
+| `core` | `all` | 6 | 21 880 | 21 880 |
 | — | `instructions` | — | 2 282 |
 | — | `instructions, seven rules` | — | 1 769 |
 | — | `instructions, six rules` | — | 1 276 |
