@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **mcp** — `memory_search` answers ten hits by default, twenty before: the default is the tool's own, and the HTTP doors' search is answered the service's eight and `memory_context` holds five documents, as they were; `limit`, 1 to 50, is honoured as before. The default moves by its measure (2026-12-30): on the stand the page cut at its elbow moved no question at R@1 or at R@5 in any of the three modes while its answer fell to a quarter of the fifty's, and live twenty listing hits weigh 10 455 bytes and ten 5 364 — five 2 872, with the same top five; ten is the cautious half, and the way to five stays open by measure ([docs/mcp.md](docs/mcp.md) §4). The byte budget's rule is unchanged: a listing is cut from the end, counted in `hits_dropped`, only when the listing alone is over it. The catalog's bytes do not move: the schema's `limit` says the new default.
+
 ## [0.13.0] - 2026-12-30
 
 A minor release on 0.12.0: the measurements carry their verdict — `capsa eval compare` answers beside the paired counts with the sign test, the interval of the paired difference and the minimum detectable effect — and the fusion is measured by its parameters, `capsa eval run --arm` taking the fusion's nine arms over the file key, `rrf-60+dedupe` and seven shapes of the page; the configuration guards what it reads (a database address whose host — as its string names it — is neither a loopback address, a private address nor a single-label name is refused without a verified transport, and on a Unix build an env file of the working directory is read only where the running user owns it and nobody else may write it — where the working directory is the home's own, one that rule refuses is read as the home's, under the environment), a client follows nothing and passes little on, the standalone image runs as the capsa user, and a page is bounded and an archive is verified.

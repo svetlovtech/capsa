@@ -121,7 +121,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 // hit with its passage — none of the playground's explanation is v1's shape.
 // It is not the answer memory_search gives: the tool shapes the same Result
 // into a listing (searchshape.Answer), the document the console's search page shows
-// as the agent's answer, and asks the service for twenty hits where this
+// as the agent's answer, and asks the service for the tool's default page — ten hits — where this
 // route, with no limit, is answered the service's default.
 func (h *Handler) searchV1(w http.ResponseWriter, r *http.Request) {
 	if out, ok := h.searchRun(w, r, service.DoorAPI); ok {
