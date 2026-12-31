@@ -38,6 +38,26 @@ func (s *Service) conceptRow(bundleID string, c *okf.Concept) *store.Concept {
 	}
 }
 
+// rankCarriedAlong reports whether a task's file names the rank the stored file names: the caller wrote
+// the stored file over with a change of its own — a transition's status, an edited body — and carried
+// x-capsa-rank along as it stood. The board's move is the column's alone: a reorder writes no version and
+// no content (ReorderTask), so the file still names the rank the board moved the task from, and a row
+// carrying it would set the column back with every transition. Such a row is written without a rank, and
+// the store leaves the column as it is; a file that names another rank sets it, as an import's does. A
+// stored file that cannot be read proves nothing: the file's rank stands then.
+func rankCarriedAlong(c *okf.Concept, stored *store.Concept) bool {
+	rank := c.TaskRank()
+	if rank == nil || stored == nil {
+		return false
+	}
+	before, err := okf.ParseConcept(stored.Path, path.Dir(stored.Path), []byte(stored.Content))
+	if err != nil {
+		return false
+	}
+	was := before.TaskRank()
+	return was != nil && *was == *rank
+}
+
 // chunkInputs splits a body into the chunks the service stores.
 func chunkInputs(body string) []store.ChunkInput {
 	chunks := okf.ChunkBody(body, okf.DefaultChunkOptions())

@@ -612,7 +612,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a trash over ten years", map[string]string{envTrashDays: "3651"}, "CAPSA_TRASH_DAYS must be from 1 to 3650"},
 		{"a retention that is negative", map[string]string{envQueryLogRetentionDays: "-1"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
 		{"a retention over ten years", map[string]string{envQueryLogRetentionDays: "3651"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
-		{"a recipe that is neither v1 nor v2", map[string]string{envEmbeddingsRecipe: "v3"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1" or "v2"`},
+		{"a recipe that is neither v1, v2 nor v3", map[string]string{envEmbeddingsRecipe: "v4"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1", "v2" or "v3"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1523,6 +1523,12 @@ func TestTheShippedRecipeIsV2(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "v1", cfg.EmbeddingsRecipe)
 	assert.Equal(t, defaultEmbeddingsModel, cfg.VectorIdentity(), "v1 at the shipped width keeps the bare name: a stored database stays valid")
+
+	t.Setenv(envEmbeddingsRecipe, "v3")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "v3", cfg.EmbeddingsRecipe)
+	assert.Equal(t, defaultEmbeddingsModel+"@v3", cfg.VectorIdentity(), "v3 is its own identity: a switch leaves every vector of v2 pending")
 }
 
 // NewService carries the installation's tool groups to the service, which /status answers from
