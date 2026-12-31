@@ -1774,13 +1774,20 @@ The board's order is the task's `rank`. A task written with no rank takes its
 creation time in milliseconds; `FillTaskRanks` gives it to the tasks written
 before the rank existed and never overwrites one that stands. `SetTaskRank`
 is the rank alone under the lease rule of a put, with the audit row
-`task.reorder` written last. `RenumberTaskRanks` is one transaction of
-guarded statements, one a task, each checked against the rank that was read.
+`task.reorder` written last. `RenumberTaskRanks` is one transaction.
+Its first statement takes the rows it would write `FOR UPDATE`, each
+once and in id order, and the lease rule of a put is judged on them: a
+task another token's lease holds, ran out or not, refuses the renumber
+whole — nothing of it stands — with `ErrLeaseHeld` naming the holder, the
+end and the task. A claim or a release that lands meanwhile waits for the
+renumber, so the lease the ranks are written under is the one that was
+judged. Each guarded statement is then checked against the rank that was
+read.
 
 | Error | When |
 | --- | --- |
 | `ErrBadClaimant` | An identifier of the claim is outside its grammar. Refused before anything is sent. |
-| `ErrLeaseHeld` (`*LeaseHeldError`: the holder and the end) | A reorder or a note under a lease of another token, ran out or not. |
+| `ErrLeaseHeld` (`*LeaseHeldError`: the holder and the end; the task too, of a renumber) | A reorder, a renumber or a note under a lease of another token, ran out or not. |
 | `ErrNotFound` | A reorder or a note where no task of the bundle stands at the path; a handoff on a task that is not there. |
 | `ErrInvalidTaskNote` | A note's text is empty after trimming or longer than `MaxTaskNoteText` characters; a handoff on a creation, on a concept of another type, or on a write without its audit row or its token's id. |
 

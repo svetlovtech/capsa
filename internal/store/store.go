@@ -156,6 +156,13 @@ type Concepts interface {
 	// nothing of a concept is read but its path, as it is stored. A path unlike any answers none (nil): the
 	// similarity must stand above a floor. n at or below zero, and an empty path, answer none.
 	NearestPaths(ctx context.Context, bundleID, path string, n int) ([]NearPath, error)
+	// NearestPrefixes answers the folders of the bundle nearest to a prefix, most similar first and then by
+	// count and by the folder, at most n, each with the number of the bundle's concepts under it — every
+	// concept counts, a deprecated one and a Task among them, and nothing is read but paths. A folder is a
+	// path's beginning up to a slash, at every depth. A prefix at least one concept's path starts with answers
+	// none (nil): it is no wrong prefix. A prefix unlike any folder answers none: the similarity must stand
+	// above a floor. n at or below zero, and an empty prefix, answer none.
+	NearestPrefixes(ctx context.Context, bundleID, prefix string, n int) ([]NearPrefix, error)
 	DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (gone, kept int64, err error)
 	// RestoreConcept brings a concept back from the trash: deleted_at is cleared, the version grows by one, and
 	// the audit row is the request's last entry. A path that is not in the trash — an unknown one — is
@@ -386,7 +393,10 @@ type Tasks interface {
 	CountReadyTasksIn(ctx context.Context, b *Bundle, prefix, account string) (int, error)
 	FillTaskRanks(ctx context.Context) (filled int, err error)
 	SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error
-	RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error)
+	// RenumberTaskRanks spreads ranks as the token that calls it: the rows are taken FOR UPDATE first and the lease rule
+	// of a put is judged on them, so a task another token's lease holds, ran out or not, refuses the renumber whole with
+	// ErrLeaseHeld naming the holder and the task, and nothing is written.
+	RenumberTaskRanks(ctx context.Context, tokenID string, ranks []TaskRank) (written int, err error)
 	ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
 	// RenewTaskLease and ReleaseTaskLease hold the base's registry row, found by the base's id, for their
 	// transaction: one whose base moved answers ErrMoved and writes nothing, for the caller to send it to the
