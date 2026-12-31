@@ -115,6 +115,8 @@ var configSettings = []setting{
 		note: "the region the signature names; required beside the bucket"},
 	{name: "CAPSA_S3_ACCESS_KEY_ID", value: func(c *capsa.Config) string { return c.S3AccessKeyID }, secret: true, scope: local},
 	{name: "CAPSA_S3_SECRET_ACCESS_KEY", value: func(c *capsa.Config) string { return c.S3SecretAccessKey }, secret: true, scope: local},
+	{name: "CAPSA_VECTOR_HALF", value: func(c *capsa.Config) string { return strconv.FormatBool(c.VectorHalf) }, scope: shared,
+		note: "the index of the vector search over halfvec, off by default: half the bytes a vector in the index, the page ordered again by the full vectors"},
 	{name: "CAPSA_INDEX_BUILD_MEM", value: func(c *capsa.Config) string { return c.IndexBuildMem }, scope: shared,
 		note: "the memory the build of the vector index takes for itself alone, a size with its unit; empty: the server's own value stands"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
