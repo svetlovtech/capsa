@@ -216,7 +216,8 @@ func refusedMine(login string) error {
 // its reason: `password`, `disabled` or `throttled`; peer is the caller's address ("" for none). The
 // reason `throttled` is written once a window for a key refused in it — the first refusal of the window
 // — and the refusals after it, inside the window, write none: a caller that keeps trying behind a proxy
-// grows the log by no row of them.
+// grows the log by no row of them. A login refused because the throttle's count is full — its name or
+// its peer outside it — is written once a minute while the count is full.
 //
 // The refusal does not say which was wrong (ErrBadLogin). A row that cannot be written does not turn
 // a refusal into a login.

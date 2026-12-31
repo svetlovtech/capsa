@@ -80,6 +80,16 @@ var digestTool = &gomcp.Tool{
 	InputSchema: json.RawMessage(digestSchema),
 }
 
+// diffTool is memory_diff: the sections two versions of a concept differ by — added, removed, changed,
+// each with its text as it stood — one read where a client would read both versions whole.
+var diffTool = &gomcp.Tool{
+	Name:        "memory_diff",
+	Title:       "What two versions differ by",
+	Description: "To see what changed in a concept without reading both versions: memory_diff names the sections that differ — added, removed, changed — with their text. A renamed heading is a removed and an added section.",
+	Annotations: &readOnly,
+	InputSchema: json.RawMessage(diffSchema),
+}
+
 // A host may auto-approve a read; it asks before a write. The two write hints are meaningful only
 // when readOnlyHint is false, so the reads carry none: the catalog pays for every byte.
 var (
@@ -180,9 +190,9 @@ var (
 	mergeTool = &gomcp.Tool{
 		Name:  "memory_merge",
 		Title: "Merge documents",
-		Description: "Two documents say the same thing: name the kept and the dropped one. " +
-			"It takes the dropped one's sections it lacks; every link, superseded_by or task dependency naming the dropped path is rewritten. " +
-			"The dropped one is deprecated, not deleted. A Task is refused; a frontmatter is never merged.",
+		Description: "Two documents say the same thing: name keep and drop, or items: up to 16 pairs, a refused one apart. " +
+			"The kept one takes the dropped one's sections; links to the dropped path are rewritten. " +
+			"The dropped one is deprecated, not deleted. A Task is refused; frontmatter is never merged.",
 		Annotations: &merged,
 		InputSchema: json.RawMessage(mergeSchema),
 	}

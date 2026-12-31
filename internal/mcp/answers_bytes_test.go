@@ -204,6 +204,7 @@ func answersLive(t *testing.T, f *fixture) []answerCall {
 	call(r, toolMemoryList, `{"bundle":"ops"}`)
 	call(r, toolMemoryChanges, `{"bundle":"ops","since":0}`)
 	call(r, toolMemoryDigest, `{"bundle":"ops","since":0}`)
+	call(r, toolMemoryDiff, `{"bundle":"ops","path":"runbooks/restore"}`)
 	return live
 }
 

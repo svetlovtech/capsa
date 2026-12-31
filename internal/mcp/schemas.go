@@ -381,18 +381,32 @@ const moveSchema = `{
   "additionalProperties": false
 }`
 
-// mergeSchema is memory_merge's input: a bundle and the two paths of one bundle's documents — the one kept and the one
-// dropped, named as memory_get names a path — and the kept path's expected version, as every write takes one.
+// mergeSchema is memory_merge's input: the single form as it was — a bundle and the two paths of one bundle's
+// documents, the one kept and the one dropped, named as memory_get names a path, with the kept path's expected
+// version, as every write takes one — or `items`, a batch of pairs, each one merge as the single form takes it.
 const mergeSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
     "keep": {"type": "string"},
     "drop": {"type": "string"},
-    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the kept path's stored version; absent: no check"}
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the kept path's stored version; absent: no check"},
+    "items": {"type": "array", "minItems": 1, "maxItems": 16, "description": "A batch, 1 to 16 pairs: each one merge as the single form takes it — keep and drop, the kept path's expected_version with it — made in the items' order, each its own sequence of writes and audit rows. A refused pair refuses itself alone and the others stand. Takes no keep, drop or expected_version of its own at the top level", "items": {
+      "type": "object",
+      "properties": {
+        "keep": {"type": "string"},
+        "drop": {"type": "string"},
+        "expected_version": {"type": "integer", "minimum": 1, "description": "As the single form takes it"}
+      },
+      "required": ["keep", "drop"],
+      "additionalProperties": false
+    }}
   },
-  "required": ["bundle", "keep", "drop"],
-  "additionalProperties": false
+  "required": ["bundle"],
+  "additionalProperties": false,
+  "allOf": [{"if": {"required": ["items"]}, "then": {
+    "properties": {"keep": false, "drop": false, "expected_version": false}
+  }, "else": {"required": ["keep", "drop"], "properties": {"items": false}}}]
 }`
 
 // expectedVersion is memory_store's `expected_version` property: absent is no check, 0 is create-only,
@@ -410,6 +424,20 @@ const digestSchema = `{
     "since_time": {"type": "string", "description": "Instead of since, RFC 3339 with an offset: from the first change at or after it; none: the baseline's page. Not with since"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Changes, 1 to 100; default 100"},
     "bundle": {"type": "string", "description": "` + descBundleOptional + `"}
+  },
+  "additionalProperties": false
+}`
+
+// diffSchema is memory_diff's input: the bundle, the path, the two versions — from 0 the one before to, to 0
+// the latest — and the cursor a page answered with.
+const diffSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string", "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
+    "path": {"type": "string", "maxLength": 4096, "description": "Required: the concept's path"},
+    "from": {"type": "integer", "minimum": 0, "description": "The older version; 0: the one before to — nothing, for a first version"},
+    "to": {"type": "integer", "minimum": 0, "description": "The newer version; 0: the latest"},
+    "cursor": {"type": "string", "maxLength": 8192, "description": "next_cursor when has_more: the rest of the sections, asked with the same bundle, path, from and to"}
   },
   "additionalProperties": false
 }`
@@ -461,15 +489,18 @@ const startSchema = `{
 
 // healthSchema is memory_health's input: a bundle's slug — or nothing, for
 // a line of figures a bundle, of every bundle the token may read — and, with
-// a bundle, a review: one reason of it or all, a page at a time.
+// a bundle, a review: one reason of it or all, a page at a time — and a fix
+// of one of its two mechanical reasons, planned or written.
 const healthSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string", "description": "` + descBundleOptional + `"},
     "review": {"type": "string", "enum": ["stale", "shared_title", "superseded_loop", "links_to_deprecated", "island", "dangling_link", "all"], "description": "A bundle's review: the candidates of one reason, or all for every reason; needs bundle"},
     "detail": {"type": "boolean", "description": "With a bundle, add the heavy parts to the counts: most_wanted, keys, by_folder, by_type, by_writer; default false"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Candidates, 1 to 100; default 50"},
-    "cursor": {"type": "string", "description": "` + descCursor + `"}
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Candidates, 1 to 100; with fix, concepts, 1 to 50; default 50"},
+    "cursor": {"type": "string", "description": "` + descCursor + `"},
+    "fix": {"type": "string", "enum": ["dry-run", "apply"], "description": "Apply the review's mechanical reason — links_to_deprecated (a link to a deprecated concept that names its replacement points at it) or dangling_link (the link leaves, its text stands): dry-run answers the edits, apply writes them with confirm; takes no cursor"},
+    "confirm": {"type": "boolean", "description": "fix: apply needs confirm: true; nothing is written without it"}
   },
   "additionalProperties": false
 }`

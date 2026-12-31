@@ -100,7 +100,7 @@ func TestTheMembersOfABaseUnderAnOwnersHand(t *testing.T) {
 
 	// An unknown login and an unknown base, the grammar, and a user who is not a member.
 	_, err = svc.SetMemberGrant(ctx, ownerActor, "ops", "nobody", LevelRead, nil, Owner)
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, ErrMemberIsAdmin, "an owner's line tells no account's existence or role")
 	_, err = svc.SetMemberGrant(ctx, ownerActor, "nope", "amy", LevelRead, nil, Owner)
 	assert.ErrorIs(t, err, ErrNoBundle)
 	_, err = svc.SetMemberGrant(ctx, ownerActor, "ops", "amy", "root", nil, Owner)
@@ -243,7 +243,7 @@ func TestTheMembersRefusalsReadAsTheyDo(t *testing.T) {
 	_, err = svc.SetMemberGrant(ctx, owner, "", "amy", LevelWrite, nil, Owner)
 	require.EqualError(t, err, `capsa: bundle not found`)
 	_, err = svc.SetMemberGrant(ctx, owner, "ops", "ada", LevelWrite, nil, Owner)
-	require.EqualError(t, err, `capsa: an administrator's account is not made a member: ada`)
+	require.EqualError(t, err, `capsa: that account is not made a member`, "an owner's line: no account named, unknown and administrator's alike")
 	_, err = svc.SetMemberGrant(ctx, owner, "ops", "amy", LevelOwner, nil, Owner)
 	require.EqualError(t, err, `capsa: an owner's hand does not reach this grant: the level owner is an administrator's to give`)
 	_, err = svc.SetMemberGrant(ctx, owner, "ops", "owner", LevelWrite, nil, Owner)
@@ -254,7 +254,7 @@ func TestTheMembersRefusalsReadAsTheyDo(t *testing.T) {
 	require.EqualError(t, svc.RemoveMember(ctx, owner, "ghost", "bad login!", Owner),
 		`capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
 	require.EqualError(t, svc.RemoveMember(ctx, owner, "ghost", "amy", Owner), `capsa: bundle not found: ghost`)
-	require.EqualError(t, svc.RemoveMember(ctx, owner, "ops", "ada", Owner), `capsa: an administrator's account is not made a member: ada`)
+	require.EqualError(t, svc.RemoveMember(ctx, owner, "ops", "ada", Owner), `capsa: that account is not made a member`)
 	require.EqualError(t, svc.RemoveMember(ctx, owner, "ops", "owner", Owner),
 		`capsa: an owner's hand does not reach this grant: the grant stands at owner`)
 	// A member's last base: the store's refusal stands as the store words it, unwrapped by the service.

@@ -52,9 +52,11 @@ var ErrBelowOwner = errors.New("capsa: the management of a base is an owner's an
 // at owner — another's or their own —, and taking an owner off a base. Nothing is written.
 var ErrOwnersHand = errors.New("capsa: an owner's hand does not reach this grant")
 
-// ErrMemberIsAdmin refuses making an administrator's account a member of a base, or taking one off: it has every
-// base, and its grants are the administrator's to set.
-var ErrMemberIsAdmin = errors.New("capsa: an administrator's account is not made a member")
+// ErrMemberIsAdmin refuses making an account a member of a base, or taking one off: an administrator's
+// account has every base, and its grants are the administrator's to set. An owner's line answers it for an
+// unknown login alike — one refusal, the existence and the role of an account not told apart; an
+// administrator's own hand names the account as it is.
+var ErrMemberIsAdmin = errors.New("capsa: that account is not made a member")
 
 // BundleMembers answers the members of a base — every user given it, with the level and the tool groups of the
 // grant — in login order. A slug that is no bundle is ErrNoBundle.
@@ -75,8 +77,9 @@ func (s *Service) BundleMembers(ctx context.Context, slug string) ([]store.Membe
 // ErrBelowOwner. An owner's hand gives read or write alone — owner is an administrator's to give — and moves no
 // grant that stands at owner, their own included: ErrOwnersHand. An administrator's account is not made a member:
 // ErrMemberIsAdmin. A login or a level or a tool group outside its grammar is 400 by ErrBadLoginName, ErrBadLevel
-// or ErrBadToolGroup; an unknown login is store.ErrNotFound and an unknown base ErrNoBundle. The same grant again
-// moves nothing and writes no row. The audit row is `member.set`, with the base and the user, the grant as a
+// or ErrBadToolGroup; an unknown base is ErrNoBundle; an unknown login answers an owner's line as an
+// administrator's account does (ErrMemberIsAdmin), and an administrator's own as store.ErrNotFound. The same grant
+// again moves nothing and writes no row. The audit row is `member.set`, with the base and the user, the grant as a
 // command prints it.
 func (s *Service) SetMemberGrant(ctx context.Context, actor, slug, login, level string, groups []string, by Standing) (*store.Member, error) {
 	if by == BelowOwner {
@@ -89,7 +92,7 @@ func (s *Service) SetMemberGrant(ctx context.Context, actor, slug, login, level 
 	if err != nil {
 		return nil, err
 	}
-	u, b, err := s.memberAndBase(ctx, slug, login)
+	u, b, err := s.memberAndBase(ctx, slug, login, by)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +122,7 @@ func (s *Service) RemoveMember(ctx context.Context, actor, slug, login string, b
 	if by == BelowOwner {
 		return ErrBelowOwner
 	}
-	u, b, err := s.memberAndBase(ctx, slug, login)
+	u, b, err := s.memberAndBase(ctx, slug, login, by)
 	if err != nil {
 		return err
 	}
@@ -133,9 +136,14 @@ func (s *Service) RemoveMember(ctx context.Context, actor, slug, login string, b
 
 // memberAndBase reads what a grant's write stands on: the user by its login, then the base by its slug — and
 // refuses an administrator's account, which has every base and whose grants are the administrator's to set.
-func (s *Service) memberAndBase(ctx context.Context, slug, login string) (*store.User, *store.Bundle, error) {
+// An owner's line answers an unknown login as it answers an administrator's account — ErrMemberIsAdmin, the
+// existence and the role of an account not told apart; an administrator's own hand names the account.
+func (s *Service) memberAndBase(ctx context.Context, slug, login string, by Standing) (*store.User, *store.Bundle, error) {
 	u, err := s.console.userByLogin(ctx, login)
 	if err != nil {
+		if by != Administrator && errors.Is(err, store.ErrNotFound) {
+			return nil, nil, ErrMemberIsAdmin
+		}
 		return nil, nil, err
 	}
 	b, err := s.bundle(ctx, slug)
@@ -143,7 +151,10 @@ func (s *Service) memberAndBase(ctx context.Context, slug, login string) (*store
 		return nil, nil, err
 	}
 	if u.Role == store.RoleAdmin {
-		return nil, nil, fmt.Errorf("%w: %s", ErrMemberIsAdmin, u.Login)
+		if by != Administrator {
+			return nil, nil, ErrMemberIsAdmin
+		}
+		return nil, nil, fmt.Errorf("%w: an administrator's account (%s)", ErrMemberIsAdmin, u.Login)
 	}
 	return u, b, nil
 }

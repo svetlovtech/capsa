@@ -51,6 +51,7 @@ const (
 	toolMemoryStart     = "memory_start"
 	toolMemoryChanges   = "memory_changes"
 	toolMemoryDigest    = "memory_digest"
+	toolMemoryDiff      = "memory_diff"
 	toolMemoryWhoami    = "memory_whoami"
 	toolMemoryEdit      = "memory_edit"
 	toolMemoryDeprecate = "memory_deprecate"

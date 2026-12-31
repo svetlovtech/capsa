@@ -169,3 +169,54 @@ func TestHealthFitsTheLinesOfTheBytesToTheBudget(t *testing.T) {
 	slices.Sort(tools) // an equal week: the lines stand by the tool's name
 	assert.Equal(t, tools[:len(lines)], kept, "the first ones by name")
 }
+
+// The fix of a mechanical reason over the door: a dry run answers the edits and writes nothing; an apply without
+// confirm is refused, by a read token refused, and with confirm by a writer writes; a reason with no fix behind it and
+// the cursor are refused.
+func TestHealthFixOverTheDoor(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, "ops", "archive/old", "---\ntype: Note\ntitle: Old\nstatus: deprecated\nsuperseded_by: ../notes/new.md\n---\nold\n")
+	f.put(t, "ops", "notes/new", "---\ntype: Note\ntitle: New\n---\nnew\n")
+	f.put(t, "ops", "notes/a", "---\ntype: Note\ntitle: A\n---\nSee [old](../archive/old.md).\n")
+	f.put(t, "ops", "notes/b", "---\ntype: Note\ntitle: B\n---\nSee [gone](gone.md) and [old](../archive/old.md).\n")
+	reader := f.endpoint(t, f.plain[tokenReader])
+	writer := f.endpoint(t, f.plain[tokenWriter])
+
+	plan := reader.must(toolMemoryHealth, `{"bundle":"ops","review":"links_to_deprecated","fix":"dry-run"}`)
+	fix, ok := plan["fix"].(map[string]any)
+	require.True(t, ok, "the answer carries the fix: %v", plan)
+	assert.Equal(t, false, fix["applied"])
+	assert.Equal(t, float64(2), fix["total"])
+	rows, _ := fix["rows"].([]any)
+	require.Len(t, rows, 2)
+	first, _ := rows[0].(map[string]any)
+	assert.Equal(t, "notes/a", first["path"])
+	assert.Equal(t, float64(1), first["version"])
+	assert.Equal(t, []any{map[string]any{"find": "[old](../archive/old.md)", "replace_with": "[old](../archive/../notes/new.md)"}}, first["edits"])
+	assert.Contains(t, reader.fails(toolMemoryHealth, `{"bundle":"ops","review":"links_to_deprecated","fix":"apply","confirm":true}`), "write", "a read token's apply is refused")
+
+	changed := reader.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`)
+	assert.Contains(t, changed["content"], "../archive/old.md", "the dry run wrote nothing")
+	assert.Contains(t, writer.fails(toolMemoryHealth, `{"bundle":"ops","review":"links_to_deprecated","fix":"apply"}`), "confirm", "an apply needs confirm")
+	assert.Contains(t, writer.fails(toolMemoryHealth, `{"bundle":"ops","review":"island","fix":"dry-run"}`), "links_to_deprecated", "a fix is of a mechanical reason")
+	assert.Contains(t, writer.fails(toolMemoryHealth, `{"bundle":"ops","review":"links_to_deprecated","fix":"dry-run","cursor":"x"}`), "cursor")
+	assert.Contains(t, writer.fails(toolMemoryHealth, `{"bundle":"ops","review":"links_to_deprecated","fix":"maybe"}`), "dry-run")
+
+	done := writer.must(toolMemoryHealth, `{"bundle":"ops","review":"links_to_deprecated","fix":"apply","confirm":true}`)
+	fix, _ = done["fix"].(map[string]any)
+	assert.Equal(t, true, fix["applied"])
+	rows, _ = fix["rows"].([]any)
+	require.Len(t, rows, 2)
+	first, _ = rows[0].(map[string]any)
+	assert.Equal(t, float64(2), first["version"])
+	assert.Equal(t, true, first["written"])
+	kept := writer.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`)
+	assert.Contains(t, kept["content"], "[old](../archive/../notes/new.md)")
+
+	dropped := writer.must(toolMemoryHealth, `{"bundle":"ops","review":"dangling_link","fix":"apply","confirm":true}`)
+	fix, _ = dropped["fix"].(map[string]any)
+	rows, _ = fix["rows"].([]any)
+	require.Len(t, rows, 1, "the link to the deprecated one is gone; the dangling one leaves")
+	kept = writer.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b"}`)
+	assert.Contains(t, kept["content"], "See gone and [old](../archive/../notes/new.md).")
+}
