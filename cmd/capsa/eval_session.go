@@ -144,11 +144,11 @@ func (c *cli) runSession(cmd *cobra.Command, slug, profile string) (*eval.Sessio
 	p, err := eval.RunSession(ctx, client, &eval.SessionOptions{
 		Profile: name, Slug: slug, Version: buildVersion(), Commit: buildCommit(), Configuration: recordedConfiguration(&c.cfg),
 	}, time.Now())
-	if err != nil && !errors.Is(err, eval.ErrSessionCallFailed) {
-		return nil, fmt.Errorf("eval session: %w", err)
+	if err == nil {
+		return p, nil
 	}
-	// ErrSessionCallFailed stays as it is: the caller reads it.
-	return p, err
+	// ErrSessionCallFailed stays through the wrap: the caller reads it with errors.Is.
+	return p, fmt.Errorf("eval session: %w", err)
 }
 
 // sessionClient is the profile's caller: capsa's MCP server over a transport of the command's own, in

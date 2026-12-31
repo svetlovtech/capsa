@@ -162,7 +162,7 @@ type sessionFake map[string]struct {
 	failed bool
 }
 
-func (f sessionFake) Call(_ context.Context, tool string, _ map[string]any) (string, bool, error) {
+func (f sessionFake) Call(_ context.Context, tool string, _ map[string]any) (text string, failed bool, err error) {
 	a := f[tool]
 	return a.text, a.failed, nil
 }
