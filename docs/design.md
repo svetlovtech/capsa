@@ -255,9 +255,10 @@ vector yet, so it cannot wait for the pass.
 Any OpenAI-compatible `/embeddings` endpoint. A vector's identity is the model
     (`CAPSA_EMBEDDINGS_MODEL`), the recipe (`CAPSA_EMBEDDINGS_RECIPE`: `v2`, the
     concept's title before the chunk's text) and the width
-    (`CAPSA_EMBEDDINGS_DIM`, 1024 by default, 64 to 2000, at which the vector
-    indexes are built — pgvector's index over `vector` takes up to 2,000
-    dimensions, its README at v0.8.7 read 2026-12-11, so a wider width is
+    (`CAPSA_EMBEDDINGS_DIM`, 1024 by default, 64 to 4000, at which the vector
+    indexes are built — pgvector's index takes up to 2,000 dimensions over
+    `vector` and 4,000 over `halfvec`, its README at v0.8.7 read 2026-12-30:
+    above 2,000 the index is over `halfvec`, and a wider width than 4,000 is
     refused at the configuration). The model is recorded on each chunk, so vectors of two
     models are never mixed in a ranking: a model switch is the setting changed and
     `capsa index` run. The width is part of that record (`<model>@768` at

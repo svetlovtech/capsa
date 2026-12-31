@@ -32,6 +32,14 @@ const VectorDim = 1024
 // `capsa index` has made them again.
 const FirstVectorDim = 1024
 
+// FullVectorDim is the greatest width the vector index takes over `vector`:
+// at it and below the index and the search's order are the full vectors' own,
+// and above it both are half precision's — the index is built over `halfvec`,
+// which takes up to 4,000 dimensions (pgvector's README at v0.8.7, read
+// 2026-12-30). The store reads it for its index and its statements, and the
+// configuration for the greatest width it takes.
+const FullVectorDim = 2000
+
 // Bundle is a knowledge base: one OKF bundle. ID is the bundle's uuid, the
 // `id` of its node — what a token's restriction and a search's filter name;
 // Slug is its name in every concept's key.

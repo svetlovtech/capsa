@@ -196,7 +196,7 @@ Links: [the README](../README.md#how-a-search-answers), [docs/design.md](design.
 
 ### width
 
-The number of dimensions of the model's vectors (`CAPSA_EMBEDDINGS_DIM`, 1024 by default, from 64 to 2000): what the provider is asked for and the width the vectors are stored at. capsa refuses to start on a database that holds vectors of another width.
+The number of dimensions of the model's vectors (`CAPSA_EMBEDDINGS_DIM`, 1024 by default, from 64 to 4000): what the provider is asked for and the width the vectors are stored at. capsa refuses to start on a database that holds vectors of another width.
 
 Links: [the README](../README.md#configuration), [docs/postgresql.md](postgresql.md#5-the-searches)
 

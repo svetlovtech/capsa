@@ -216,9 +216,11 @@ func TestInitProbeAsksAsTheSavedConfigurationWill(t *testing.T) {
 		"a blank width of the file":         {line: "CAPSA_EMBEDDINGS_DIM='  '\n", dim: capsa.VectorDim, input: true, saved: "1024"},
 		"a width with blanks around it":     {line: "CAPSA_EMBEDDINGS_DIM=' 768 '\n", dim: 768, input: true, saved: "768"},
 		"the least width taken":             {line: "CAPSA_EMBEDDINGS_DIM=64\n", dim: 64, input: true, saved: "64"},
-		"the greatest width taken":          {line: "CAPSA_EMBEDDINGS_DIM=2000\n", dim: 2000, input: true, saved: "2000"},
-		"out of range":                      {line: "CAPSA_EMBEDDINGS_DIM=3000\n", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("3000")},
-		"out of range, of the environment":  {line: "CAPSA_EMBEDDINGS_DIM=768\n", envKey: initKeyEmbedDim, envVal: "3000", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("3000")},
+		"the greatest over vector":          {line: "CAPSA_EMBEDDINGS_DIM=2000\n", dim: 2000, input: true, saved: "2000"},
+		"a width over 2,000, over halfvec":  {line: "CAPSA_EMBEDDINGS_DIM=2048\n", dim: 2048, input: true, saved: "2048"},
+		"the greatest width taken":          {line: "CAPSA_EMBEDDINGS_DIM=4000\n", dim: 4000, input: true, saved: "4000"},
+		"out of range":                      {line: "CAPSA_EMBEDDINGS_DIM=4001\n", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("4001")},
+		"out of range, of the environment":  {line: "CAPSA_EMBEDDINGS_DIM=768\n", envKey: initKeyEmbedDim, envVal: "4001", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("4001")},
 		"under the least":                   {line: "CAPSA_EMBEDDINGS_DIM=63\n", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("63")},
 		"a value that is not a number":      {line: "CAPSA_EMBEDDINGS_DIM=many\n", dim: capsa.VectorDim, input: true, saved: "1024", note: dimNote("a value that is not a number")},
 		"input type off of the file":        {line: "CAPSA_EMBEDDINGS_INPUT_TYPE=false\n", dim: capsa.VectorDim, input: false},
@@ -630,14 +632,14 @@ func TestInitSavesAWidthTheServiceTakes(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
 	envFile := filepath.Join(home, initEnvName)
-	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_EMBEDDINGS_DIM=3000\n"), 0o600))
+	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_EMBEDDINGS_DIM=4001\n"), 0o600))
 	// The script answers first the confirm over the env file that stands, then the way, the provider, the
 	// reranker and the clients.
 	useAsk(t, "\n1\n1\nhttps://api.example.com/v1\n"+askKey+"\n\n\n\n")
 	code, out, doc := initRun(t, "init", "--home", home, "--http-port", freePort(t))
 	assert.Equal(t, exitFail, code, out.stderr) // the server never answers: the wait ends the run
-	assert.Equal(t, []string{dimNote("3000")}, doc.Notes)
-	assert.Contains(t, out.stderr, dimNote("3000")+"\n")
+	assert.Equal(t, []string{dimNote("4001")}, doc.Notes)
+	assert.Contains(t, out.stderr, dimNote("4001")+"\n")
 	got, err := godotenv.Read(envFile)
 	require.NoError(t, err)
 	assert.Equal(t, strconv.Itoa(capsa.VectorDim), got[initKeyEmbedDim], "the width the service refuses is replaced")
@@ -734,7 +736,7 @@ func TestInitDefaultHomeNamesWhatTheShellHoldsOverTheFile(t *testing.T) {
 		"the shell's width, one the service takes":   {environ: []string{initKeyEmbedDim + "=768"}, key: initKeyEmbedDim, line: "768"},
 		"the shell's shape, with blanks around it":   {environ: []string{initKeyRerankAPI + "= cohere "}, key: initKeyRerankAPI, line: "cohere"},
 		"a blank width of the shell over the file's": {environ: []string{initKeyEmbedDim + "=  "}, key: initKeyEmbedDim, line: "768", notes: []string{exportedNote(initKeyEmbedDim)}},
-		"a width the shell holds, refused":           {environ: []string{initKeyEmbedDim + "=3000"}, key: initKeyEmbedDim, line: "1024", notes: []string{dimNote("3000"), exportedNote(initKeyEmbedDim)}},
+		"a width the shell holds, refused":           {environ: []string{initKeyEmbedDim + "=4001"}, key: initKeyEmbedDim, line: "1024", notes: []string{dimNote("4001"), exportedNote(initKeyEmbedDim)}},
 		"a blank key of the shell, an answer typed":  {environ: []string{initKeyEmbedKey + "= "}, answers: []envLine{{initKeyEmbedKey, typed}}, decided: [][]string{initEmbedKeys}, key: initKeyEmbedKey, line: typed, notes: []string{exportedNote(initKeyEmbedKey)}},
 		"the shell's key, the answer the same":       {environ: []string{initKeyEmbedKey + "=" + typed}, answers: []envLine{{initKeyEmbedKey, typed}}, decided: [][]string{initEmbedKeys}, key: initKeyEmbedKey, line: typed},
 		"the shell's fallback over a cleared one":    {environ: []string{fallback + "=https://fb.example/v1"}, decided: [][]string{initEmbedFallbackKeys}, key: fallback, line: "", notes: []string{exportedNote(fallback) + ", or name the first endpoint (" + initKeyEmbedURL + ") in the env file"}},
