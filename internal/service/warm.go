@@ -9,10 +9,15 @@ import (
 )
 
 // The bounds of the warm-up file (CAPSA_WARM_QUERIES_FILE): how many lines are warmed and how long one may be.
-// The lines go to the provider in the client's own batches, so the count bounds the calls: four at the most.
+// The lines go to the provider in chunks of WarmChunk — the client's own batch size — so at most four calls
+// are made, and a chunk the provider answered stands in the cache before the next is asked.
 const (
 	WarmQueriesMaxLines     = 256
 	WarmQueriesMaxLineBytes = 1024
+	// WarmChunk is how many lines one call of the warm-up asks of the provider: the client's own batch size
+	// (embed's default), so a call is one request. A chunk that failed leaves the chunks before it warmed,
+	// and the next tick asks for none of them again.
+	WarmChunk = 64
 )
 
 // WarmResult is what one warm-up did: counts alone — a line of the file reaches no answer and no log line.
@@ -52,7 +57,10 @@ func ParseWarmQueries(raw []byte) (queries []string, skipped int) {
 
 // WarmQueries makes the vectors of the queries — the warm-up file's bytes, parsed here — through the
 // configured provider, as a search asks for a query's vector: the kind is the query's, so the cache a search
-// reads is the one filled, and a line the cache holds costs no call. With no provider, or no line, nothing is
+// reads is the one filled, and a line the cache holds costs no call. The lines go in chunks of WarmChunk, each
+// through the provider's breaker as a search's query and an indexing batch go: a chunk the provider answered
+// stands in the cache before the next is asked, and a chunk that failed leaves the ones before it warmed — the
+// count in the answer says what the next tick need not ask for again. With no provider, or no line, nothing is
 // sent. The provider's failure is the call's, wrapped: the client's errors carry counts and the model's name,
 // never a text — a line of the file reaches no error and no log.
 func (s *Service) WarmQueries(ctx context.Context, raw []byte) (WarmResult, error) {
@@ -62,9 +70,25 @@ func (s *Service) WarmQueries(ctx context.Context, raw []byte) (WarmResult, erro
 	if s.embed == nil || len(queries) == 0 {
 		return r, nil
 	}
-	if _, err := s.embed.Embed(ctx, queries, embed.Query); err != nil {
-		return r, fmt.Errorf("warming the queries' vectors: %w", err)
+	for start := 0; start < len(queries); start += WarmChunk {
+		end := min(start+WarmChunk, len(queries))
+		// The breaker's leave, as every path that asks the provider takes it: refused, the provider is not
+		// asked and the chunk stays unwarmed — the file's hash is not noted, and the next tick tries from the
+		// refusal's end once the breaker closes.
+		callCtx, skip, _ := s.breakers().ask(ctx)
+		if skip != nil {
+			return r, fmt.Errorf("warming the queries' vectors: %w", skip)
+		}
+		_, err := s.embed.Embed(callCtx, queries[start:end], embed.Query)
+		// The breaker hears the verdict: a failure that can change opens the pause every path reads, a
+		// success closes it.
+		s.breakers().record(err)
+		if err != nil {
+			// The chunk's own lines are counted by none — the client holds nothing back of a call that
+			// failed; the chunks before it stand in the cache, and Embedded says so.
+			return r, fmt.Errorf("warming the queries' vectors: %w", err)
+		}
+		r.Embedded += end - start
 	}
-	r.Embedded = len(queries)
 	return r, nil
 }

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,17 +18,25 @@ import (
 )
 
 // counting is the fake behind the cache, counting what the cache asks it: the warm-up fills the cache a search
-// reads, so the provider's calls are what is measured, not the service's.
+// reads, so the provider's calls are what is measured, not the service's. failOn names a line the call fails
+// on — the chunk that carries it is lost, the chunks before it stand warmed; the Fake's own Err fails every
+// call, as a provider down does.
 type counting struct {
 	*embedtest.Fake
-	calls, texts int
-	kinds        []embed.Kind
+	calls, texts, last int
+	kinds              []embed.Kind
+	failOn             string
+	chunkErr           error
 }
 
 func (c *counting) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {
 	c.calls++
 	c.texts += len(texts)
+	c.last = len(texts)
 	c.kinds = append(c.kinds, kind)
+	if c.failOn != "" && c.chunkErr != nil && slices.Contains(texts, c.failOn) {
+		return nil, c.chunkErr
+	}
 	return c.Fake.Embed(ctx, texts, kind)
 }
 
@@ -115,4 +125,68 @@ func TestWarmQueriesFillsTheCacheASearchReads(t *testing.T) {
 	r, err = none.WarmQueries(ctx, []byte(file))
 	require.NoError(t, err)
 	assert.Equal(t, WarmResult{Lines: 2}, r)
+}
+
+// The lines go in chunks of WarmChunk: a chunk the provider answered stands in the cache before the next is
+// asked, so a chunk that fails leaves the ones before it warmed — the count in the answer says so, and the
+// next tick asks for none of them again. The cache holds every line (its capacity over the file's cap, as in
+// a running process). A unit test: the fake behind the cache, no store, no server.
+func TestWarmQueriesAsksInChunksAndKeepsWhatStood(t *testing.T) {
+	const n = WarmChunk + 2 // two chunks: WarmChunk lines, then the rest
+	var lines strings.Builder
+	for i := range n {
+		fmt.Fprintf(&lines, "question number %d\n", i)
+	}
+	p := &counting{Fake: embedtest.NewFake(8)}
+	svc := New(nil, embed.NewCached(p, WarmQueriesMaxLines), slog.New(slog.DiscardHandler), Config{})
+	ctx := context.Background()
+
+	// The chunk that carries the marked line fails on the first pass: the chunk before it is asked for, stood
+	// in the cache, and is counted — the failed chunk's lines are counted by none, and no line of the file
+	// reaches the error.
+	p.chunkErr, p.failOn = errors.New("embeddings request: connection refused"), "question number 65"
+	r, err := svc.WarmQueries(ctx, []byte(lines.String()))
+	require.ErrorContains(t, err, "warming the queries' vectors")
+	assert.Equal(t, WarmResult{Lines: n, Embedded: WarmChunk}, r, "the chunk that stood is counted, the failed one is not")
+	assert.Equal(t, 2, p.calls, "two chunks asked: WarmChunk lines, then the failed rest")
+	assert.Equal(t, WarmChunk, p.texts-p.last, "a chunk is no more than WarmChunk lines")
+	assert.NotContains(t, err.Error(), "question number")
+
+	// The provider answers again: the failed chunk alone is asked for, the cache paying for the one that stood.
+	p.chunkErr, p.failOn = nil, ""
+	r, err = svc.WarmQueries(ctx, []byte(lines.String()))
+	require.NoError(t, err)
+	assert.Equal(t, WarmResult{Lines: n, Embedded: n}, r)
+	assert.Equal(t, 3, p.calls, "one call: the failed chunk's two lines, the cache answering the others")
+	assert.Equal(t, 2, p.last)
+}
+
+// The chunks go through the provider's breaker, as a search's query and an indexing batch do: open, no line is
+// asked and the refusal is the call's, carrying no line of the file; a chunk the breaker let through records
+// its verdict — a success closes the breaker for every path that reads it. A unit test: the fake behind the
+// cache, the breaker's state set by hand.
+func TestWarmQueriesAsksThroughTheBreaker(t *testing.T) {
+	p := &counting{Fake: embedtest.NewFake(8)}
+	svc := New(nil, embed.NewCached(p, 64), slog.New(slog.DiscardHandler), Config{})
+	b := svc.breakers()
+	require.NotNil(t, b)
+	ctx := context.Background()
+
+	// Open, inside its pause: the provider is not asked and nothing is embedded.
+	b.last.Store(time.Now().UnixNano())
+	b.failures.Store(1)
+	r, err := svc.WarmQueries(ctx, []byte("a line never logged\n"))
+	require.Error(t, err)
+	assert.Equal(t, WarmResult{Lines: 1}, r, "the provider was not asked")
+	assert.Zero(t, p.calls)
+	assert.NotContains(t, err.Error(), "never logged")
+
+	// The pause is over: the chunk is the probe, its success is recorded, and the breaker stands closed.
+	b.last.Store(time.Now().Add(-2 * time.Minute).UnixNano())
+	r, err = svc.WarmQueries(ctx, []byte("a line never logged\n"))
+	require.NoError(t, err)
+	assert.Equal(t, WarmResult{Lines: 1, Embedded: 1}, r)
+	assert.Equal(t, 1, p.calls)
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, b.state(),
+		"the success is the breaker's record: a search's query is let through")
 }
