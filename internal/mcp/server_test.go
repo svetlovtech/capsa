@@ -503,7 +503,7 @@ func TestToolGroups(t *testing.T) {
 		want []string
 	}{
 		"memory only":    {groupMemory, memory},
-		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:15:15]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:15:15]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami, toolMemoryStart)},
 		groupCore:        {groupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
 		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami, toolMemoryStart}},
@@ -526,8 +526,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
-	// Nothing given: every group, twenty-three tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 23)
+	// Nothing given: every group, twenty-four tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 24)
 	all, err := parseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)

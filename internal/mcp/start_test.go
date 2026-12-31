@@ -10,15 +10,16 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// seedStart stores what memory_start answers over: the map's bundle, a second one, and a task nobody is
-// addressed to — ready, as task_claim next takes it.
+// seedStart stores what memory_start answers over: the map's bundle, a second one, a task nobody is addressed
+// to — open, ready, as task_claim next takes it — and one that waits for it. The map's own task carries a status
+// outside the vocabulary: listed, never ready.
 func seedStart(t *testing.T, f *fixture) {
 	t.Helper()
 	seedMap(t, f)
 	_, err := f.svc.CreateBundle(t.Context(), tokenAdmin, "second", "Second", "Another bundle")
 	require.NoError(t, err)
-	f.put(t, "kb", "tasks/first", "---\ntype: Task\nstatus: todo\n---\nthe first\n")
-	f.put(t, "kb", "tasks/blocked", "---\ntype: Task\nstatus: todo\ndepends_on:\n  - tasks/first\n---\nthe second\n")
+	f.put(t, "kb", "tasks/first", "---\ntype: Task\nstatus: open\n---\nthe first\n")
+	f.put(t, "kb", "tasks/blocked", "---\ntype: Task\nstatus: open\nx-capsa-depends-on:\n  - tasks/first\n---\nthe second\n")
 }
 
 // memory_start answers a session's start in one call: whoami's object, a map a bundle, the queue — the ready
@@ -47,18 +48,37 @@ func TestMemoryStartAnswersASessionsStart(t *testing.T) {
 	mine, ok := queue["mine"].([]any)
 	require.True(t, ok)
 	require.Len(t, mine, 1, "the ready task alone")
+	assert.Equal(t, "tasks/first", mine[0].(map[string]any)["path"], "the ready one: the blocked task waits, the one out of the vocabulary is never ready")
 	assert.Equal(t, "kb", mine[0].(map[string]any)["bundle"], "a listing over every bundle names each row's")
 	assert.Equal(t, true, mine[0].(map[string]any)["ready"])
 	counts, ok := queue["counts"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, float64(1), counts["ready"])
+	assert.Equal(t, float64(2), counts["by_status"].(map[string]any)["open"])
 
 	health, ok := got["health"].(map[string]any)
 	require.True(t, ok)
 	embeddings, ok := health["embeddings"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, false, embeddings["configured"], "the fixture has no provider")
-	assert.Equal(t, []any{}, health["alerts"], "no finding: an empty list, never null")
+	assert.Equal(t, map[string]any{"configured": true, "breaker": "closed"}, embeddings, "as memory_health answers it")
+
+	// The map's seed has findings, the empty bundle none: a line a bundle that has any, counts alone — never
+	// a path, a title or a line — and the count of the stale documents is the day's, not the test's.
+	alerts, ok := health["alerts"].([]any)
+	require.True(t, ok, "a list, never null")
+	named := map[string]map[string]any{}
+	for _, a := range alerts {
+		one := a.(map[string]any)
+		named[one["bundle"].(string)] = one
+		for _, k := range []string{"errors", "warnings", "stale"} {
+			assert.GreaterOrEqual(t, one[k], float64(0))
+		}
+		assert.Len(t, one, 4, "a bundle and its three counts")
+	}
+	kb, ok := named["kb"]
+	require.True(t, ok, "the map's seed has its findings")
+	assert.Equal(t, float64(0), kb["errors"])
+	assert.NotContains(t, named, "second", "a bundle without a finding has no line")
 }
 
 // The parts asked alone are answered alone: the maps always, the queue and the health as asked.
@@ -123,8 +143,23 @@ func TestMemoryStartCutsMapsThenHealthThenQueueNeverWhoami(t *testing.T) {
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(raw), srv.opts.MaxResultBytes, "the answer is within the budget")
 
-	// Under a budget that holds whoami and the queue alone, the maps and the health go and the rest stands.
-	srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: 900})
+	// A budget between the answer without its maps and its health and the answer without its maps alone:
+	// both go, and whoami and the queue stand. It is taken from the whole answer, never written by hand.
+	without := func(keys ...string) int {
+		part := map[string]any{}
+		for k, v := range whole {
+			part[k] = v
+		}
+		for _, k := range keys {
+			delete(part, k)
+		}
+		b, err := json.Marshal(part)
+		require.NoError(t, err)
+		return len(b)
+	}
+	budget := without("maps", "health") + 20
+	require.Less(t, budget, without("maps"), "the health alone is over what the budget adds")
+	srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})
 	e = &endpoint{t: t, url: served(t, srv), token: f.plain[tokenReader]}
 	got = e.must(toolMemoryStart, `{"queue":true,"health":true}`)
 	assert.Contains(t, got, "whoami")
