@@ -222,6 +222,12 @@ type Config struct {
 	// chunk's words are normalised at the write into `text_norm`, under an index of their
 	// own. Off is the word search over a chunk's text as it was written.
 	FTSNorm bool
+	// FTSK1 and FTSB are BM25's two parameters for the word search (CAPSA_FTS_K1, CAPSA_FTS_B): k1, how fast a term's
+	// count in a chunk stops mattering — the engine's own 1.2 by default, 0 to 2 — and b, how much a chunk's length
+	// counts — 0.75 by default, 0 to 1. They are the two word indexes' own, written when an index is built: a change
+	// builds the indexes again where the store is opened next, and `capsa index` does it without waiting for a server.
+	FTSK1 float64
+	FTSB  float64
 	// VectorHalf says the index of the vector search is built over halfvec at the model's width (CAPSA_VECTOR_HALF),
 	// off by default: half the bytes a vector in the index, and the search's page is ordered again by the full
 	// vectors. The stored vectors are not touched. Above 2,000 dimensions the index is halfvec's whatever it says.
@@ -722,6 +728,29 @@ func indexBuildMem(v string) (value string, ok bool) {
 	return v[:digits] + unit, true
 }
 
+// BM25's two parameters as the engine keeps them when an index names neither: k1, the saturation of a term's count
+// (1.2), and b, the weight of a chunk's length (0.75) — the engine's documentation read on 2026-12-31, and the
+// store's test holds the pair to the engine: an index built without them scores as one built with them.
+const (
+	FTSK1Default = 1.2
+	FTSBDefault  = 0.75
+)
+
+// bm25Parameter reads one of BM25's two parameters: a number from low to high, both bounds included — the engine's
+// own when the variable is unset or empty. A value outside is refused naming the two bounds.
+func bm25Parameter(name string, low, own, high float64) (float64, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return own, nil
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < low || f > high {
+		return 0, fmt.Errorf("%s must be a number between %s and %s, got %q", name,
+			strconv.FormatFloat(low, 'g', -1, 64), strconv.FormatFloat(high, 'g', -1, 64), v)
+	}
+	return f, nil
+}
+
 // readSearch reads the word search's normalisation — on until CAPSA_FTS_NORM turns it off — and the form of the
 // vector search's index: over halfvec when CAPSA_VECTOR_HALF is on, over vector until then.
 func (c *Config) readSearch() error {
@@ -732,6 +761,13 @@ func (c *Config) readSearch() error {
 			return fmt.Errorf("CAPSA_FTS_NORM must be a boolean, got %q", v)
 		}
 		c.FTSNorm = b
+	}
+	var err error
+	if c.FTSK1, err = bm25Parameter("CAPSA_FTS_K1", 0, FTSK1Default, 2); err != nil {
+		return err
+	}
+	if c.FTSB, err = bm25Parameter("CAPSA_FTS_B", 0, FTSBDefault, 1); err != nil {
+		return err
 	}
 	c.VectorHalf = false
 	if v := os.Getenv("CAPSA_VECTOR_HALF"); v != "" {
