@@ -36,7 +36,8 @@ var ErrPathTwice = errors.New("capsa: a path named twice in the list")
 // together, each with its chunks, its links and its own audit row: every item lands or none does. Each item is
 // under its own ExpectVersion; one whose content is unchanged stores nothing. A refused item refuses the list
 // with an ItemError that names it and the reason PutConcept would give; a version conflict of an item that
-// checked nothing is read and decided again, as a single write is. The policy stands before anything is
+// checked nothing and met a concept is read and decided again, as a single write is — and one of an item that
+// went out as a creation is the answer, as a single write's is. The policy stands before anything is
 // prepared: a token without the scope, or a base it may not write, stores nothing.
 func (s *Service) PutConcepts(ctx context.Context, tok *store.Token, slug string, list []ConceptWrite) ([]*ConceptView, error) {
 	views, _, err := s.putList(ctx, tok, slug, list)
@@ -116,11 +117,11 @@ func (s *Service) putList(ctx context.Context, tok *store.Token, slug string, li
 			b, repo, moved, attempts = current, other, true, 0
 			continue
 		}
-		// The write's answer: a checked conflict, a lease, a failure — or the write itself. Nothing landed.
-		if !errors.Is(err, store.ErrVersionConflict) || items[at].o.versionChecked {
+		// The write's answer: a checked conflict, a creation's, a lease, a failure — or the write itself. Nothing landed.
+		if !errors.Is(err, store.ErrVersionConflict) || items[at].o.versionChecked || ws[at].Options.MustNotExist {
 			break
 		}
-		// An item that checked nothing met another: read again, decide again.
+		// An item that checked nothing met a concept, moved on since: read again, decide again.
 	}
 	return nil, nil, s.listAnswer(ctx, repo, tok, decided, at, err)
 }
