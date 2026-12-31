@@ -91,8 +91,8 @@ func (s *Server) start(ctx context.Context, _ *gomcp.CallToolRequest, in startIn
 	if res != nil {
 		return res, out, nil
 	}
-	markUnjournaled(ctx) // after the scope's gate: its refusal is a row, a look leaves none
-	eff := s.effective(tok)
+	markUnjournaled(ctx)    // after the scope's gate: its refusal is a row, a look leaves none
+	eff := s.effective(tok) //nolint:contextcheck // held in memory, as whoami's is: no plugin's state is read for a request
 	if res := startAsked(in, eff); res != nil {
 		return res, out, nil
 	}
@@ -163,7 +163,7 @@ func (s *Server) startMaps(ctx context.Context, tok *store.Token, slugs []string
 	for _, slug := range slugs {
 		m, err := s.svc.BundleMap(ctx, tok, slug)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, err //nolint:wrapcheck // as every handler here: the service's text is the answer's, fail names the tool
 		}
 		one := startMap{Bundle: slug, Folders: []mapFolder{}}
 		for i := range m.Rows {
@@ -187,7 +187,7 @@ func (s *Server) startHealth(ctx context.Context, tok *store.Token, slugs []stri
 	for _, slug := range slugs {
 		sum, err := s.svc.Hygiene(ctx, tok, slug)
 		if err != nil {
-			return nil, err
+			return nil, err //nolint:wrapcheck // as every handler here: the service's text is the answer's, fail names the tool
 		}
 		if sum.Errors == 0 && sum.Warnings == 0 && sum.Stale == 0 {
 			continue
@@ -205,13 +205,13 @@ func (s *Server) startQueue(ctx context.Context, tok *store.Token) (*startQueue,
 	if tok.UserLogin != "" {
 		rows, _, _, err := s.svc.ListTasksAddressed(ctx, tok, &service.TaskFilter{Assignee: tok.UserLogin, Limit: startQueueRows})
 		if err != nil {
-			return nil, err
+			return nil, err //nolint:wrapcheck // as every handler here: the service's text is the answer's, fail names the tool
 		}
 		mine = rows
 	}
 	ready, _, _, err := s.svc.ListTasksAddressed(ctx, tok, &service.TaskFilter{Unassigned: true, Limit: startQueueRows})
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // as every handler here: the service's text is the answer's, fail names the tool
 	}
 	for i := range ready {
 		if len(mine) == startQueueRows {
@@ -230,7 +230,7 @@ func (s *Server) startQueue(ctx context.Context, tok *store.Token) (*startQueue,
 	}
 	counts, err := s.svc.CountTasksAddressed(ctx, tok, &scope)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // as every handler here: the service's text is the answer's, fail names the tool
 	}
 	return &startQueue{Mine: mine, Counts: counts}, nil
 }

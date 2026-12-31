@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -34,10 +35,10 @@ func TestMemoryStartAnswersASessionsStart(t *testing.T) {
 	assert.Equal(t, []any{"kb", "second"}, who["bundles"])
 	assert.Contains(t, who, "catalog_hash")
 
-	maps, ok := got["maps"].([]any)
+	pages, ok := got["maps"].([]any)
 	require.True(t, ok)
-	require.Len(t, maps, 2, "a map a bundle the token reads")
-	first := maps[0].(map[string]any)
+	require.Len(t, pages, 2, "a map a bundle the token reads")
+	first := pages[0].(map[string]any)
 	assert.Equal(t, "kb", first["bundle"])
 	assert.Len(t, first["folders"], 4, "memory_map's page for the same bundle")
 	_, hasDepth := first["depth"]
@@ -93,9 +94,9 @@ func TestMemoryStartAnswersThePartsAsked(t *testing.T) {
 	assert.NotContains(t, got, "health")
 
 	got = e.must(toolMemoryStart, `{"bundles":["second"]}`)
-	maps := got["maps"].([]any)
-	require.Len(t, maps, 1)
-	assert.Equal(t, "second", maps[0].(map[string]any)["bundle"])
+	pages := got["maps"].([]any)
+	require.Len(t, pages, 1)
+	assert.Equal(t, "second", pages[0].(map[string]any)["bundle"])
 }
 
 // A restricted token sees its bundles alone: its maps and its alerts are its own, and a foreign bundle named
@@ -109,9 +110,9 @@ func TestMemoryStartRestrictedTokenSeesItsBundlesAlone(t *testing.T) {
 	restricted := f.endpoint(t, f.plain["kb-only"])
 	got := restricted.must(toolMemoryStart, `{"queue":true,"health":true}`)
 	assert.Equal(t, []any{"kb"}, got["whoami"].(map[string]any)["bundles"])
-	maps := got["maps"].([]any)
-	require.Len(t, maps, 1)
-	assert.Equal(t, "kb", maps[0].(map[string]any)["bundle"])
+	pages := got["maps"].([]any)
+	require.Len(t, pages, 1)
+	assert.Equal(t, "kb", pages[0].(map[string]any)["bundle"])
 	for _, alert := range got["health"].(map[string]any)["alerts"].([]any) {
 		assert.Equal(t, "kb", alert.(map[string]any)["bundle"])
 	}
@@ -131,12 +132,12 @@ func TestMemoryStartCutsMapsThenHealthThenQueueNeverWhoami(t *testing.T) {
 	srv := New(f.svc, &Options{Version: testVersion, MaxResultBytes: len(raw) - 60})
 	e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenReader]}
 	got := e.must(toolMemoryStart, `{"queue":true,"health":true}`)
-	maps := got["maps"].([]any)
-	folders, ok := maps[0].(map[string]any)["folders"].([]any)
+	pages := got["maps"].([]any)
+	folders, ok := pages[0].(map[string]any)["folders"].([]any)
 	require.True(t, ok)
 	assert.Less(t, len(folders), 4, "the deepest folders went first")
-	assert.Equal(t, true, maps[0].(map[string]any)["truncated"])
-	assert.Equal(t, "memory_list", maps[0].(map[string]any)["rest_in"])
+	assert.Equal(t, true, pages[0].(map[string]any)["truncated"])
+	assert.Equal(t, "memory_list", pages[0].(map[string]any)["rest_in"])
 	assert.Contains(t, got, "health")
 	assert.Contains(t, got, "queue")
 	raw, err = json.Marshal(got)
@@ -147,9 +148,7 @@ func TestMemoryStartCutsMapsThenHealthThenQueueNeverWhoami(t *testing.T) {
 	// both go, and whoami and the queue stand. It is taken from the whole answer, never written by hand.
 	without := func(keys ...string) int {
 		part := map[string]any{}
-		for k, v := range whole {
-			part[k] = v
-		}
+		maps.Copy(part, whole)
 		for _, k := range keys {
 			delete(part, k)
 		}

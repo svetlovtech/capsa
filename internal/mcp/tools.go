@@ -320,7 +320,7 @@ func (s *Server) whoamiAnswer(ctx context.Context, tok *store.Token) (whoamiOutp
 func (s *Server) whoamiBundles(ctx context.Context, tok *store.Token) ([]string, error) {
 	bundles, err := s.svc.ListBundles(ctx)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // as the handler returned it: the service's text is the answer's, fail names the tool
 	}
 	slugs := []string{}
 	for i := range bundles {
