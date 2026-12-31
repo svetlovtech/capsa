@@ -385,8 +385,9 @@ func TestTaskRankIsTheBoardsOrder(t *testing.T) {
 	assert.Equal(t, "holder-2", held.Holder)
 	assert.Equal(t, int64(500), *rankOfTheTask(t, r))
 
-	// A renumber is guarded by the rank that was read.
-	written, err := r.RenumberTaskRanks(ctx, []store.TaskRank{
+	// A renumber is guarded by the rank that was read, and by the lease rule of a put: tok2 holds the task, so the
+	// holder calls. Another token's move is TestRenumberLeavesALeasedTaskAlone's.
+	written, err := r.RenumberTaskRanks(ctx, "tok2", []store.TaskRank{
 		{ID: task.ID, Path: "a", Was: new(int64(999)), Becomes: 20},
 		{ID: task.ID, Path: "a", Was: new(int64(500)), Becomes: 10},
 		{ID: task.ID, Path: "a", Becomes: 30},
@@ -403,7 +404,7 @@ func TestTaskRankOfZeroIsKeptByAMoveThatReadNoRank(t *testing.T) {
 	require.NoError(t, err)
 	zero := seedTask(t, r, b, "zero", "open")
 	require.NoError(t, r.SetTaskRank(t.Context(), zero.ID, 0, "tok1", store.AuditRow{TokenID: "tok1"}, b, "zero"))
-	written, err := r.RenumberTaskRanks(t.Context(), []store.TaskRank{{ID: zero.ID, Path: "zero", Becomes: 30}})
+	written, err := r.RenumberTaskRanks(t.Context(), "tok1", []store.TaskRank{{ID: zero.ID, Path: "zero", Becomes: 30}})
 	require.NoError(t, err)
 	assert.Zero(t, written, "a move that read no rank lands on a task only while it has none")
 	tasks, err := r.ListConceptsByType(t.Context(), "kb", "Task", store.TypedQuery{})

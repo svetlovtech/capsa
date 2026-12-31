@@ -20,7 +20,8 @@ type ReorderInput struct {
 	Before *string
 }
 
-// ReorderResult is a reorder's answer: the rank the task has now, and how many tasks of its column were renumbered to make room.
+// ReorderResult is a reorder's answer: the rank the task has now, and how many tasks of its column were renumbered to
+// make room — a task another token's lease holds keeps its rank and is not one.
 type ReorderResult struct {
 	Rank       int64 `json:"rank"`
 	Renumbered int   `json:"renumbered"`
@@ -36,8 +37,11 @@ const rankStep = 10_000
 // between the neighbours, or a task of the column has no rank, the column
 // is renumbered by rankStep in its own order first, in the same call: no
 // row of the feed for a renumbered task, and the reorder's own row carries
-// the count. The reorder is one guarded set of the property under the lease
-// rule: another token's lease refuses it with ErrLeaseHeld. No version, no content.
+// the count. The renumber is under the lease rule as the rank's own write
+// is: a task another token's lease holds is not renumbered, and the count
+// leaves it out. The reorder is one guarded set of the property under the
+// lease rule: another token's lease refuses it with ErrLeaseHeld. No
+// version, no content.
 func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conceptPath string, in ReorderInput) (*ReorderResult, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
@@ -58,7 +62,7 @@ func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conce
 		extra := map[string]any{}
 		if in.Rank == nil {
 			before := NormalizePath(*in.Before)
-			target, renumbered, extra, err = s.rankBefore(ctx, repo, b, c.Status, before, c.Path)
+			target, renumbered, extra, err = s.rankBefore(ctx, repo, tok, b, c.Status, before, c.Path)
 			if err != nil {
 				return nil, err
 			}
@@ -81,8 +85,8 @@ func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conce
 // rankBefore is the rank a task takes to stand before `before` in the column
 // of its status, with how many tasks that renumbered and what the reorder's
 // audit row says of it: the task it goes before always, the count only when
-// the column was renumbered.
-func (s *Service) rankBefore(ctx context.Context, repo store.Store, b *store.Bundle, status, before, path string) (target int64, renumbered int, extra map[string]any, err error) {
+// the column was renumbered. The renumber is the token's.
+func (s *Service) rankBefore(ctx context.Context, repo store.Store, tok *store.Token, b *store.Bundle, status, before, path string) (target int64, renumbered int, extra map[string]any, err error) {
 	extra = map[string]any{"before": before}
 	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Statuses: []string{status}})
 	if err != nil {
@@ -100,7 +104,7 @@ func (s *Service) rankBefore(ctx context.Context, repo store.Store, b *store.Bun
 	target, ok := rankBetween(prev, col[i].Rank)
 	if !ok {
 		// The column is spread by rankStep in the order it has.
-		renumbered, err = s.renumberColumn(ctx, repo, col)
+		renumbered, err = s.renumberColumn(ctx, repo, tok, col)
 		if err != nil {
 			return 0, 0, nil, err
 		}
@@ -122,13 +126,15 @@ func rankBetween(prev, next *int64) (target int64, ok bool) {
 	return 0, false
 }
 
-// renumberColumn spreads a column by rankStep in its own order and returns how many ranks it changed.
-func (s *Service) renumberColumn(ctx context.Context, repo store.Tasks, col []store.TypedConcept) (int, error) {
+// renumberColumn spreads a column by rankStep in its own order, as the token
+// and under the lease rule of a put: a task another token's lease holds
+// keeps its rank. It returns how many ranks it changed.
+func (s *Service) renumberColumn(ctx context.Context, repo store.Tasks, tok *store.Token, col []store.TypedConcept) (int, error) {
 	moves := make([]store.TaskRank, len(col))
 	for j := range col {
 		moves[j] = store.TaskRank{ID: col[j].ID, Path: col[j].Path, Was: col[j].Rank, Becomes: int64(j+1) * rankStep}
 	}
-	n, err := repo.RenumberTaskRanks(ctx, moves)
+	n, err := repo.RenumberTaskRanks(ctx, tok.ID, moves)
 	return n, wrap("renumber the column", err)
 }
 

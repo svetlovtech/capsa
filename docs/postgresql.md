@@ -1744,7 +1744,9 @@ creation time in milliseconds; `FillTaskRanks` gives it to the tasks written
 before the rank existed and never overwrites one that stands. `SetTaskRank`
 is the rank alone under the lease rule of a put, with the audit row
 `task.reorder` written last. `RenumberTaskRanks` is one transaction of
-guarded statements, one a task, each checked against the rank that was read.
+guarded statements, one a task, as the calling token: each checked against
+the rank that was read and under the lease rule of a put, so a task another
+token's lease holds, ran out or not, keeps its rank and is not counted.
 
 | Error | When |
 | --- | --- |

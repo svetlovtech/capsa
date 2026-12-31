@@ -32,8 +32,10 @@ const setRank = `UPDATE concepts SET rank = $5 WHERE concepts.id = $1 AND concep
 	AND concepts.path = $3 AND concepts.deleted_at IS NULL AND (concepts.lease_token IS NULL OR concepts.lease_token = $4)`
 
 // renumberOne gives a task the rank it takes while the rank is the one that was read, or while it has none. A move
-// that read no rank takes the rank it sends as nothing: a task whose rank is 0 keeps it.
-const renumberOne = `UPDATE concepts SET rank = $1 WHERE id = $2 AND type = 'Task' AND ((rank IS NULL AND $3) OR (NOT $3 AND rank = $4))`
+// that read no rank takes the rank it sends as nothing: a task whose rank is 0 keeps it. The lane is setRank's under
+// the lease rule of a put: a move onto a task another token's lease holds, ran out or not, lands on nothing.
+const renumberOne = `UPDATE concepts SET rank = $1 WHERE id = $2 AND type = 'Task'
+	AND ((rank IS NULL AND $3) OR (NOT $3 AND rank = $4)) AND (lease_token IS NULL OR lease_token = $5)`
 
 // laneRefused names what refused the lane: ErrNotFound when no Task of that bundle stands at that path, or its
 // lease is the caller's own; another token's lease as *store.LeaseHeldError, naming the holder and the end.
@@ -105,10 +107,12 @@ func (s *Store) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID 
 	return err
 }
 
-// RenumberTaskRanks gives each task the rank it takes: bookkeeping, with no audit row. Each is guarded by the rank
-// that was read, and a task that has no rank yet is written only while it has none, so a reorder that landed
-// meanwhile is never overwritten. One transaction. It answers how many were written.
-func (s *Store) RenumberTaskRanks(ctx context.Context, ranks []store.TaskRank) (int, error) {
+// RenumberTaskRanks gives each task the rank it takes, as the token: bookkeeping, with no audit row. Each is guarded
+// by the rank that was read, and a task that has no rank yet is written only while it has none, so a reorder that
+// landed meanwhile is never overwritten. The lane is the lease rule of a put, as SetTaskRank's: a task another
+// token's lease holds, ran out or not, keeps its rank. One transaction. It answers how many were written — a task
+// left alone is not one.
+func (s *Store) RenumberTaskRanks(ctx context.Context, tokenID string, ranks []store.TaskRank) (int, error) {
 	if len(ranks) == 0 {
 		return 0, nil
 	}
@@ -124,7 +128,7 @@ func (s *Store) RenumberTaskRanks(ctx context.Context, ranks []store.TaskRank) (
 			if tr.Was != nil {
 				was = *tr.Was
 			}
-			res, err := tx.ExecContext(ctx, renumberOne, tr.Becomes, tr.ID, tr.Was == nil, was)
+			res, err := tx.ExecContext(ctx, renumberOne, tr.Becomes, tr.ID, tr.Was == nil, was, tokenID)
 			if err != nil {
 				return fmt.Errorf("renumber task ranks: %w", mapErr(err))
 			}

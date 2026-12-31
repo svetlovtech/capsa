@@ -160,6 +160,60 @@ func TestReorderTask(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A reorder's renumber is under the lease rule of its caller, as the rank's
+// own write is: in a column where another token's lease holds a task, the
+// reorder renumbers the rest — the caller's own leased task among them — the
+// count leaves that task out, and its rank and its version stand.
+func TestReorderRenumberLeavesAnotherTokensLeasedTaskAlone(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	claimer := token(t, f.svc, store.ScopeWrite)
+	ctx := t.Context()
+	var p [3]string
+	for i, title := range []string{"Alpha", "Bravo", "Delta"} {
+		v, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: title})
+		require.NoError(t, err)
+		p[i] = v.Path
+	}
+	// All three in progress, in the board's order: Alpha is the writer's,
+	// Bravo the claimer's, Delta the writer's again.
+	claim := func(tok *store.Token) string {
+		got, err := f.svc.ClaimNextTask(ctx, tok, f.slug, "", "w")
+		require.NoError(t, err)
+		require.NotNil(t, got, "a task is ready")
+		return got.Path
+	}
+	require.Equal(t, p[0], claim(writer))
+	require.Equal(t, p[1], claim(claimer))
+	require.Equal(t, p[2], claim(writer))
+
+	// Neighbours with no integer between them: the holder alone sets Bravo's.
+	for _, m := range []struct {
+		path string
+		rank int64
+		tok  *store.Token
+	}{{p[0], 10, writer}, {p[1], 11, claimer}, {p[2], 12, writer}} {
+		_, err := f.svc.ReorderTask(ctx, m.tok, f.slug, m.path, ReorderInput{Rank: new(m.rank)})
+		require.NoError(t, err)
+	}
+	rank := func(path string) int64 { return *storedConcept(t, f, f.slug, path).Rank }
+	bravo := storedConcept(t, f, f.slug, p[1])
+
+	res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Before: &p[2]})
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Renumbered, "Alpha and Delta were renumbered; Bravo, held by another token, was not")
+	assert.Equal(t, []int64{25_000, 11, 30_000}, []int64{rank(p[0]), rank(p[1]), rank(p[2])})
+	after := storedConcept(t, f, f.slug, p[1])
+	assert.Equal(t, bravo.Version, after.Version, "no version is written")
+
+	row := mustAudit(t, f.repo, store.ActionTaskReorder, p[0])
+	var detail struct {
+		Renumbered int `json:"renumbered"`
+	}
+	require.NoError(t, json.Unmarshal(row.Detail, &detail))
+	assert.EqualValues(t, 2, detail.Renumbered, "the row carries the count")
+}
+
 // The rank travels as x-capsa-rank — on every task, also one whose rank is
 // the default — so a round trip keeps the board's order.
 func TestExportImportKeepsTheRank(t *testing.T) {
