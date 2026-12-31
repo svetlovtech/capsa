@@ -224,10 +224,21 @@ export default function StateScreen({ release }) {
     ? `${count(db.ledger.applied?.length)} applied${db.ledger.pending?.length ? ` · ${count(db.ledger.pending.length)} a start applies` : ''}`
     : ''
 
+  // The version is said once on the screen: by the figure when the release
+  // was read, by the lede alone when it was not — the route refused to a
+  // session, or nothing answered — for then no figure stands.
+  const versionSaidByFigure = Boolean(release?.data) && release.data.state !== 'health'
   return (
     <View title="State">
       <p className="lede">
-        {health?.data?.status === 'ok' ? 'capsa is answering' : 'capsa is not answering'}. Version <span className="num">{health?.data?.version || '—'}</span>. Updated{' '}
+        {health?.data?.status === 'ok' ? 'capsa is answering' : 'capsa is not answering'}.
+        {!versionSaidByFigure && (
+          <>
+            {' '}
+            Version <span className="num">{health?.data?.version || '—'}</span>.
+          </>
+        )}{' '}
+        Updated{' '}
         {/* The age and its stop stay on one line: «now.» alone under a figure reads as a stray word. */}
         <span className="nowrap">{fresh(s ? status : health)}.</span>
       </p>
@@ -253,7 +264,7 @@ export default function StateScreen({ release }) {
       {s && (
         <dl className="figures">
           <ReleaseFigure release={release} version={health?.data?.version} />
-          <Figure term="Search" value={s.embeddings ? 'vector and word' : 'words only'} at={status.at}>
+          <Figure term="Search" value={s.embeddings ? 'vector and word' : 'words only'} words at={status.at}>
             {s.reranker ? (
               <p title="The switches are the server's configuration, set by CAPSA_RERANK_WORDS and CAPSA_RERANK_VECTOR. The console changes neither.">
                 Reranker: {s.reranker}
@@ -292,7 +303,7 @@ export default function StateScreen({ release }) {
               </Issue>
             )}
           </Figure>
-          <Figure term="Content" value="as written" at={status.at}>
+          <Figure term="Content" value="as written" words at={status.at}>
             <p>
               Stored as written. The server runs on loopback or behind a proxy with TLS; the data lives in the
               database, protected as its host protects it —{' '}

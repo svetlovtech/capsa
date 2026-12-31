@@ -1459,6 +1459,15 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+/* A figure whose value is a sentence — «words only», «as written» — is drawn
+   as words: the sans at the row's size, not a count's mono at 24px. */
+.figure-words {
+  font-family: inherit;
+  font-size: var(--type-card);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
 .issue {
   margin: var(--space-1) 0 0;
   padding-left: var(--space-2);

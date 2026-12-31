@@ -114,17 +114,20 @@ function checked(update) {
   return update.checked_at && <> · checked <When at={update.checked_at} /></>
 }
 
-// ReleaseFigure is State's line: the running version as the figure and, under
-// it, by the check's state — the news in the accent ink with the release and
-// when it was checked, «the latest», a failure as a quiet clause, or nothing.
-// After «Check now» the line is a status, read as one sentence.
+// ReleaseFigure is State's line: the running version as the figure — said
+// short, as the rail's foot says it (shortVersion), the whole in its title,
+// on one line — and under it, by the check's state — the news in the accent
+// ink with the release and when it was checked, «the latest», a failure as a
+// quiet clause, or nothing. After «Check now» the line is a status, read as
+// one sentence.
 export function ReleaseFigure({ release, version }) {
   const update = release?.data
   // A read that failed keeps the figure: the version the page already has,
   // the status and the way forward.
   if (release?.error) {
+    const running = version || update?.current
     return (
-      <Figure term="Release" value={`capsa ${version || update?.current || '—'}`}>
+      <Figure term="Release" value={`capsa ${shortVersion(running) || '—'}`} title={running}>
         <p className="release-note">
           The release was not read: capsa answered {release.error.status || 'nothing'}. Refresh reads it again.
         </p>
@@ -181,7 +184,7 @@ export function ReleaseFigure({ release, version }) {
     )
   }
   return (
-    <Figure term="Release" value={`capsa ${update.current}`} at={release.at}>
+    <Figure term="Release" value={`capsa ${shortVersion(update.current)}`} title={update.current} at={release.at}>
       {line}
     </Figure>
   )
