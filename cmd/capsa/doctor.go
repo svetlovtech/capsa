@@ -21,7 +21,7 @@ func newDoctorCmd(c *cli) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts := []capsa.DoctorOption{capsa.WithPlugins(c.cfg.Plugins)}
 			if c.cfg.VectorWidth() > 0 {
-				opts = append(opts, capsa.WithVectorWidth(c.cfg.VectorWidth()))
+				opts = append(opts, capsa.WithVectorWidth(c.cfg.VectorWidth()), capsa.WithVectorHalf(c.cfg.VectorHalf))
 				if identity := c.cfg.VectorIdentity(); identity != "" {
 					opts = append(opts, capsa.WithVectorIdentity(identity))
 				}

@@ -941,7 +941,21 @@ alone, never the scan.
 ### The index of the vector search: its build's memory
 
 The index is built when a store opens and the database has none at the width
-of the model in use. Over a table that already holds many vectors the build's
+of the model in use and in the configured form. The form is `vector(width)`
+until `CAPSA_VECTOR_HALF` is on, then halfvec: the expression
+`(l2_normalize(embedding)::halfvec(width))`, a unit vector first — half
+precision takes no component above 65,504 — and the same form above 2,000
+dimensions whatever the setting says, pgvector's index over `vector` ending
+there. The column stays `vector`: the full precision is kept, the option is
+the index's alone, and over halfvec the search's statement reads the index's
+order into a window of candidates and orders the page again by the full
+vectors, so a score is the full vectors' cosine. The setting is read at every
+open, and the index is one under one name: when the setting turns, the index
+of the other form is built again at the next open, as one of another width is,
+and no vector is made again; nothing is dropped by hand, and `capsa doctor`'s
+`index` check names the width and the form that stand.
+
+Over a table that already holds many vectors the build's
 time follows one setting of the server, `maintenance_work_mem`: pgvector
 builds the graph inside that memory while it fits, and more slowly once it
 does not. A notice then says after how many tuples the graph outgrew it, with

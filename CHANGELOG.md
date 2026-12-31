@@ -2,6 +2,7 @@
 
 ### Added
 
+- **store** — `CAPSA_VECTOR_HALF` builds the index of the vector search over halfvec at any width, off by default: half the bytes a vector in the index (`halfvec(1024)` is 2,052 a column against 4,104), the column staying `vector` and the search's page ordered again by the full vectors. Turned, the index of the other form is built again at the next open, as a change of the width is; `capsa doctor` names the form that stands.
 - **adminui** — the Replay says where the playhead stands and what the stage draws: the caption at the open reads «Nothing replayed yet — the memory as the window opens. Play, or step to the first event.» (and «Nothing to replay in this window.» where the window holds no event); a legend under the stage names the marks — a link, a search's hit, a document an agent asked for, a read on along a link — each with its swatch, and says of the hit that its ring is in its document's own colour; the actor of the event the frame stands after keeps a ring on its mark above the stage; the row of the event that landed last is the frame's list's current row — by the count of the landings it could mark a write still in flight while the ring named the row that outran it; and a pointer resting on the scrubber reads the events of the column under it and what they are — the scrubber's own title, since its input covers the columns. Space and the arrow keys were the player's already.
 
 ### Fixed
