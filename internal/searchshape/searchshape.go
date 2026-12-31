@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The keys a hit, a slim row and a listing row share by name alone.
@@ -181,6 +182,11 @@ type Output struct {
 	// QueryRunes is how many characters the query had when it was over the bound and was cut to
 	// its first MaxQueryRunes before the search; absent when it was searched whole.
 	QueryRunes int `json:"query_runes,omitempty" jsonschema:"how many characters the query had when it was over the server's bound and was searched as its first ones; absent when it was searched whole"`
+	// NearPrefixes is the hint of a path_prefix no path starts with: the folders of the bundle nearest to it,
+	// at most three, each with the number of concepts under it — identifiers and counts alone. Absent when the
+	// prefix was left out, when a path starts with it, and when the search named no bundle: its hits may span
+	// bundles then, and no one trie is theirs.
+	NearPrefixes []store.NearPrefix `json:"near_prefixes,omitempty"`
 }
 
 // Answer is a search's answer as memory_search shapes it, before any byte

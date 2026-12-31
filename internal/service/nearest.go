@@ -30,3 +30,26 @@ func (s *Service) NearestPaths(ctx context.Context, tok *store.Token, slug, conc
 	}
 	return near, nil
 }
+
+// NearestPrefixes answers the folders of a bundle nearest to a prefix — the prefixes that exist, with the number of
+// concepts under each — for a tool whose answer a prefix left empty. The bundle stands behind the gate of every read
+// of one, as NearestPaths: a bundle the token may not read answers ErrNoBundle, and nothing is asked of the store.
+// A prefix a path starts with answers none: it is no wrong prefix. n at or below zero answers none.
+func (s *Service) NearestPrefixes(ctx context.Context, tok *store.Token, slug, prefix string, n int) ([]store.NearPrefix, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	near, err := repo.NearestPrefixes(ctx, b.ID, NormalizePath(prefix), n)
+	if err != nil {
+		return nil, fmt.Errorf("nearest prefixes: %w", err)
+	}
+	return near, nil
+}

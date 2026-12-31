@@ -75,6 +75,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 		return fail("memory_search", err), out, nil
 	}
 	out = shapedSearch(r, in.Fields, in.Bundle)
+	out.NearPrefixes = s.nearPrefixes(ctx, tok, in.Bundle, in.PathPrefix, len(out.Hits) == 0)
 	// The projection shrinks each hit before the budget is applied: more
 	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
 	s.fitSearch(&out)
