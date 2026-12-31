@@ -97,6 +97,7 @@ func TestEvalSessionCompare(t *testing.T) {
 // A run makes the profile's calls in process against the configured store: the reader's four, the curator's
 // seven, the search by the words alone — no model is called, and the document says so. The document is answered
 // and written with -o; a bundle not stored is a failure naming the import; a profile unknown is a usage error.
+// The curator's journal stands between two runs: a note a run, carried by the next claim.
 // With the test server: the store's answers are measured.
 func TestEvalSessionRun(t *testing.T) {
 	clearSettings(t)
@@ -145,14 +146,25 @@ func TestEvalSessionRun(t *testing.T) {
 		assert.Equal(t, "ok", call.Status, call.Tool)
 	}
 
-	// A run that stopped after its claim leaves the task in progress under the command's own lease: the
-	// reset releases it, that the next claim be a claim and not a renewal; a lease another token holds
-	// refuses the reset, and nothing is written.
+	// The journal stands: the reset writes the task open and no note of it, so a run leaves a note behind and
+	// the next claim's answer carries it — two runs, two notes, and the second claim answers more bytes than
+	// the first. The before and the after of a curator are measured on a database each, as the README says.
 	svc := serviceOn(t, from.URL)
 	st := teststore.StoreOnDSN(t, from.URL)
 	tok := &store.Token{ID: "cli:eval", Name: "cli:eval", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	b, err := svc.BundleForRow(t.Context(), tok, "smoke")
 	require.NoError(t, err)
+	task, err := st.GetConcept(t.Context(), b.ID, eval.SessionTaskPath)
+	require.NoError(t, err)
+	notes, err := st.CountTaskNotes(t.Context(), []int64{task.ID})
+	require.NoError(t, err)
+	assert.Equal(t, 2, notes[task.ID], "a curator's run leaves a note in the task's journal")
+	assert.Equal(t, "task_claim", again.Calls[4].Tool)
+	assert.Greater(t, again.Calls[4].Bytes, curator.Calls[4].Bytes, "the next claim's answer carries the note")
+
+	// A run that stopped after its claim leaves the task in progress under the command's own lease: the
+	// reset releases it, that the next claim be a claim and not a renewal; a lease another token holds
+	// refuses the reset, and nothing is written.
 	leases := func() int {
 		ls, err := st.ListTaskLeases(t.Context(), b.ID)
 		require.NoError(t, err)
