@@ -122,18 +122,19 @@ Then, over that tree, `feat(mcp): memory_get reads a folder as a stream: a prefi
 Then, over that tree, `feat(mcp): a path_prefix that matches nothing answers near_prefixes` (#1568) landed: +274 B on all/all, all/read, all/write, memory+lint/all, memory+lint/read, memory+lint/write, memory+tasks/all, memory+tasks/read, memory+tasks/write, memory/all, memory/read, memory/write; +137 B on core/all, core/read, core/write (measured on the merged tree by the hand, between two landings).
 Then, over that tree, `feat(mcp): unchanged — the same token reading the same version again gets the marker, not the file` landed: +242 B on every set and profile — `force` in the input schema of `memory_get`, `unchanged` and `read_at` in its output (measured on the branch before its landing, 2026-12-31).
 Then, over that tree, `feat(service): the ledger of the answers' bytes — by tool, by token, by bundle, a day` (#1576) landed: +325 B on all/all, all/read, all/write, memory+lint/all, memory+lint/read, memory+lint/write (measured on the merged tree by the hand, between two landings).
-Then, over that tree, `feat(mcp): task_list takes fields and answers the board's counts, task_claim with context answers passages` (#1567) landed: +804 B on all/all, all/write, memory+tasks/all, memory+tasks/write; +733 B on all/read, memory+tasks/read (measured on the merged tree by the hand, between two landings).
+Then, over that tree, `feat(mcp): task_list takes fields and answers the board's counts, task_claim with context answers passages` (#1567) landed: +804 B on all/all, all/write, memory+tasks/all, memory+tasks/write; +733 B on all/read, memory+tasks/read Then, over that tree, `memory_health` took `detail`: the five heavy parts of a bundle's summary — `most_wanted`, `keys`, `by_folder`, `by_type`, `by_writer` — come behind it and the counts stand by default; +152 B on all/all, all/read, all/write, memory+lint/all, memory+lint/read, memory+lint/write, the tool being of the lint group (measured on the branch before its landing, 2026-12-31).
+(measured on the merged tree by the hand, between two landings).
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 369 42 | 369 42 |
-| `all` | `write` | 22 | 598 60 | 598 60 |
-| `all` | `all` | 22 | 598 60 | 598 60 |
+| `all` | `read` | 11 | 370 94 | 370 94 |
+| `all` | `write` | 22 | 600 12 | 600 12 |
+| `all` | `all` | 22 | 600 12 | 600 12 |
 | `memory` | `read` | 8 | 275 23 | 275 23 |
 | `memory` | `write` | 15 | 428 99 | 428 99 |
 | `memory` | `all` | 15 | 428 99 | 428 99 |
-| `memory+lint` | `read` | 10 | 340 18 | 340 18 |
-| `memory+lint` | `write` | 17 | 493 94 | 493 94 |
-| `memory+lint` | `all` | 17 | 493 94 | 493 94 |
+| `memory+lint` | `read` | 10 | 341 70 | 341 70 |
+| `memory+lint` | `write` | 17 | 495 46 | 495 46 |
+| `memory+lint` | `all` | 17 | 495 46 | 495 46 |
 | `memory+tasks` | `read` | 9 | 304 47 | 304 47 |
 | `memory+tasks` | `write` | 20 | 533 65 | 533 65 |
 | `memory+tasks` | `all` | 20 | 533 65 | 533 65 |
@@ -348,7 +349,7 @@ and nothing changes.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required, never together; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source, errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], missing_targets?[{target, references, from[{path, line}]}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft runs one file's rules and cannot be fixed here ([lint.md](lint.md)). |
-| `memory_health` | read | `bundle`, `review`, `limit` (1–100), `cursor` | With `bundle`, `{hygiene{…}}`: the counts of the bundle's hygiene, the missing targets most wanted (`most_wanted[{target, references, from[{path, line}]}]` — where each one's links stand), the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)). With `review` beside it, `{review: {total, by_reason, candidates[{path, type, status, version, reasons[{rule, name, figures{age_days, findings?}}]}], next_cursor?}}` — a page of the bundle's review; `name` is the rule's name in the linter's registry (`broken-link`, `concept-island`: the word beside the id, which two rules share — `OKF-I015` and `CAPSA-I015` — absent for `source_changed`, which no rule makes) Without `bundle`, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. In every shape `embeddings{configured, breaker, failures, since, last_error}`: the embeddings provider's state — without one configured, `configured: false` alone; with one, `breaker` is `open` or `closed`, and open answers the failures in a row, the time of the last one (`since`, UTC; sixty seconds are counted from it) and its class (`last_error`: a status with its code, a transport error or a timeout — never a key, never an address) — a search asks nothing of an open breaker, and answers by the words. Counts and identifiers only. |
+| `memory_health` | read | `bundle`, `review`, `detail`, `limit` (1–100), `cursor` | With `bundle`, `{hygiene{…}}`: the counts of the bundle's hygiene alone — the five heavy parts come with `detail: true` and are left out without it, never written empty: the missing targets most wanted (`most_wanted[{target, references, from[{path, line}]}]` — where each one's links stand), the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)); a review's answer is slim the same way. With `review` beside it, `{review: {total, by_reason, candidates[{path, type, status, version, reasons[{rule, name, figures{age_days, findings?}}]}], next_cursor?}}` — a page of the bundle's review; `name` is the rule's name in the linter's registry (`broken-link`, `concept-island`: the word beside the id, which two rules share — `OKF-I015` and `CAPSA-I015` — absent for `source_changed`, which no rule makes) Without `bundle`, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. In every shape `embeddings{configured, breaker, failures, since, last_error}`: the embeddings provider's state — without one configured, `configured: false` alone; with one, `breaker` is `open` or `closed`, and open answers the failures in a row, the time of the last one (`since`, UTC; sixty seconds are counted from it) and its class (`last_error`: a status with its code, a transport error or a timeout — never a key, never an address) — a search asks nothing of an open breaker, and answers by the words. Counts and identifiers only. |
 
 **A review.** The hygiene counts; a review ranks. With `review` — one reason
 below, or `all` — `memory_health` answers a page of the bundle's candidates:

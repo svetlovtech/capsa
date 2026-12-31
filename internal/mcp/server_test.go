@@ -1055,12 +1055,28 @@ func TestHealthTool(t *testing.T) {
 	figures := map[string]any{"concepts": 6, "current": 6, "islands": 2, "giants": 1, "dangling_links": 1, "missing_targets": 1, "stale": 1, "no_description": 1,
 		"supersession_loops": 0, "links_to_deprecated": 0}
 	lineFigures := []string{"concepts", "current", "islands", "giants", "dangling_links", "missing_targets", "stale"}
+	// The default answer is the counts alone: the five heavy parts come with detail, and the answer grows by them.
 	block := e.must(toolMemoryHealth, `{"bundle":"ops"}`)
+	slim := block["hygiene"].(map[string]any)
+	assert.Equal(t, opsBundle, slim["bundle"])
+	for k, want := range figures {
+		assert.EqualValues(t, want, slim[k], k)
+	}
+	for _, heavy := range hygieneHeavy {
+		assert.NotContains(t, slim, heavy, "not asked, not answered: %s", heavy)
+	}
+	assert.NotContains(t, block, "truncated", "the block is whole within the budget")
+	assert.NotContains(t, block, "bundles", "one shape alone")
+	block = e.must(toolMemoryHealth, `{"bundle":"ops","detail":true}`)
 	hyg := block["hygiene"].(map[string]any)
 	assert.Equal(t, opsBundle, hyg["bundle"])
 	for k, want := range figures {
 		assert.EqualValues(t, want, hyg[k], k)
 	}
+	for _, heavy := range hygieneHeavy {
+		assert.Contains(t, hyg, heavy, "asked for, answered: %s", heavy)
+	}
+	assert.Less(t, len(compact(t, e.must(toolMemoryHealth, `{"bundle":"ops"}`))), len(compact(t, block)), "the default answer is the slimmer one")
 	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1),
 		"from": []any{map[string]any{"path": "howto/wants", "line": float64(8)}}}}, hyg["most_wanted"], "the missing targets, the most wanted first, each with where its link stands")
 	assert.NotContains(t, hyg, "backlog", "no queue waits behind a bundle")
@@ -1093,12 +1109,15 @@ func TestHealthTool(t *testing.T) {
 	// An empty bundle answers zeros, whole and as a line.
 	_, err := f.svc.CreateBundle(t.Context(), tokenWriter, "empty", "Empty", "Nothing in it")
 	require.NoError(t, err)
-	zero, _ := e.must(toolMemoryHealth, `{"bundle":"empty"}`)["hygiene"].(map[string]any)
+	zero, _ := e.must(toolMemoryHealth, `{"bundle":"empty","detail":true}`)["hygiene"].(map[string]any)
 	for k := range figures {
 		assert.EqualValues(t, 0, zero[k], "an empty bundle's %s", k)
 	}
 	assert.Equal(t, []any{}, zero["by_folder"])
 	assert.Empty(t, zero["most_wanted"])
+	for _, heavy := range hygieneHeavy {
+		assert.NotContains(t, e.must(toolMemoryHealth, `{"bundle":"empty"}`)["hygiene"], heavy, "an empty bundle's default answer: %s", heavy)
+	}
 	lines = e.must(toolMemoryHealth, `{}`)["bundles"].([]any)
 	assert.Len(t, lines, 2)
 
@@ -1128,7 +1147,7 @@ func TestHealthTool(t *testing.T) {
 	// stay, with where the whole is read. A line is never cut under its figures.
 	whole := len(compact(t, block))
 	small := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: whole - 150})), token: f.plain[tokenReader]}
-	cutOut := small.must(toolMemoryHealth, `{"bundle":"ops"}`)
+	cutOut := small.must(toolMemoryHealth, `{"bundle":"ops","detail":true}`)
 	cut, _ := cutOut["hygiene"].(map[string]any)
 	assert.Equal(t, true, cutOut["truncated"])
 	assert.Equal(t, healthRestConsole, cutOut["rest_in"])
@@ -1364,14 +1383,14 @@ func TestHealthReview(t *testing.T) {
 	// alone and the cursor that follows it: a page keeps one candidate and loses the rest to the budget —
 	// two never fit, whatever a candidate carries beside its path.
 	emb, full := f.svc.Embeddings(), h.HygieneSummary
-	bare := &healthOutput{Embeddings: &emb, Hygiene: h, Review: &reviewPage{Total: revS.Total, ByReason: revS.ByReason, Candidates: []service.ReviewCandidate{}}}
+	bare := &healthOutput{Embeddings: &emb, Hygiene: hygieneViewOf(h, true), Review: &reviewPage{Total: revS.Total, ByReason: revS.ByReason, Candidates: []service.ReviewCandidate{}}}
 	bare.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 	room := len(compact(t, bare))
 	in := &healthInput{Bundle: opsBundle, Review: string(service.ReviewAll)}
 	budget := 0
 	for i := range revS.Candidates {
 		h.HygieneSummary = full // the summary's rows whole again: each answer cuts them under its own budget
-		one := &healthOutput{Embeddings: &emb, Hygiene: h, Review: reviewPageOf(revS, revS.Candidates[i:i+1], true, in)}
+		one := &healthOutput{Embeddings: &emb, Hygiene: hygieneViewOf(h, true), Review: reviewPageOf(revS, revS.Candidates[i:i+1], true, in)}
 		one.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 		budget = max(budget, len(compact(t, one)))
 	}
@@ -1447,7 +1466,7 @@ func TestHealthReviewOfNothingAtTheFloor(t *testing.T) {
 		}
 	}
 	floor := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1024})), token: f.plain[tokenReader]}
-	out := floor.must(toolMemoryHealth, `{"bundle":"wide","review":"stale"}`)
+	out := floor.must(toolMemoryHealth, `{"bundle":"wide","review":"stale","detail":true}`)
 	rev, ok := out["review"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, float64(0), rev["total"])

@@ -317,7 +317,7 @@ Twenty-two tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoa
 | `memory` — always on | `memory_search`, `memory_context`, `memory_get`, `memory_file`, `memory_links`, `memory_list`, `memory_changes` | `read` |
 | | `memory_store`, `memory_edit`, `memory_deprecate`, `memory_move`, `memory_merge`, `memory_restore`, `memory_attach` | `write` |
 | `tasks` | `task_list`, `task_create`, `task_claim`, `task_update`, `task_note` | `read`, `write` |
-| `lint` | `okf_lint` (`write` for `fix: "apply"`), `memory_health` — a bundle's hygiene in counts, with `review` the concepts to look at first, ranked by reason, and with no bundle the bytes its tools answered, by tool over the day and the week | `read` |
+| `lint` | `okf_lint` (`write` for `fix: "apply"`), `memory_health` — a bundle's hygiene in counts (`detail: true` adds the rows by folder, type, writer, the keys and the most wanted targets), with `review` the concepts to look at first, ranked by reason, and with no bundle the bytes its tools answered, by tool over the day and the week | `read` |
 | `literal` — off by default | `memory_grep` | `read` |
 | `core` — the short list for one agent (`CAPSA_TOOLS=core`, or a token's own: `token create --tools core`) | `memory_search`, `memory_get`, `memory_links`, `memory_store`, `memory_edit` | `read`, `write` |
 | in no group | `memory_whoami` | any valid token |
