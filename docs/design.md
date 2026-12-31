@@ -584,7 +584,12 @@ process: at 361 searches in seventeen days (2026-12-30) the 4,096 entries hold
 193 days of searches, and no vector of a running process is evicted. Refused:
 no pass reads the log, and no setting is born of it. What rule 1 leaves is an
 explicit list kept by a person — a file of the queries to warm, named by a
-setting, a line of it in no log line — and never the log. Rejected: a digest
+setting, a line of it in no log line — and never the log. Built so:
+`CAPSA_WARM_QUERIES_FILE` names the file, and the worker's `warm-queries`
+pass embeds its lines as queries — at the start and again when the file's
+bytes change, the hash noted when the call stood, so a failed call is asked
+again — at most 256 lines of 1,024 bytes, a line of the file in no log line
+and in no error (`internal/service/warm.go`, `worker.go`). Rejected: a digest
 of each query in the log's fold (a digest is asked of no provider: a vector is
 made of a text); the rows of the vector and the hybrid modes alone as the
 source (the store's line moved for a saving not measured); a larger cache (the

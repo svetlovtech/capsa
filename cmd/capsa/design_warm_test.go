@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -38,6 +39,8 @@ func TestDesignPinsTheWarmUpOfTheQueryVectors(t *testing.T) {
 		{"the retention is a setting, its default the configuration's", "for `CAPSA_QUERYLOG_RETENTION_DAYS`", "for `CAPSA_QUERYLOG_RETENTION_DAYS`"},
 		{"the entries against the measured volume", "the 4,096 entries hold", fmt.Sprintf("the %s entries hold %d days of searches", withThousands(embed.DefaultQueryCacheEntries), days)},
 		{"the refusal", "Refused:", "Refused: no pass reads the log, and no setting is born of it."},
+		{"what rule 1 leaves, built: the setting and the pass", "Built so:", "Built so: `CAPSA_WARM_QUERIES_FILE` names the file, and the worker's `warm-queries` pass embeds its lines as queries"},
+		{"the caps of the file are the service's", "at most", fmt.Sprintf("at most %d lines of %s bytes", service.WarmQueriesMaxLines, withThousands(service.WarmQueriesMaxLineBytes))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

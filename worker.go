@@ -244,8 +244,9 @@ func (s *server) failure(ctx context.Context, warn string, err error) {
 // RunWorker does the server's periodic work every IndexInterval until ctx is
 // done: the janitors always — the lease one only while the tasks plugin is on
 // —, the webhooks' delivery, the plugins' rows read again, the normalised words of the chunks that
-// wait for them, the blobs' bytes to the file store, the pending chunks and the near edges when there is a
-// provider, the fold and the retentions — the query log's, the journal's, the versions' when a setting names
+// wait for them, the blobs' bytes to the file store, the vectors of the queries the warm-up file names
+// when CAPSA_WARM_QUERIES_FILE names one and a provider is there, the pending chunks and the near edges
+// when there is a provider, the fold and the retentions — the query log's, the journal's, the versions' when a setting names
 // how many are kept — the trash's purge when CAPSA_TRASH_DAYS names its days, and the record of the
 // weeks when a week has closed. The first pass runs at start, so a restart releases what ran out
 // while the server was down. A pass that panics ends its tick alone: tick recovers it, names it once
