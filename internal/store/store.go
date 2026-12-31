@@ -216,6 +216,12 @@ type Listings interface {
 	// not there answers no row. The bundle asked for and the token's restriction hold as on every read by a slug —
 	// the service's one check before the store is asked.
 	BundleTree(ctx context.Context, slug string, q TreeQuery) (*Tree, error)
+	// BundleMap is one read of a bundle's map: the root and the folders under it, down to the depth asked
+	// (MapDepth by the service; 1 to TreeMaxDepth), each with the count of the documents under it, their
+	// types and the day of the last write among them — the rows by depth, then in path order, at most
+	// TreeLimit of them. A document is counted as the tree counts one. One statement over the bundle's own
+	// keys: a bundle that is not there answers no row. The restriction by base holds as on BundleTree.
+	BundleMap(ctx context.Context, slug string, depth int) (*Map, error)
 	ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error)
 	ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error)
 }

@@ -417,6 +417,16 @@ const changesSchema = `{
   "additionalProperties": false
 }`
 
+// mapSchema is memory_map's input: a bundle's slug. The depth is the tool's own, two — nothing to choose.
+const mapSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"}
+  },
+  "required": ["bundle"],
+  "additionalProperties": false
+}`
+
 const whoamiSchema = `{
   "type": "object",
   "properties": {},
@@ -431,6 +441,7 @@ const healthSchema = `{
   "properties": {
     "bundle": {"type": "string", "description": "` + descBundleOptional + `"},
     "review": {"type": "string", "enum": ["stale", "shared_title", "superseded_loop", "links_to_deprecated", "island", "dangling_link", "all"], "description": "A bundle's review: the candidates of one reason, or all for every reason; needs bundle"},
+    "detail": {"type": "boolean", "description": "With a bundle, add the heavy parts to the counts: most_wanted, keys, by_folder, by_type, by_writer; default false"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Candidates, 1 to 100; default 50"},
     "cursor": {"type": "string", "description": "` + descCursor + `"}
   },

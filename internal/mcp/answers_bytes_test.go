@@ -199,6 +199,7 @@ func answersLive(t *testing.T, f *fixture) []answerCall {
 	call(w, toolTaskClaim, `{"bundle":"ops","path":"tasks/write-the-changelog"}`)
 	call(w, toolTaskNote, `{"bundle":"ops","path":"tasks/write-the-changelog","text":"Halfway."}`)
 	call(w, toolTaskUpdate, `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`)
+	call(r, toolMemoryMap, `{"bundle":"ops"}`)
 	call(r, toolMemoryList, `{"bundle":"ops"}`)
 	call(r, toolMemoryChanges, `{"bundle":"ops","since":0}`)
 	return live

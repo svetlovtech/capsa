@@ -47,7 +47,7 @@ func TestHealthReviewFitsByTheEncodedAnswer(t *testing.T) {
 	page := func(n int) *healthOutput {
 		figures := okf.HygieneSummary{Bundle: "ops"}
 		bare := service.Hygiene{HygieneSummary: figures}
-		o := &healthOutput{Hygiene: &bare,
+		o := &healthOutput{Hygiene: hygieneViewOf(&bare, true),
 			Review: reviewPageOf(rev, w.rows[:n], true, in)}
 		o.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 		return o
@@ -115,7 +115,7 @@ func TestHealthSummaryCountsItsOwnRestIn(t *testing.T) {
 		return &reviewPage{Total: 0, ByReason: map[service.ReviewReason]int{"stale": 0}, Candidates: []service.ReviewCandidate{}}
 	}
 	// The answer with every row gone and its rest_in said: its size is the budget.
-	probe := &healthOutput{Hygiene: rowedSummary(), Review: empty()}
+	probe := &healthOutput{Hygiene: hygieneViewOf(rowedSummary(), true), Review: empty()}
 	probe.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 	require.True(t, probe.Truncated)
 	full := jsonBytes(probe)
@@ -123,7 +123,7 @@ func TestHealthSummaryCountsItsOwnRestIn(t *testing.T) {
 	rev := &service.Review{Total: 0, ByReason: map[service.ReviewReason]int{"stale": 0}, Candidates: []service.ReviewCandidate{}}
 	in := &healthInput{Bundle: "ops", Review: "stale", Limit: 100}
 	s := New(nil, &Options{Version: testVersion, MaxResultBytes: full})
-	out := &healthOutput{Hygiene: rowedSummary(), Review: empty()}
+	out := &healthOutput{Hygiene: hygieneViewOf(rowedSummary(), true), Review: empty()}
 	out.fitSummary(s)
 	assert.Nil(t, out.fitReview(s, rev, in, reviewWindowOf(in, rev, nil)), "a fitting page with no candidate is a success")
 	assert.True(t, out.Truncated, "rows went to make room")
@@ -133,7 +133,7 @@ func TestHealthSummaryCountsItsOwnRestIn(t *testing.T) {
 	// The figures alone under a budget that holds them not: an error naming the budget, never an
 	// answer over it.
 	tiny := New(nil, &Options{Version: testVersion, MaxResultBytes: full - 1})
-	out = &healthOutput{Hygiene: rowedSummary(), Review: empty()}
+	out = &healthOutput{Hygiene: hygieneViewOf(rowedSummary(), true), Review: empty()}
 	out.fitSummary(tiny)
 	res := out.fitReview(tiny, rev, in, reviewWindowOf(in, rev, nil))
 	require.NotNil(t, res)

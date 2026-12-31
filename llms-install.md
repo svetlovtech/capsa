@@ -14,7 +14,7 @@ capsa example --dir ~/kb
 capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa example` writes three fictional concepts; `capsa init` starts the database and capsa by Docker Compose, makes the console's login and two tokens (`admin`, `agent`, shown once). It imports the directory and hands the client its token; `--database-port` names another where 5432 is taken.
+`capsa example` writes three fictional concepts; `capsa init` starts the database and capsa by Docker Compose, makes the console's login and two tokens (`admin`, `agent`, shown once). It imports the directory and hands the client the token; where 5432 is taken, `--database-port` names one.
 
 All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` — the database and capsa in one container: no binary, no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; its commands run through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
 
@@ -72,17 +72,18 @@ capsa import --dir ~/notes/kb --slug kb
 capsa stats
 ```
 
-It becomes the bundle `kb`, mounted into the container all in one. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model too. Through the client: `memory_search` before a guess, `memory_store` for a decision, a draft when its place is unsure.
+It becomes the bundle `kb`, stored in the database. `pending_chunks` reaches 0 once an endpoint embeds the chunks; `capsa index` does, a changed model too. Through the client: `memory_search` before a guess, `memory_store` for a decision — a draft when its place is unsure.
 
 ## The tools
 
 - `memory_search` (`read`): finds by meaning or by words; a listing.
 - `memory_context` (`read`): hits, passages; neighbours when asked.
-- `memory_read` (`read`): each named document's passage nearest a question.
+- `memory_read` (`read`): a document's passage nearest a question.
 - `memory_get` (`read`): a concept, `outline`, `paths`, `sections`, `frontmatter`, `keys`; `inspect` is uncounted.
 - `memory_file` (`read`): a stored file's facts and text.
-- `memory_links` (`read`): a concept's links: titles and ids, both ways.
+- `memory_links` (`read`): a concept's links, both ways.
 - `memory_list` (`read`): lists a bundle's concepts.
+- `memory_map` (`read`): a bundle's folders.
 - `memory_changes` (`read`): every write's feed.
 - `memory_health` (`read`): a bundle's hygiene.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.

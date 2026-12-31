@@ -245,7 +245,7 @@ var bare = map[string]bool{
 
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
-	toolMemorySearch: true, toolMemoryContext: true, toolMemoryRead: true, toolMemoryGet: true, toolFile: true, toolMemoryLinks: true, toolMemoryList: true,
+	toolMemorySearch: true, toolMemoryContext: true, toolMemoryRead: true, toolMemoryGet: true, toolFile: true, toolMemoryLinks: true, toolMemoryList: true, toolMemoryMap: true,
 	toolMemoryChanges: true, toolTaskList: true, toolMemoryHealth: true, toolMemoryWhoami: true,
 }
 
@@ -254,10 +254,10 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		tokenReader: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
-		tokenWriter: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
+		tokenReader: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
+		tokenWriter: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
-		tokenAdmin: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
+		tokenAdmin: {toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -497,15 +497,15 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore, toolMemoryWhoami}
+	memory := []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore, toolMemoryWhoami}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
 		"memory only":    {groupMemory, memory},
-		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:15:15]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:16:16]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
 		groupCore:        {groupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
-		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
+		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -526,8 +526,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
-	// Nothing given: every group, twenty-three tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 23)
+	// Nothing given: every group, twenty-four tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 24)
 	all, err := parseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -1028,7 +1028,7 @@ func TestHealthTool(t *testing.T) {
 
 	// A read tool at its house place: after okf_lint, before the tasks.
 	_, listing := e.rpc("tools/list", "")
-	assert.Equal(t, []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
+	assert.Equal(t, []string{toolMemorySearch, toolMemoryContext, toolMemoryRead, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryMap, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
 		mustNames(t, e))
 	for _, tool := range listing.Result.Tools {
 		if tool.Name != toolMemoryHealth {
@@ -1055,12 +1055,28 @@ func TestHealthTool(t *testing.T) {
 	figures := map[string]any{"concepts": 6, "current": 6, "islands": 2, "giants": 1, "dangling_links": 1, "missing_targets": 1, "stale": 1, "no_description": 1,
 		"supersession_loops": 0, "links_to_deprecated": 0}
 	lineFigures := []string{"concepts", "current", "islands", "giants", "dangling_links", "missing_targets", "stale"}
+	// The default answer is the counts alone: the five heavy parts come with detail, and the answer grows by them.
 	block := e.must(toolMemoryHealth, `{"bundle":"ops"}`)
+	slim := block["hygiene"].(map[string]any)
+	assert.Equal(t, opsBundle, slim["bundle"])
+	for k, want := range figures {
+		assert.EqualValues(t, want, slim[k], k)
+	}
+	for _, heavy := range hygieneHeavy {
+		assert.NotContains(t, slim, heavy, "not asked, not answered: %s", heavy)
+	}
+	assert.NotContains(t, block, "truncated", "the block is whole within the budget")
+	assert.NotContains(t, block, "bundles", "one shape alone")
+	block = e.must(toolMemoryHealth, `{"bundle":"ops","detail":true}`)
 	hyg := block["hygiene"].(map[string]any)
 	assert.Equal(t, opsBundle, hyg["bundle"])
 	for k, want := range figures {
 		assert.EqualValues(t, want, hyg[k], k)
 	}
+	for _, heavy := range hygieneHeavy {
+		assert.Contains(t, hyg, heavy, "asked for, answered: %s", heavy)
+	}
+	assert.Less(t, len(compact(t, e.must(toolMemoryHealth, `{"bundle":"ops"}`))), len(compact(t, block)), "the default answer is the slimmer one")
 	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1),
 		"from": []any{map[string]any{"path": "howto/wants", "line": float64(8)}}}}, hyg["most_wanted"], "the missing targets, the most wanted first, each with where its link stands")
 	assert.NotContains(t, hyg, "backlog", "no queue waits behind a bundle")
@@ -1093,12 +1109,15 @@ func TestHealthTool(t *testing.T) {
 	// An empty bundle answers zeros, whole and as a line.
 	_, err := f.svc.CreateBundle(t.Context(), tokenWriter, "empty", "Empty", "Nothing in it")
 	require.NoError(t, err)
-	zero, _ := e.must(toolMemoryHealth, `{"bundle":"empty"}`)["hygiene"].(map[string]any)
+	zero, _ := e.must(toolMemoryHealth, `{"bundle":"empty","detail":true}`)["hygiene"].(map[string]any)
 	for k := range figures {
 		assert.EqualValues(t, 0, zero[k], "an empty bundle's %s", k)
 	}
 	assert.Equal(t, []any{}, zero["by_folder"])
 	assert.Empty(t, zero["most_wanted"])
+	for _, heavy := range hygieneHeavy {
+		assert.NotContains(t, e.must(toolMemoryHealth, `{"bundle":"empty"}`)["hygiene"], heavy, "an empty bundle's default answer: %s", heavy)
+	}
 	lines = e.must(toolMemoryHealth, `{}`)["bundles"].([]any)
 	assert.Len(t, lines, 2)
 
@@ -1128,7 +1147,7 @@ func TestHealthTool(t *testing.T) {
 	// stay, with where the whole is read. A line is never cut under its figures.
 	whole := len(compact(t, block))
 	small := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: whole - 150})), token: f.plain[tokenReader]}
-	cutOut := small.must(toolMemoryHealth, `{"bundle":"ops"}`)
+	cutOut := small.must(toolMemoryHealth, `{"bundle":"ops","detail":true}`)
 	cut, _ := cutOut["hygiene"].(map[string]any)
 	assert.Equal(t, true, cutOut["truncated"])
 	assert.Equal(t, healthRestConsole, cutOut["rest_in"])
@@ -1364,19 +1383,20 @@ func TestHealthReview(t *testing.T) {
 	// alone and the cursor that follows it: a page keeps one candidate and loses the rest to the budget —
 	// two never fit, whatever a candidate carries beside its path.
 	emb, full := f.svc.Embeddings(), h.HygieneSummary
-	bare := &healthOutput{Embeddings: &emb, Hygiene: h, Review: &reviewPage{Total: revS.Total, ByReason: revS.ByReason, Candidates: []service.ReviewCandidate{}}}
+	bare := &healthOutput{Embeddings: &emb, Hygiene: hygieneViewOf(h, true), Review: &reviewPage{Total: revS.Total, ByReason: revS.ByReason, Candidates: []service.ReviewCandidate{}}}
 	bare.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 	room := len(compact(t, bare))
 	in := &healthInput{Bundle: opsBundle, Review: string(service.ReviewAll)}
 	budget := 0
 	for i := range revS.Candidates {
 		h.HygieneSummary = full // the summary's rows whole again: each answer cuts them under its own budget
-		one := &healthOutput{Embeddings: &emb, Hygiene: h, Review: reviewPageOf(revS, revS.Candidates[i:i+1], true, in)}
+		one := &healthOutput{Embeddings: &emb, Hygiene: hygieneViewOf(h, true), Review: reviewPageOf(revS, revS.Candidates[i:i+1], true, in)}
 		one.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 		budget = max(budget, len(compact(t, one)))
 	}
+	// The calls ask for the detail: the fixtures above are detailed, and the five tables are what goes first.
 	small := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})), token: f.plain[tokenReader]}
-	cut := small.must(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)
+	cut := small.must(toolMemoryHealth, `{"bundle":"ops","review":"all","detail":true}`)
 	kept := reviewPaths(t, cut)
 	assert.NotEmpty(t, kept, "a candidate fits beside the figures")
 	assert.Less(t, len(kept), len(reviewOrder), "the page lost candidates to the budget")
@@ -1393,7 +1413,7 @@ func TestHealthReview(t *testing.T) {
 		if !ok {
 			break
 		}
-		cut = small.must(toolMemoryHealth, `{"bundle":"ops","review":"all","cursor":"`+next+`"}`)
+		cut = small.must(toolMemoryHealth, `{"bundle":"ops","review":"all","detail":true,"cursor":"`+next+`"}`)
 		assert.LessOrEqual(t, len(compact(t, cut)), budget)
 	}
 	assert.Equal(t, reviewOrder, pages, "the pages under the budget, end to end, are the review")
@@ -1401,7 +1421,56 @@ func TestHealthReview(t *testing.T) {
 	// Under a budget that holds no candidate beside the figures the page is an error naming the budget:
 	// it is never answered empty.
 	tiny := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: room})), token: f.plain[tokenReader]}
-	assert.Contains(t, tiny.fails(toolMemoryHealth, `{"bundle":"ops","review":"all"}`), "cannot hold one candidate beside the figures; raise CAPSA_MCP_MAX_RESULT_BYTES")
+	assert.Contains(t, tiny.fails(toolMemoryHealth, `{"bundle":"ops","review":"all","detail":true}`), "cannot hold one candidate beside the figures; raise CAPSA_MCP_MAX_RESULT_BYTES")
+}
+
+// A slim review — no detail — over the byte budget loses candidates to the page's own fit and says so by its
+// cursor alone: the five heavy tables are not in the answer, so no row of the summary went, and `truncated`
+// with the console's `rest_in` would name a cut that nobody can see.
+func TestHealthReviewSlimOverTheBudgetNamesNoConsole(t *testing.T) {
+	f := newFixture(t)
+	for _, c := range reviewLitter {
+		f.put(t, opsBundle, c.path, c.content)
+	}
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.plain[tokenReader])
+	require.NoError(t, err)
+	h, rev, err := f.svc.ReviewHygiene(t.Context(), tok, opsBundle, service.ReviewAll)
+	require.NoError(t, err)
+	// The budget holds one candidate alone beside the figures, as the detailed review's does: two never fit.
+	emb := f.svc.Embeddings()
+	in := &healthInput{Bundle: opsBundle, Review: string(service.ReviewAll)}
+	budget := 0
+	for i := range rev.Candidates {
+		one := &healthOutput{Embeddings: &emb, Hygiene: hygieneViewOf(h, false), Review: reviewPageOf(rev, rev.Candidates[i:i+1], true, in)}
+		one.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
+		budget = max(budget, len(compact(t, one)))
+	}
+	small := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})), token: f.plain[tokenReader]}
+	cut := small.must(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)
+	kept := reviewPaths(t, cut)
+	assert.NotEmpty(t, kept, "a candidate fits beside the figures")
+	assert.Less(t, len(kept), len(reviewOrder), "the page lost candidates to the budget")
+	assert.LessOrEqual(t, len(compact(t, cut)), budget)
+	assert.NotContains(t, cut, "truncated", "no row the answer shows went: the summary's tables are not in it")
+	assert.NotContains(t, cut, "rest_in")
+	hyg, ok := cut["hygiene"].(map[string]any)
+	require.True(t, ok)
+	for _, table := range hygieneHeavy {
+		assert.NotContains(t, hyg, table)
+	}
+	pages := kept
+	for {
+		next, ok := cut["review"].(map[string]any)["next_cursor"].(string)
+		if !ok {
+			break
+		}
+		cut = small.must(toolMemoryHealth, `{"bundle":"ops","review":"all","cursor":"`+next+`"}`)
+		assert.LessOrEqual(t, len(compact(t, cut)), budget)
+		assert.NotContains(t, cut, "truncated")
+		assert.NotContains(t, cut, "rest_in")
+		pages = append(pages, reviewPaths(t, cut)...)
+	}
+	assert.Equal(t, reviewOrder, pages, "the pages under the budget, end to end, are the review")
 }
 
 // A page's cursor compares the paths the review returns, and the candidates are ranked by them: two
@@ -1447,7 +1516,7 @@ func TestHealthReviewOfNothingAtTheFloor(t *testing.T) {
 		}
 	}
 	floor := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1024})), token: f.plain[tokenReader]}
-	out := floor.must(toolMemoryHealth, `{"bundle":"wide","review":"stale"}`)
+	out := floor.must(toolMemoryHealth, `{"bundle":"wide","review":"stale","detail":true}`)
 	rev, ok := out["review"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, float64(0), rev["total"])
@@ -2516,7 +2585,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 23, "the writer's tools")
+			require.Len(t, tools.Tools, 24, "the writer's tools")
 			assert.Equal(t, toolMemorySearch, tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolMemoryGet, Arguments: map[string]any{keyBundle: opsBundle, keyPath: "hosts/contabo-main"}})
 			require.NoError(t, err)
