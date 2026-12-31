@@ -503,6 +503,16 @@ func (s *Store) chunksWithoutNorm(ctx context.Context, ids []int64) ([]normChunk
 // row that still holds them (setTextNormSQL). The count is the chunks it set — a chunk rewritten meanwhile, or whose
 // concept took another title, is not in it.
 func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error) {
+	return s.setChunkWords(ctx, batch, setTextNormSQL, "normalised words", func(c normChunk) string {
+		return normChunkText(c.title, c.heading, c.text, c.ord, s.normRule)
+	})
+}
+
+// setChunkWords is one transaction of a fill on a batch of chunks — the normalised words' (setTextNorm) and the
+// dual words' (fts_dual_index.go): the rows of the batch's concepts are held FOR SHARE first (holdConceptsSQL), then
+// each chunk takes the words the rule makes of what the fill read, under the statement given, and only a row that
+// still holds the heading and the text the pass read, and its concept the title. The count is the chunks it set.
+func (s *Store) setChunkWords(ctx context.Context, batch []normChunk, statement, op string, rule func(normChunk) string) (int, error) {
 	ids := make([]int64, len(batch))
 	ords := make([]int, len(batch))
 	norms := make([]string, len(batch))
@@ -511,7 +521,7 @@ func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error)
 	titles := make([]string, len(batch))
 	held, seen := make([]int64, 0, len(batch)), make(map[int64]bool, len(batch))
 	for i, c := range batch {
-		ids[i], ords[i], norms[i] = c.conceptID, c.ord, normChunkText(c.title, c.heading, c.text, c.ord, s.normRule)
+		ids[i], ords[i], norms[i] = c.conceptID, c.ord, rule(c)
 		headings[i], texts[i], titles[i] = c.heading, c.text, c.title
 		if !seen[c.conceptID] {
 			seen[c.conceptID] = true
@@ -523,7 +533,7 @@ func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error)
 		if err := holdConcepts(ctx, tx, held); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, setTextNormSQL, ids, ords, norms, headings, texts, int16(s.normRule), titles)
+		res, err := tx.ExecContext(ctx, statement, ids, ords, norms, headings, texts, int16(s.normRule), titles)
 		if err != nil {
 			return mapErr(err)
 		}
@@ -531,7 +541,7 @@ func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error)
 		return mapErr(err)
 	})
 	if err != nil {
-		return 0, fmt.Errorf("fill normalised words: %w", err)
+		return 0, fmt.Errorf("fill %s: %w", op, err)
 	}
 	return int(set), nil
 }

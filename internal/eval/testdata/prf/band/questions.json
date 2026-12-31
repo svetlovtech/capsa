@@ -1,0 +1,4 @@
+[
+  {"id": "prf-1", "question": "what lamp lights north pier after dark", "category": "exact",
+   "gold": ["prf-band/quay-lantern.md"]}
+]
