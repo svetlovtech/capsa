@@ -79,8 +79,14 @@ func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Sto
 	}
 	// A Config built by hand may carry a unit in any case: the build is given the server's spelling.
 	buildMem, _ := indexBuildMem(c.IndexBuildMem)
+	// BM25's pair is named where the configuration read it: a Config built by hand carries neither — both zero, which no
+	// configuration takes — and the word indexes then stand as they are.
+	var k1, b *float64
+	if c.FTSK1 != 0 || c.FTSB != 0 {
+		k1, b = &c.FTSK1, &c.FTSB
+	}
 	st, facts, err := openStore(ctx, db, c.VectorWidth(), postgres.Options{IndexBuildMem: buildMem, VectorHalf: c.VectorHalf,
-		WordK1: &c.FTSK1, WordB: &c.FTSB})
+		WordK1: k1, WordB: b})
 	if err != nil {
 		_ = db.Close()
 		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", named, doorWord(err))

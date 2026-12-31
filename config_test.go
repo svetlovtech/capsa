@@ -200,7 +200,7 @@ func TestBM25ParametersConfig(t *testing.T) {
 		k1, b  string
 		wantK1 float64
 		wantB  float64
-	}{{"0", "0", 0, 0}, {"2", "1", 2, 1}, {"", "0.6", 1.2, 0.6}, {"1.5", ".5", 1.5, 0.5}, {"1e0", "7.5e-1", 1, 0.75}} {
+	}{{"0.1", "0", 0.1, 0}, {"2", "1", 2, 1}, {"", "0.6", 1.2, 0.6}, {"1.5", ".5", 1.5, 0.5}, {"1e0", "7.5e-1", 1, 0.75}} {
 		t.Setenv("CAPSA_FTS_K1", tc.k1)
 		t.Setenv("CAPSA_FTS_B", tc.b)
 		cfg, err = LoadConfig("")
@@ -219,10 +219,11 @@ func TestBM25ParametersConfig(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{map[string]string{"CAPSA_FTS_K1": "2.5"}, `CAPSA_FTS_K1 must be a number between 0 and 2, got "2.5"`},
-		{map[string]string{"CAPSA_FTS_K1": "-0.1"}, `CAPSA_FTS_K1 must be a number between 0 and 2, got "-0.1"`},
-		{map[string]string{"CAPSA_FTS_K1": "NaN"}, `CAPSA_FTS_K1 must be a number between 0 and 2, got "NaN"`},
-		{map[string]string{"CAPSA_FTS_K1": "high"}, `CAPSA_FTS_K1 must be a number between 0 and 2, got "high"`},
+		{map[string]string{"CAPSA_FTS_K1": "2.5"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "2.5"`},
+		{map[string]string{"CAPSA_FTS_K1": "-0.1"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "-0.1"`},
+		{map[string]string{"CAPSA_FTS_K1": "0"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "0"`}, // the engine refuses it
+		{map[string]string{"CAPSA_FTS_K1": "NaN"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "NaN"`},
+		{map[string]string{"CAPSA_FTS_K1": "high"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "high"`},
 		{map[string]string{"CAPSA_FTS_B": "1.5"}, `CAPSA_FTS_B must be a number between 0 and 1, got "1.5"`},
 		{map[string]string{"CAPSA_FTS_B": "Inf"}, `CAPSA_FTS_B must be a number between 0 and 1, got "Inf"`},
 	} {

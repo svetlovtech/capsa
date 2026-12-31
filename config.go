@@ -223,8 +223,9 @@ type Config struct {
 	// own. Off is the word search over a chunk's text as it was written.
 	FTSNorm bool
 	// FTSK1 and FTSB are BM25's two parameters for the word search (CAPSA_FTS_K1, CAPSA_FTS_B): k1, how fast a term's
-	// count in a chunk stops mattering — the engine's own 1.2 by default, 0 to 2 — and b, how much a chunk's length
-	// counts — 0.75 by default, 0 to 1. They are the two word indexes' own, written when an index is built: a change
+	// count in a chunk stops mattering — the engine's own 1.2 by default, 0.1 to 2 (the engine takes no k1 under 0.1) —
+	// and b, how much a chunk's length counts — 0.75 by default, 0 to 1. A Config built by hand carries neither: both
+	// zero, which no configuration takes, and the word indexes then stand as they are. They are the two word indexes' own, written when an index is built: a change
 	// builds the indexes again where the store is opened next, and `capsa index` does it without waiting for a server.
 	FTSK1 float64
 	FTSB  float64
@@ -734,6 +735,9 @@ func indexBuildMem(v string) (value string, ok bool) {
 const (
 	FTSK1Default = 1.2
 	FTSBDefault  = 0.75
+	// FTSK1Least is the least k1 the engine builds an index at: it refuses 0 by SQLSTATE 22023 (measured on the
+	// image of the day).
+	FTSK1Least = 0.1
 )
 
 // bm25Parameter reads one of BM25's two parameters: a number from low to high, both bounds included — the engine's
@@ -763,7 +767,7 @@ func (c *Config) readSearch() error {
 		c.FTSNorm = b
 	}
 	var err error
-	if c.FTSK1, err = bm25Parameter("CAPSA_FTS_K1", 0, FTSK1Default, 2); err != nil {
+	if c.FTSK1, err = bm25Parameter("CAPSA_FTS_K1", FTSK1Least, FTSK1Default, 2); err != nil {
 		return err
 	}
 	if c.FTSB, err = bm25Parameter("CAPSA_FTS_B", 0, FTSBDefault, 1); err != nil {
