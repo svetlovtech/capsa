@@ -277,7 +277,7 @@ var getKeys = slices.Concat(conceptKeys, []string{"documents", "dropped", "dropp
 // document keeps.
 func (o getOutput) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value
 	if o.Unchanged {
-		return json.Marshal(unchangedMarker{Bundle: o.Bundle, Path: o.Path, Version: o.Version, Unchanged: true, ReadAt: *o.ReadAt, ContentBytes: o.ContentBytes})
+		return json.Marshal(unchangedMarker{Bundle: o.Bundle, Path: o.Path, Version: o.Version, Unchanged: true, ReadAt: *o.ReadAt, ContentBytes: o.ContentBytes}) //nolint:wrapcheck // the marshaller's own error of a value the answer holds
 	}
 	return project(getBody{conceptBody: conceptBody(o.conceptOutput), Documents: o.Documents, Dropped: o.Dropped, DroppedPaths: o.DroppedPaths,
 		NextItems: o.NextItems, NextCursor: o.NextCursor, HasMore: o.HasMore}, getKeys, o.kept())

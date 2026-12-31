@@ -116,8 +116,9 @@ func (s *Server) unchangedAnswer(tok *store.Token, in *getInput, d *readDoc) (ge
 	if !ok {
 		return getOutput{}, false
 	}
-	return getOutput{conceptOutput: conceptOutput{Bundle: d.view.Bundle, Path: d.view.Path, Version: d.view.Version, Unchanged: true, ReadAt: &at,
-		ContentBytes: len(d.view.Content)}}, true
+	marker := conceptOutput{Bundle: d.view.Bundle, Path: d.view.Path, Version: d.view.Version, Unchanged: true, ReadAt: &at,
+		ContentBytes: len(d.view.Content)}
+	return getOutput{conceptOutput: marker}, true
 }
 
 // rememberRead marks the whole file the call read, once its opening is counted.
