@@ -33,6 +33,7 @@ func (s *Store) EnsureDualWords(ctx context.Context) error {
 	for _, statement := range []string{
 		`ALTER TABLE chunks ADD COLUMN IF NOT EXISTS text_dual text COLLATE "C"`,
 		`ALTER TABLE chunks ADD COLUMN IF NOT EXISTS dual_rule smallint`,
+		`ALTER TABLE chunks ADD COLUMN IF NOT EXISTS dual_of text`,
 	} {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("the dual words' columns: %w", mapErr(err))
@@ -47,22 +48,32 @@ func (s *Store) EnsureDualWords(ctx context.Context) error {
 	return nil
 }
 
-// chunksWithoutDualSQL is the chunks of a page's concepts that the fill makes: no dual words, or words made by an
-// older rule than the store's — the read of the normalised words' fill (chunksWithoutNormSQL), apart by the column.
+// dualInputsSQL is the hash of a chunk's inputs to the dual rule: its concept's title, its heading, its text and its
+// place — the first chunk alone takes the title before the rest (setDualWords). A write keeps a reused chunk's dual
+// words as they were at the fill (nothing of a write touches the column): the hash, kept beside them at the fill
+// (dual_of), says when the inputs it reads have changed — a title re-imported, a chunk moved to or from the first
+// place — and the fill makes the chunk's words again, though its rule is current.
+const dualInputsSQL = `md5(COALESCE(c.data->>'title', '') || E'\n' || COALESCE(k.data->>'heading', '') || E'\n' || k.text || E'\n' || k.ord::text)`
+
+// chunksWithoutDualSQL is the chunks of a page's concepts that the fill makes: no dual words, words made by an older
+// rule than the store's, or words made of other inputs than the chunk's — the read of the normalised words' fill
+// (chunksWithoutNormSQL), apart by the column.
 const chunksWithoutDualSQL = `SELECT k.concept_id, k.ord, COALESCE(c.data->>'title', ''), COALESCE(k.data->>'heading', ''), k.text
 	FROM chunks k JOIN concepts c ON c.id = k.concept_id
-	WHERE c.id = ANY($1::bigint[]) AND c.deleted_at IS NULL AND (k.dual_rule IS NULL OR k.dual_rule < $2)
+	WHERE c.id = ANY($1::bigint[]) AND c.deleted_at IS NULL AND (k.dual_rule IS NULL OR k.dual_rule < $2 OR k.dual_of IS DISTINCT FROM ` + dualInputsSQL + `)
 	ORDER BY c.key, k.ord`
 
 // setDualWordsSQL is one statement of the fill of the dual words, under the proof of the row it read
-// (setTextNormSQL): a chunk rewritten between the read and this statement is left waiting.
-const setDualWordsSQL = `UPDATE chunks k SET text_dual = v.norm, dual_rule = $6
+// (setTextNormSQL): a chunk rewritten between the read and this statement is left waiting. The hash of the inputs
+// is kept beside the words, as the read computed it of the row it proved.
+const setDualWordsSQL = `UPDATE chunks k SET text_dual = v.norm, dual_rule = $6, dual_of = ` + dualInputsSQL + `
 	FROM concepts c, unnest($1::bigint[], $2::int[], $3::text[], $4::text[], $5::text[], $7::text[]) AS v(concept_id, ord, norm, heading, text, title)
 	WHERE c.id = k.concept_id AND COALESCE(c.data->>'title', '') = v.title AND k.concept_id = v.concept_id AND k.ord = v.ord
-		AND COALESCE(k.data->>'heading', '') = v.heading AND k.text = v.text AND (k.dual_rule IS NULL OR k.dual_rule < $6)`
+		AND COALESCE(k.data->>'heading', '') = v.heading AND k.text = v.text AND (k.dual_rule IS NULL OR k.dual_rule < $6 OR k.dual_of IS DISTINCT FROM ` + dualInputsSQL + `)`
 
-// FillDualWords makes the dual words of every chunk of the live concepts that has none or an older rule's, page by
-// page as the normalised words' fill does, and answers how many it set. EnsureDualWords stands before it.
+// FillDualWords makes the dual words of every chunk of the live concepts that has none, an older rule's or other
+// inputs' — a title re-imported, a chunk moved to or from the first place —, page by page as the normalised words'
+// fill does, and answers how many it set. EnsureDualWords stands before it.
 func (s *Store) FillDualWords(ctx context.Context) (int, error) {
 	if !s.norm {
 		return 0, errors.New(errDualOff)

@@ -110,6 +110,46 @@ func TestTheGrownQueryAsksTheTermsAsTheIndexMadeThem(t *testing.T) {
 	require.Empty(t, hits, "no term asks nothing")
 }
 
+// A chunk reused by a write keeps the dual words the fill made, and the fill makes them again when the inputs it
+// reads have changed — a title re-imported, a chunk moved to or from the first place — though its rule is current:
+// the hash of the inputs is kept beside the words. An unchanged fill writes nothing.
+func TestTheDualWordsAreMadeAgainWhenTheTitleChanges(t *testing.T) {
+	s, _ := wordsStore(t)
+	ctx := t.Context()
+	s.SetNormalisedWords(true)
+	require.NoError(t, s.EnsureDualWords(ctx))
+	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	write := func(title string) {
+		t.Helper()
+		c := &store.Concept{BundleID: b.ID, Path: "notes/one", Type: "Note", Status: "stable", Title: title, Content: "notes/one " + title, ContentHash: "notes/one " + title}
+		chunks := []store.ChunkInput{{Ord: 0, Heading: "Storage", Text: "Rows are kept here"}}
+		_, err := s.UpsertConceptIn(ctx, c, b, "cli", store.WriteOptions{Imported: true, Chunks: chunks})
+		require.NoError(t, err)
+	}
+	write("Harbor")
+	n, err := s.FillDualWords(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	hits, err := s.SearchFTSDual(ctx, "harbor", &store.Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1, "the title's word is among the first chunk's dual words")
+
+	write("Lighthouse") // the same chunk under another title: the concept's title alone changed
+	n, err = s.FillDualWords(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "the chunk is made again: its inputs changed, though its rule is current")
+	n, err = s.FillDualWords(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n, "an unchanged fill writes nothing")
+	hits, err = s.SearchFTSDual(ctx, "lighthouse", &store.Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1, "the new title is found")
+	hits, err = s.SearchFTSDual(ctx, "harbor", &store.Filter{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, hits, "and the old one no more")
+}
+
 // The dual index is brought to the pair the options name, as the word search's own is at a start: one made by a store
 // at a pair is kept by a store at the same pair, built again by a store at another — it is another index, and its
 // definition names the new pair — and a store opened without a pair leaves it where it stands.
