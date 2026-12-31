@@ -36,9 +36,9 @@ func TestTheToolsTableIsOneRowATool(t *testing.T) {
 		}
 		require.True(t, seen[tool.Name], "%s has a row", tool.Name)
 	}
-	// Seventeen gated tools of the built-ins: fourteen of memory, one of literal, two of lint — the tasks'
+	// Eighteen gated tools of the built-ins: fifteen of memory, one of literal, two of lint — the tasks'
 	// five are the Tasks plugin's rows.
-	require.Len(t, lines, 17)
+	require.Len(t, lines, 18)
 }
 
 // pluginTools are the tools of every registered plugin that gives a group, in the order of the table.

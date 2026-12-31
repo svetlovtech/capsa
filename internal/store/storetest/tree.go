@@ -1,7 +1,10 @@
 package storetest
 
 import (
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -178,6 +181,103 @@ func prefixesOf(rows []store.TreeRow) []string {
 	out := make([]string, len(rows))
 	for i := range rows {
 		out[i] = rows[i].Prefix
+	}
+	return out
+}
+
+// Map is the suite of a bundle's map: the root, then the folders by depth and in path order down to the depth
+// asked, each with the documents under it at any depth, their types and the day of the newest write among them;
+// a document as the default listing counts it, so a Task, a deprecated concept and one in the trash are nowhere;
+// and the rows of another bundle never in the answer.
+func Map(t *testing.T, newStore factory) {
+	t.Helper()
+
+	t.Run("the root, then its folders by depth and in path order, with their documents, types and last writes", func(t *testing.T) {
+		r := newStore(t)
+		seedTree(t, r)
+		root := []store.MapRow{
+			{Folder: "/", Depth: 0, Concepts: 6, Types: []string{okf.AssetType, typeNote}},
+			{Folder: "Zed/", Depth: 1, Concepts: 1, Types: []string{typeNote}},
+			{Folder: "notes/", Depth: 1, Concepts: 3, Types: []string{typeNote}},
+			{Folder: "shots/", Depth: 1, Concepts: 1, Types: []string{okf.AssetType}},
+		}
+		deep := []store.MapRow{{Folder: "notes/deploy/", Depth: 2, Concepts: 2, Types: []string{typeNote}}}
+		deeper := []store.MapRow{{Folder: "notes/deploy/y/", Depth: 3, Concepts: 1, Types: []string{typeNote}}}
+		for _, tc := range []struct {
+			depth int
+			want  []store.MapRow
+		}{
+			{1, root},
+			{2, slices.Concat(root, deep)},
+			{3, slices.Concat(root, deep, deeper)},
+			{store.TreeMaxDepth, slices.Concat(root, deep, deeper)},
+			{99, slices.Concat(root, deep, deeper)}, // a depth over the most is the most
+			{0, root},                               // a depth under one is one
+			{-2, root},
+		} {
+			got, err := r.BundleMap(t.Context(), "kb", tc.depth)
+			require.NoError(t, err, "depth %d", tc.depth)
+			for i := range tc.want {
+				tc.want[i].LastWrite = lastWriteOf(t, r, tc.want[i].Folder)
+			}
+			assert.Equal(t, tc.want, got.Rows, "depth %d: a folder's documents those under it at any depth, its types each once", tc.depth)
+			assert.False(t, got.Truncated, "depth %d", tc.depth)
+		}
+	})
+
+	t.Run("an unknown bundle, and no bundle, answer no row; another bundle's rows are never in the answer", func(t *testing.T) {
+		r := newStore(t)
+		seedTree(t, r)
+		for slug, want := range map[string][]string{
+			"kb":  {"/", "Zed/", "notes/", "shots/", "notes/deploy/"},
+			"kb2": {"/", "notes/"},
+			"zz":  {"/", "notes/"},
+		} {
+			got, err := r.BundleMap(t.Context(), slug, 2)
+			require.NoError(t, err, slug)
+			assert.Equal(t, want, foldersOf(got.Rows), slug)
+		}
+		for _, slug := range []string{"nope", ""} {
+			got, err := r.BundleMap(t.Context(), slug, 2)
+			require.NoError(t, err, slug)
+			assert.Empty(t, got.Rows, "bundle %q", slug)
+		}
+	})
+
+	t.Run("a type whose name carries a comma is one type, as it was written", func(t *testing.T) {
+		r := newStore(t)
+		kb := seedBundle(t, r, "kb")
+		seedFull(t, r, kb, &conceptSpec{path: "notes/a", typ: "Research,Note", content: "a"})
+		seedFull(t, r, kb, &conceptSpec{path: "notes/b", typ: typeNote, content: "b"})
+		got, err := r.BundleMap(t.Context(), "kb", 1)
+		require.NoError(t, err)
+		require.Len(t, got.Rows, 2)
+		assert.Equal(t, []string{typeNote, "Research,Note"}, got.Rows[0].Types, "the root's")
+		assert.Equal(t, []string{typeNote, "Research,Note"}, got.Rows[1].Types, "the folder's: the name is not split at its comma")
+	})
+}
+
+// lastWriteOf is the day of the newest write among the bundle's current concepts under the folder, as the
+// listing stamps it: a day in UTC, as the map names it.
+func lastWriteOf(t *testing.T, r store.Store, folder string) string {
+	t.Helper()
+	rows, err := r.ListConcepts(t.Context(), "kb", strings.Trim(folder, "/"), false)
+	require.NoError(t, err, folder)
+	require.NotEmpty(t, rows, folder)
+	var newest time.Time
+	for i := range rows {
+		if rows[i].UpdatedAt.After(newest) {
+			newest = rows[i].UpdatedAt
+		}
+	}
+	return newest.UTC().Format(time.DateOnly)
+}
+
+// foldersOf is the folders of a map's rows, in their order.
+func foldersOf(rows []store.MapRow) []string {
+	out := make([]string, len(rows))
+	for i := range rows {
+		out[i] = rows[i].Folder
 	}
 	return out
 }

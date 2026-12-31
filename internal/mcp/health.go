@@ -34,8 +34,9 @@ const defaultReviewPage = 50
 var healthTool = &gomcp.Tool{
 	Name:  "memory_health",
 	Title: "The memory's health",
-	Description: "Before a cleanup, show a bundle's hygiene: islands, giants, dangling targets, stale, the unknown keys, rows by folder, type, writer; " +
-		"with review, what to look at first; with no bundle, figures a bundle this token may read and the bytes its tools answered. " +
+	Description: "Before a cleanup, show a bundle's hygiene: islands, giants, dangling targets, stale; " +
+		"detail adds unknown keys and rows by folder, type, writer; review ranks what to look at first; " +
+		"no bundle, a line a bundle it may read and its tools' answered bytes. " +
 		"No finding a line (okf_lint); changes nothing.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(healthSchema),
@@ -46,6 +47,9 @@ type healthInput struct {
 	// Review names one reason of a review, or all: the answer then carries
 	// the review's page beside the hygiene.
 	Review string `json:"review"`
+	// Detail asks the five heavy parts of a bundle's summary beside its counts: most_wanted, keys, by_folder,
+	// by_type and by_writer. Without it they are left out of the answer.
+	Detail bool   `json:"detail"`
 	Cursor string `json:"cursor"`
 	Limit  int    `json:"limit"`
 }
@@ -58,8 +62,9 @@ type healthOutput struct {
 	// summary's rows — for every bundle the token may read.
 	Bundles []healthLine `json:"bundles,omitempty"`
 	// Hygiene is the summary of the bundle named: the service's, as the
-	// console's Hygiene page reads it.
-	Hygiene *service.Hygiene `json:"hygiene,omitempty"`
+	// console's Hygiene page reads it — its counts alone unless detail was
+	// asked.
+	Hygiene *hygieneView `json:"hygiene,omitempty"`
 	// Review is the page of the bundle's review: the concepts that carry a
 	// finding of one of its reasons, the rare and the grave first.
 	Review *reviewPage `json:"review,omitempty"`
@@ -172,7 +177,7 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 		if err != nil {
 			return fail("memory_health", err), out, nil
 		}
-		out.Hygiene = h
+		out.Hygiene = hygieneViewOf(h, in.Detail)
 		out.fitSummary(s)
 		return nil, out, nil
 	}
@@ -184,7 +189,7 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 	if err != nil {
 		return fail("memory_health", err), out, nil
 	}
-	out.Hygiene = h
+	out.Hygiene = hygieneViewOf(h, in.Detail)
 	window := reviewWindowOf(&in, rev, at)
 	out.Review = reviewPageOf(rev, window.rows, window.more, &in)
 	out.fitSummary(s)
@@ -311,6 +316,51 @@ func healthLineOf(h *service.Hygiene) healthLine {
 	}
 }
 
+// hygieneHeavy are the five heavy parts of a bundle's summary, as its JSON names them: nobody asked for them
+// in the period measured (2026-12-30), and an answer carried them to every caller.
+var hygieneHeavy = []string{"most_wanted", "keys", "by_folder", "by_type", "by_writer"}
+
+// hygieneView is the summary of the bundle named as the tool writes it: the counts always, the five heavy
+// parts when detail was asked. The summary's own type writes an empty part as null or an empty list, which a
+// reader takes for "none": the slim answer leaves them out, and the schema's properties say they can come.
+type hygieneView struct {
+	*service.Hygiene
+	detail bool
+}
+
+// hygieneViewOf is the summary as the call asked it: whole with detail, its counts alone without.
+func hygieneViewOf(h *service.Hygiene, detail bool) *hygieneView {
+	return &hygieneView{Hygiene: h, detail: detail}
+}
+
+// MarshalJSON is the summary whole with detail; without it, the counts alone, their keys in alphabetical
+// order — the five are cut out of the written summary, not reshaped by hand.
+func (v hygieneView) MarshalJSON() ([]byte, error) {
+	whole, err := json.Marshal(v.Hygiene)
+	if v.detail || err != nil {
+		if err != nil {
+			return nil, fmt.Errorf("the hygiene summary: %w", err)
+		}
+		return whole, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("the hygiene summary: %w", err)
+	}
+	parts := map[string]json.RawMessage{}
+	if err := json.Unmarshal(whole, &parts); err != nil {
+		return nil, fmt.Errorf("the hygiene summary: %w", err)
+	}
+	for _, heavy := range hygieneHeavy {
+		delete(parts, heavy)
+	}
+	b, err := json.Marshal(parts)
+	if err != nil {
+		return nil, fmt.Errorf("the hygiene summary: %w", err)
+	}
+	return b, nil
+}
+
 // fitSummary cuts the summary's rows to the byte budget. The figures stay;
 // what goes first is the end of the summary — the rows by writer, then by
 // type, by folder, the unknown keys and the missing targets — each table to
@@ -319,12 +369,19 @@ func healthLineOf(h *service.Hygiene) healthLine {
 // (`truncated`, `rest_in`), and both are measured with the rows that stay: the
 // answer is never left over the budget by its own way of saying a row went.
 // A review's page beside the summary is kept whole here: it is the page's own
-// to lose candidates (fitReview).
+// to lose candidates (fitReview). Without detail the five tables are out of
+// the answer already: a row of theirs cut shrinks nothing, so the summary
+// stands as it is — and `truncated` with the console's `rest_in` is not set,
+// since no row the answer shows went; a review's page over the budget is
+// fitted by fitReview, whose cursor says where the rest is.
 func (o *healthOutput) fitSummary(s *Server) {
+	if !o.Hygiene.detail {
+		return
+	}
 	h := o.Hygiene.HygieneSummary
 	asIs := func() any {
 		c := *o
-		c.Hygiene = &service.Hygiene{HygieneSummary: h}
+		c.Hygiene = &hygieneView{Hygiene: &service.Hygiene{HygieneSummary: h}, detail: o.Hygiene.detail}
 		return &c
 	}
 	if s.fits(asIs()) {

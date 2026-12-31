@@ -62,6 +62,7 @@ func (s *Server) toolLines() []toolLine {
 		gated(toolLine{tool: fileTool, group: groupMemory, scope: scRead}, s.file),
 		gated(toolLine{tool: linksTool, group: groupMemory, core: true, scope: scRead}, s.links),
 		gated(toolLine{tool: listTool, group: groupMemory, scope: scRead}, s.list),
+		gated(toolLine{tool: mapTool, group: groupMemory, scope: scRead}, s.mapBundle),
 		gated(toolLine{tool: changesTool, group: groupMemory, scope: scRead}, s.changes),
 		gated(toolLine{tool: editTool, group: groupMemory, core: true, scope: scWrite}, s.edit),
 		gated(toolLine{tool: putTool, group: groupMemory, core: true, scope: scWrite}, s.put),

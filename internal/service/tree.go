@@ -90,3 +90,27 @@ func validFolder(p string) error {
 	}
 	return nil
 }
+
+// BundleMap is the map of the bundle slug as a screen shows its layout: the root and the folders under it,
+// down to store.MapDepth, each with the count of the documents under it, their types and the day of the last
+// write among them — identifiers, counts and dates alone, never a content. The depth is the store's own, so
+// nothing is asked and nothing is refused but the bundle. The token's restriction holds as on every read: a
+// bundle the token may not read answers as an unknown one. The read is the store's one statement.
+func (s *Service) BundleMap(ctx context.Context, tok *store.Token, slug string) (*store.Map, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	m, err := repo.BundleMap(ctx, b.Slug, store.MapDepth)
+	if err != nil {
+		return nil, fmt.Errorf("the map of %s: %w", slug, err)
+	}
+	return m, nil
+}
