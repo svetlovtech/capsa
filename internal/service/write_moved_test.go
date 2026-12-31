@@ -93,7 +93,9 @@ func (s *conflictedThenMoved) UpsertConceptsIn(ctx context.Context, _ []store.Co
 }
 
 // A list sent again into the base's database starts with every attempt of its own: three version conflicts met in
-// the home leave the destination its whole budget, and the list is written there.
+// the home leave the destination its whole budget, and the list is written there. The item is a write over a concept
+// it met, which is what the retry is for; a creation's conflict is its answer
+// (TestACreateNeverWritesOverAPathMadeMeanwhile).
 func TestAListSentAgainIntoTheBasesDatabaseKeepsItsEveryAttempt(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	teststore.StandTemplate(t, db, dsn)
@@ -101,6 +103,8 @@ func TestAListSentAgainIntoTheBasesDatabaseKeepsItsEveryAttempt(t *testing.T) {
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	b, err := older.CreateBundle(t.Context(), "agent", "older", "", "")
+	require.NoError(t, err)
+	_, _, err = older.PutConcept(t.Context(), writer, "older", "notes/after", noteOf("older", "before"))
 	require.NoError(t, err)
 	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 
@@ -111,6 +115,7 @@ func TestAListSentAgainIntoTheBasesDatabaseKeepsItsEveryAttempt(t *testing.T) {
 	views, err := svc.PutConcepts(t.Context(), writer, "older", []ConceptWrite{{Path: "notes/after", Content: noteOf("older", "after")}})
 	require.NoError(t, err)
 	assert.Len(t, views, 1)
+	assert.Equal(t, 2, views[0].Version, "written over the version it met there")
 	assert.Equal(t, writeAttempts, asMoved.calls, "the home's attempts are spent, and the move answers the last of them")
 	repo, err := svc.storeOfSlug(t.Context(), "older")
 	require.NoError(t, err)
