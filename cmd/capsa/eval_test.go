@@ -1110,3 +1110,11 @@ func TestEvalRunUnderTheArmOfTheAcronyms(t *testing.T) {
 		"the known acronym grows its question; the unknown one is answered as it came")
 	assert.Equal(t, 100.0, r5(grown), "the long form's words join the query: the gold document is retrieved")
 }
+
+// Two databases' tables are made one a form at a time: a first form both know is kept once, and a second form one of
+// them alone knows is kept — never dropped with the list it came in.
+func TestLongFormsOfTwoStoresAreMergedAFormAtATime(t *testing.T) {
+	one := map[string][]string{"mcp": {"Model Context Protocol"}}
+	mergeLongForms(one, map[string][]string{"mcp": {"Model Context Protocol", "Multi Chip Package"}, "who": {"World Health Organization"}})
+	assert.Equal(t, map[string][]string{"mcp": {"Model Context Protocol", "Multi Chip Package"}, "who": {"World Health Organization"}}, one)
+}

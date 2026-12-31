@@ -492,6 +492,13 @@ func newIndexCmd(c *cli) *cobra.Command {
 			// The table of the acronyms is made first: a bundle imported before it has none, and the pass asks no provider.
 			acronyms, err := svc.AcronymsPass(cmd.Context())
 			if err != nil {
+				// The pass's writes stand as far as it went, and the document says how many pairs it made — printed
+				// before the error, as on every failure of the command; the embedding is not begun.
+				printJSON(struct {
+					service.IndexResult
+					Acronyms int  `json:"acronyms,omitempty"`
+					Analyzed bool `json:"analyzed"`
+				}{Acronyms: acronyms})
 				return fmt.Errorf("make the table of the acronyms: %w", err)
 			}
 			step, err := embedPending(cmd.Context(), svc, true)

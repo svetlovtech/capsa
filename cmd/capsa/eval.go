@@ -707,17 +707,25 @@ func (c *cli) longFormsResolver(fused []eval.Fusion, svc *service.Service) eval.
 			if err != nil {
 				return fmt.Errorf("the acronyms: %w", err)
 			}
-			for a, l := range forms {
-				if !slices.Contains(one[a], l[0]) {
-					one[a] = append(one[a], l...)
-				}
-			}
+			mergeLongForms(one, forms)
 			return nil
 		})
 		if err != nil {
 			return nil, fmt.Errorf("the databases of the search: %w", err)
 		}
 		return one, nil
+	}
+}
+
+// mergeLongForms grows one table of the long forms by another's, a form at a time and once each: two databases
+// may know one acronym by a first form both and by a second form one of them alone, and the second is kept.
+func mergeLongForms(one, forms map[string][]string) {
+	for a, l := range forms {
+		for _, f := range l {
+			if !slices.Contains(one[a], f) {
+				one[a] = append(one[a], f)
+			}
+		}
 	}
 }
 
