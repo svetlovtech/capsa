@@ -178,7 +178,7 @@ type Group struct {
 }
 
 // GroupOf is one search's answer as a group carries it: the query beside what the answer holds.
-func GroupOf(query string, o Output) Group {
+func GroupOf(query string, o *Output) Group {
 	return Group{Query: query, Mode: o.Mode, Hits: o.Hits, LowConfidence: o.LowConfidence, Fallback: o.Fallback, Similar: o.Similar,
 		Reranker: o.Reranker, Truncated: o.Truncated, HitsDropped: o.HitsDropped, Filtered: o.Filtered, QueryRunes: o.QueryRunes, Facets: o.Facets}
 }

@@ -125,7 +125,8 @@ func (s *Server) searchGroups(ctx context.Context, tok *store.Token, in *searchI
 		if err != nil {
 			return fail("memory_search", err)
 		}
-		out.Groups = append(out.Groups, searchshape.GroupOf(text, shapedSearch(r, in.Fields, in.Bundle)))
+		one := shapedSearch(r, in.Fields, in.Bundle)
+		out.Groups = append(out.Groups, searchshape.GroupOf(text, &one))
 	}
 	s.fitGroups(out)
 	return nil

@@ -42,8 +42,8 @@ func TestSearchAnswersSeveralQueriesInOneCall(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
 	f.put(t, opsBundle, "notes/registry", "---\ntype: Note\ntitle: registry\n---\n# Реестр порта\n\nРеестр порта и его карты.\n")
-	f.put(t, opsBundle, "notes/deploy", "---\ntype: Note\ntitle: deploy\n---\n# Деплой\n\nДеплой идёт через ansible.\n")
-	f.put(t, "beta", "deploy", "---\ntype: Note\ntitle: beta\n---\n# Деплой\n\nДеплой беты.\n")
+	f.put(t, opsBundle, "notes/deploy", "---\ntype: Note\ntitle: deploy\n---\n# Деплой\n\nДеплой идёт через ansible.\n") //nolint:dupword // the word stands in the heading and in the body: the fixture's text
+	f.put(t, "beta", "deploy", "---\ntype: Note\ntitle: beta\n---\n# Деплой\n\nДеплой беты.\n")                          //nolint:dupword // the word stands in the heading and in the body: the fixture's text
 
 	got := e.must(toolMemorySearch, `{"queries":["деплой","реестр","реестр"],"bundle":"ops","mode":"word"}`)
 	groups, ok := got["groups"].([]any)
