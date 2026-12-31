@@ -118,24 +118,24 @@ of its own — 5 bytes more in every set that lists the tool, within every ceili
 `memory_search` answered facets and took several queries in one call: `facets` and `groups` in its output
 schema, `queries` and `facets` in its input and its anyOf of the two, 2 558 bytes more on the tool's entry
 in every set and profile — and every set lists the tool:
-Then, over that tree, `feat(mcp): task_list takes fields and answers the board's counts, task_claim with context answers passages` (#1567) landed: +663 B on all/all, all/write, memory+tasks/all, memory+tasks/write; +592 B on all/read, memory+tasks/read (measured on the merged tree by the hand, between two landings).
+Then, over that tree, `feat(mcp): memory_get reads a folder as a stream: a prefix and a cursor, whole files to the byte budget` (#1577) landed: +667 B on all/all, all/read, all/write, core/all, core/read, core/write, memory+lint/all, memory+lint/read, memory+lint/write, memory+tasks/all, memory+tasks/read, memory+tasks/write, memory/all, memory/read, memory/write (measured on the merged tree by the hand, between two landings).
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 352 93 | 352 93 |
-| `all` | `write` | 22 | 582 11 | 582 11 |
-| `all` | `all` | 22 | 582 11 | 582 11 |
-| `memory` | `read` | 8 | 263 40 | 263 40 |
-| `memory` | `write` | 15 | 417 16 | 417 16 |
-| `memory` | `all` | 15 | 417 16 | 417 16 |
-| `memory+lint` | `read` | 10 | 325 10 | 325 10 |
-| `memory+lint` | `write` | 17 | 478 86 | 478 86 |
-| `memory+lint` | `all` | 17 | 478 86 | 478 86 |
-| `memory+tasks` | `read` | 9 | 291 23 | 291 23 |
-| `memory+tasks` | `write` | 20 | 520 41 | 520 41 |
-| `memory+tasks` | `all` | 20 | 520 41 | 520 41 |
-| `core` | `read` | 4 | 159 08 | 159 08 |
-| `core` | `write` | 6 | 228 18 | 228 18 |
-| `core` | `all` | 6 | 228 18 | 228 18 |
+| `all` | `read` | 11 | 353 68 | 353 68 |
+| `all` | `write` | 22 | 582 15 | 582 15 |
+| `all` | `all` | 22 | 582 15 | 582 15 |
+| `memory` | `read` | 8 | 270 07 | 270 07 |
+| `memory` | `write` | 15 | 423 83 | 423 83 |
+| `memory` | `all` | 15 | 423 83 | 423 83 |
+| `memory+lint` | `read` | 10 | 331 77 | 331 77 |
+| `memory+lint` | `write` | 17 | 485 53 | 485 53 |
+| `memory+lint` | `all` | 17 | 485 53 | 485 53 |
+| `memory+tasks` | `read` | 9 | 291 98 | 291 98 |
+| `memory+tasks` | `write` | 20 | 520 45 | 520 45 |
+| `memory+tasks` | `all` | 20 | 520 45 | 520 45 |
+| `core` | `read` | 4 | 165 75 | 165 75 |
+| `core` | `write` | 6 | 234 85 | 234 85 |
+| `core` | `all` | 6 | 234 85 | 234 85 |
 | — | `instructions` | — | 2 391 |
 | — | `instructions, eight rules` | — | 1 879 |
 | — | `instructions, seven rules` | — | 1 388 |
