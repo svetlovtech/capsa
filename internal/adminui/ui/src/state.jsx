@@ -404,40 +404,49 @@ export default function StateScreen({ release }) {
         </>
       )}
 
-      <h2>Bytes by tool</h2>
-      {/* What the agents are answered, counted: a sum of encoded bytes a tool, never a text of an answer. */}
-      {s?.answer_bytes?.length > 0 ? (
+      {/* What the agents are answered, counted: a sum of encoded bytes a tool, never a text of an answer. The
+          section stands on /status answered: a read that failed answers nothing — the failure at the top of the
+          page is its own — and «no tool answered» is said of an answer that was read alone. */}
+      {status && (
         <>
-          <p className="help">
-            The encoded bytes each tool answered over today (UTC) and over the seven days today ends. The lines are the eight whose week is the greatest.
-          </p>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">Tool</th>
-                  <th scope="col" className="num">Calls today</th>
-                  <th scope="col" className="num">Bytes today</th>
-                  <th scope="col" className="num">Calls, 7 days</th>
-                  <th scope="col" className="num">Bytes, 7 days</th>
-                </tr>
-              </thead>
-              <tbody>
-                {s.answer_bytes.map((a) => (
-                  <tr key={a.tool}>
-                    <td className="mono">{a.tool}</td>
-                    <td className="num">{count(a.day?.calls)}</td>
-                    <td className="num">{count(a.day?.bytes)}</td>
-                    <td className="num">{count(a.week?.calls)}</td>
-                    <td className="num">{count(a.week?.bytes)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <h2>Bytes by tool</h2>
+          {restricted && (
+            <p className="state">The answers&apos; bytes are the whole installation&apos;s: not answered to a token restricted to its bundles.</p>
+          )}
+          {s && s.answer_bytes?.length > 0 && (
+            <>
+              <p className="help">
+                The encoded bytes each tool answered over today (UTC) and over the seven days today ends. Every tool that answered in the week has a
+                line, the greatest week first.
+              </p>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Tool</th>
+                      <th scope="col" className="num">Calls today</th>
+                      <th scope="col" className="num">Bytes today</th>
+                      <th scope="col" className="num">Calls, 7 days</th>
+                      <th scope="col" className="num">Bytes, 7 days</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.answer_bytes.map((a) => (
+                      <tr key={a.tool}>
+                        <td className="mono">{a.tool}</td>
+                        <td className="num">{count(a.day?.calls)}</td>
+                        <td className="num">{count(a.day?.bytes)}</td>
+                        <td className="num">{count(a.week?.calls)}</td>
+                        <td className="num">{count(a.week?.bytes)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+          {s && !(s.answer_bytes?.length > 0) && <p className="state">No tool answered in the last seven days.</p>}
         </>
-      ) : (
-        <p className="state">No tool answered in the last seven days.</p>
       )}
 
       <div className="usage-head">
