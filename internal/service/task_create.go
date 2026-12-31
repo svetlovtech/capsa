@@ -56,8 +56,9 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 		return nil, err
 	}
 	// The bundle is resolved and the path was just read as free: the write is
-	// told both, and asks neither again — its own condition (MustNotExist)
-	// still refuses a path another request made meanwhile.
+	// told both, and asks neither again. Its own condition (MustNotExist)
+	// refuses a path another request made meanwhile, and that refusal is the
+	// write's answer: the write is not read again over it.
 	v, _, err := s.PutConcept(ctx, tok, slug, p, taskFile(title, in.Description, deps, in.Body, assign),
 		append([]WriteOption{auditAs(store.ActionTaskCreate, taskCreateDetail(deps, assign)), inBundle(b), justRead(nil)}, opts...)...)
 	if err != nil {
@@ -147,12 +148,15 @@ func (s *Service) bundleForNewTask(ctx context.Context, tok *store.Token, slug s
 	return b, bundlePolicy(tok, b)
 }
 
-// pathIsFree refuses the path of a concept that exists already (ErrExists) and names
-// the two ways past it: the task there is task_update's to take and change, a new
-// path the other way. Any other failure of the read is the read's.
+// pathIsFree refuses the path of a concept that stands already, live or in the trash (ErrExists), and names the
+// ways past it: the task there is task_update's to take and change, a path in the trash memory_restore's to bring
+// back first, a new path the other way. A creation is refused on a path in the trash as on a live one: the row
+// stands, and only a write's read or a listing of the trash sees it. Any other failure of the read is the read's.
 func (s *Service) pathIsFree(ctx context.Context, repo store.Concepts, b *store.Bundle, p string) error {
-	_, err := repo.GetConceptOf(ctx, b, p)
+	stored, err := repo.StoredConceptOf(ctx, b, p)
 	switch {
+	case err == nil && stored.Trashed:
+		return fmt.Errorf("%w: path %s stands in the trash — memory_restore it, or another path", ErrExists, p)
 	case err == nil:
 		return fmt.Errorf("%w: path %s — task_update it after task_claim, or another path", ErrExists, p)
 	case !errors.Is(err, store.ErrNotFound):
