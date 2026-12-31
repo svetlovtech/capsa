@@ -58,6 +58,9 @@ type Options struct {
 	// FileRoots is CAPSA_FILE_ROOTS: the absolute paths memory_attach may read a file from by its path. Empty: by URL
 	// alone.
 	FileRoots []string
+	// UnchangedWindow is how long a whole file a token read is answered by a marker on the same token's
+	// re-read of the same version (CAPSA_MCP_UNCHANGED_MIN); 0: every read answers the file.
+	UnchangedWindow time.Duration
 }
 
 // The cache hint is a minute: the catalog changes between deploys and with CAPSA_TOOLS.
@@ -137,6 +140,11 @@ type Server struct {
 	// its own; nil over HTTP, where each request carries its own.
 	fixed *store.Token
 
+	// unchanged remembers the whole files each token read (Options.UnchangedWindow); nil when the window
+	// is off. now is the clock the ledger reads; a test sets it.
+	unchanged *unchangedLedger
+	now       func() time.Time
+
 	// heartbeat is the interval a stream is granted without a suggestion, and
 	// the reader's own tick; frameDeadline bounds the writing of one frame.
 	heartbeat     time.Duration
@@ -186,7 +194,7 @@ func New(svc *service.Service, opts *Options) *Server {
 	srv := &Server{
 		svc: svc, opts: *opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[catalogKey]*gomcp.Server{},
 		heartbeat: heartbeatInterval, frameDeadline: defaultFrameDeadline, reader: feedReader{open: map[*stream]struct{}{}},
-		openFile: fetch.Open,
+		openFile: fetch.Open, unchanged: newUnchangedLedger(opts.UnchangedWindow), now: time.Now,
 	}
 	srv.reader.s = srv
 	return srv

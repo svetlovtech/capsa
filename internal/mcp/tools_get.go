@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -31,6 +32,9 @@ type getInput struct {
 	// Inspect is a look, not a use: the reads are answered as they stand, no opening is counted and
 	// the journal keeps no row of the call.
 	Inspect bool `json:"inspect"`
+	// Force asks for the file again although this token read this version inside the window: the answer
+	// is the file, never the unchanged marker.
+	Force bool `json:"force"`
 	// Outline asks for the headings in the place of the content — the file's, or of the section
 	// named. It takes neither offset nor limit.
 	Outline bool `json:"outline"`
@@ -192,6 +196,11 @@ type conceptOutput struct {
 	// OutlineTotal is how many headings the outline has, when it was cut — at maxOutlineHeadings, or
 	// by the byte budget.
 	OutlineTotal int `json:"outline_total,omitempty"`
+	// Unchanged says the file is not in the answer: this token read this version inside the window
+	// (CAPSA_MCP_UNCHANGED_MIN) and did not ask for it again with force; ReadAt is when it was read and
+	// ContentBytes what it weighs. The marker stands alone: no other key is written with it.
+	Unchanged bool       `json:"unchanged,omitzero"`
+	ReadAt    *time.Time `json:"read_at,omitzero"`
 	// keep names the keys that stay when keys projects the answer, nil for every key; thin says the thin form
 	// of frontmatter false, where truncated stands only when it is true. Neither is a key.
 	keep map[string]bool
@@ -206,7 +215,7 @@ type conceptBody conceptOutput
 // the order it writes them in.
 var conceptKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldTags, fieldStatus, "trust_tier", "stale",
 	"stale_after", "superseded_by", fieldVersion, "content", "neighbors", fieldReads, "near", "near_pending", "truncated",
-	"next_offset", "content_bytes", "section", "next_section", "latest_version", "current", "neighbors_total", "outline", "outline_total"}
+	"next_offset", "content_bytes", "section", "next_section", "latest_version", "current", "neighbors_total", "outline", "outline_total", "unchanged", "read_at"}
 
 // kept is the keys the concept is written with: every one when nothing projects it; else those keep names — and
 // in the thin form truncated only when it is true, as next_offset and content_bytes stand only when they say
@@ -267,6 +276,9 @@ var getKeys = slices.Concat(conceptKeys, []string{"documents", "dropped", "dropp
 // the type's own, not the embedded concept's: a list answers its documents and its dropped keys whatever a
 // document keeps.
 func (o getOutput) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value
+	if o.Unchanged {
+		return json.Marshal(unchangedMarker{Bundle: o.Bundle, Path: o.Path, Version: o.Version, Unchanged: true, ReadAt: *o.ReadAt, ContentBytes: o.ContentBytes}) //nolint:wrapcheck // the marshaller's own error of a value the answer holds
+	}
 	return project(getBody{conceptBody: conceptBody(o.conceptOutput), Documents: o.Documents, Dropped: o.Dropped, DroppedPaths: o.DroppedPaths,
 		NextItems: o.NextItems, NextCursor: o.NextCursor, HasMore: o.HasMore}, getKeys, o.kept())
 }
@@ -374,6 +386,9 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if in.Outline && (in.Offset > 0 || in.Limit > 0) {
 		return invalid("memory_get", "outline takes neither offset nor limit: the headings under one section are asked with section"), out, nil
 	}
+	if in.Force && (in.Path == "" || !in.wholeFile()) {
+		return invalid("memory_get", "force stands with path alone, the whole file as it stands: it takes none of section, outline, offset, limit, version, near, frontmatter, keys or inspect"), out, nil
+	}
 	if len(in.Paths) > 0 || len(in.Sections) > 0 || len(in.Items) > 0 {
 		list, res := s.getMany(ctx, tok, &in)
 		return res, list, nil
@@ -389,7 +404,11 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	// Every check is made and the call is answered: its opening is counted here and nowhere earlier,
 	// so an offset past the end and a failed near pass count nothing. An inspected call counts none:
 	// its reads are answered as they stand.
+	if marker, ok := s.unchangedAnswer(tok, &in, d); ok {
+		return nil, marker, nil
+	}
 	s.countRead(ctx, &in, d)
+	s.rememberRead(tok, &in, d)
 	out.conceptOutput = answer(s, s.opts.MaxResultBytes, d)
 	return nil, out, nil
 }

@@ -47,8 +47,22 @@ type asked struct {
 	method, name              string
 }
 
+// foreign answers a request that is not the tests' — one under another bearer: another binary's
+// client, still asking a port the host gave to a server of this test after a listener elsewhere
+// released it — with 401, and says it did: what a server of the tests keeps is what the bridge and
+// the hub sent.
+func foreign(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("Authorization") == "Bearer "+testBearer {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = fmt.Fprint(w, `{"detail":"not admitted"}`)
+	return true
+}
+
 // stand answers as the binding says — a call in JSON with its id echoed, a notification with 202 —
-// and keeps what it was asked.
+// and keeps what the bridge asked.
 type stand struct {
 	*httptest.Server
 	mu  sync.Mutex
@@ -68,6 +82,9 @@ func newStand(t *testing.T, answer func(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *stand) serve(w http.ResponseWriter, r *http.Request) {
+	if foreign(w, r) {
+		return
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, "unreadable", http.StatusBadRequest)
@@ -484,10 +501,7 @@ func (u *unread) Read([]byte) (int, error) {
 // never the token — and one that refuses the token names CAPSA_TOKEN.
 func TestBridgeProbe(t *testing.T) {
 	t.Run("not reached", func(t *testing.T) {
-		st := newStand(t, nil, 0)
-		address := st.URL
-		st.Close()
-		err := Bridge(context.Background(), &unread{t}, io.Discard, BridgeOptions{ServerURL: address, Token: testBearer})
+		err := Bridge(context.Background(), &unread{t}, io.Discard, BridgeOptions{ServerURL: "http://" + newDead(t).address, Token: testBearer})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "CAPSA_SERVER_URL", "not reached")
 		assert.NotContains(t, err.Error(), testBearer)
@@ -500,6 +514,31 @@ func TestBridgeProbe(t *testing.T) {
 			assert.NotContains(t, err.Error(), testBearer)
 		})
 	}
+}
+
+// A stand keeps what the bridge asked alone: a POST under another bearer — another binary's
+// client, on a port the host gave to the stand after a listener elsewhere released it — is refused
+// and is not kept, where the bridge's own is.
+func TestAStandRefusesWhatIsNotTheBridges(t *testing.T) {
+	st := newStand(t, nil, 0)
+	client := &http.Client{Timeout: time.Minute}
+	req, err := http.NewRequest(http.MethodPost, st.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":"x","method":"ping"}`))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer another-binary-key")
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	_ = resp.Body.Close()
+	assert.Empty(t, st.askedOf(), "not kept")
+
+	s := start(t, st)
+	s.say(modernCall)
+	s.out.await(t, 1)
+	require.NoError(t, s.end())
+	asked := st.await(t, 2)
+	require.Len(t, asked, 2, "the bridge's ping and the call alone")
+	assert.Equal(t, "ping", asked[0].method)
+	assert.Equal(t, "tools/call", asked[1].method)
 }
 
 // The end of stdin ends the bridge; a line that is not a message is dropped, and never quoted.
