@@ -55,6 +55,9 @@ type Config struct {
 	// both: Query.SkipRerank leaves the reranker out, Query.RerankOn asks for it.
 	RerankWords  bool
 	RerankVector bool
+	// RerankCacheTTL is how long the reranker's scores of a query over its candidates are answered again
+	// without a call (CAPSA_RERANK_CACHE_MIN; 0: no cache, and a Config built by hand has none).
+	RerankCacheTTL time.Duration
 	// Tools is the installation's tool groups as CAPSA_TOOLS leaves them (mcp.ParseGroups); empty: the
 	// three on by default. A token's own groups narrow its catalog and are not among them (ToolGroups).
 	Tools []string
@@ -238,7 +241,7 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	// read the console for an account — a cycle, closed here. HoldsGroup runs at a request, never at a build.
 	svc.console.groups = svc.tokens
 	svc.search = newSearch(repo, logger, cfg.MaxLimit, cfg.DefaultLimit, cfg.RerankCandidates, cfg.RerankMinScore, cfg.RerankWords, cfg.RerankVector,
-		cfg.Reranker, cfg.DatabasePerBase && cfg.OpenDatabase != nil, svc, svc, svc, svc, svc, svc, svc, svc)
+		cfg.Reranker, cfg.RerankCacheTTL, cfg.DatabasePerBase && cfg.OpenDatabase != nil, svc, svc, svc, svc, svc, svc, svc, svc)
 	if cfg.DatabasePerBase && cfg.OpenDatabase != nil {
 		svc.baseStores = newBaseStores()
 		svc.baseStores.stands = repo.HasDatabase

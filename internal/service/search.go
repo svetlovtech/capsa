@@ -295,6 +295,8 @@ type search struct {
 	// rerankBreaker is the reranker's own — the same states, pauses and probe over its one call: a dead reranker is
 	// not a dead embeddings provider, and one does not open the other.
 	rerankBreaker *breaker
+	// rerankCache keeps the scores the reranker gave a query over its candidates; nil when the cache is off.
+	rerankCache *rerankCache
 	// thresholds are the bases' lines for a word answer, by the id of the base ("" the searches of every base),
 	// read from the query log at thresholdsAt and standing wordThresholdSpan: a search inside the span reads the
 	// memory alone. thresholdsMu keeps the two. now is the clock they are read by.
@@ -318,15 +320,21 @@ type searchCounter interface {
 // newSearch makes the search over what its methods read: the settings as New normalized them, and the service
 // behind the eight interfaces of the crosses.
 func newSearch(repo store.Store, logger *slog.Logger, maxLimit, defaultLimit, rerankCandidates int, rerankMinScore float32,
-	rerankWords, rerankVector bool, reranker rerank.Provider, perBase bool, providers providerSource, bundles bundleResolver,
+	rerankWords, rerankVector bool, reranker rerank.Provider, rerankCacheTTL time.Duration, perBase bool, providers providerSource, bundles bundleResolver,
 	bases everyBaseLister, batches batchHolder, stores storeHolder, identity vectorIdentity, shown shownCounter,
 	counted searchCounter) *search {
-	return &search{repo: repo, logger: logger, maxLimit: maxLimit, defaultLimit: defaultLimit,
+	s := &search{repo: repo, logger: logger, maxLimit: maxLimit, defaultLimit: defaultLimit,
 		rerankCandidates: rerankCandidates, rerankMinScore: rerankMinScore, rerankWords: rerankWords,
 		rerankVector: rerankVector, reranker: reranker, perBase: perBase, providers: providers, bundles: bundles,
 		bases: bases, batches: batches, stores: stores, identity: identity, shown: shown, counted: counted,
 		breakers: newBreaker("embedding provider", "provider", embed.IsDown), now: time.Now,
 		rerankBreaker: newBreaker("reranker", "reranker", rerank.IsDown)}
+	// The cache keeps what a configured reranker answered: with none there is nothing to keep, whatever the span.
+	if reranker != nil && rerankCacheTTL > 0 {
+		s.rerankCache = newRerankCache(rerankCacheTTL)
+		s.rerankCache.now = s.now
+	}
+	return s
 }
 
 // Search is the search's method, reached through the service: it ranks the chunks of the allowed bundles against
