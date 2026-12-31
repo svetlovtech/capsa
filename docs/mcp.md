@@ -118,24 +118,25 @@ of its own — 5 bytes more in every set that lists the tool, within every ceili
 `memory_search` answered facets and took several queries in one call: `facets` and `groups` in its output
 schema, `queries` and `facets` in its input and its anyOf of the two, 2 558 bytes more on the tool's entry
 in every set and profile — and every set lists the tool:
-Then, over that tree, `feat(mcp): memory_get reads a folder as a stream: a prefix and a cursor, whole files to the byte budget` (#1577) landed: +667 B on all/all, all/read, all/write, core/all, core/read, core/write, memory+lint/all, memory+lint/read, memory+lint/write, memory+tasks/all, memory+tasks/read, memory+tasks/write, memory/all, memory/read, memory/write (measured on the merged tree by the hand, between two landings). Then `memory_read` — feat(mcp): memory_read answers the passage of each named document that best meets a question — joined every set but the core's, one tool more in each: +1786 B on every set and profile that lists it (all, memory, memory+lint, memory+tasks).
+Then, over that tree, `feat(mcp): memory_get reads a folder as a stream: a prefix and a cursor, whole files to the byte budget` (#1577) landed: +667 B on all/all, all/read, all/write, core/all, core/read, core/write, memory+lint/all, memory+lint/read, memory+lint/write, memory+tasks/all, memory+tasks/read, memory+tasks/write, memory/all, memory/read, memory/write (measured on the merged tree by the hand, between two landings).
+Then, over that tree, `feat(mcp): a path_prefix that matches nothing answers near_prefixes` (#1568) landed: +274 B on all/all, all/read, all/write, memory+lint/all, memory+lint/read, memory+lint/write, memory+tasks/all, memory+tasks/read, memory+tasks/write, memory/all, memory/read, memory/write; +137 B on core/all, core/read, core/write (measured on the merged tree by the hand, between two landings). Then `memory_read` — feat(mcp): memory_read answers the passage of each named document that best meets a question — joined every set but the core's, one tool more in each: +1786 B on every set and profile that lists it (all, memory, memory+lint, memory+tasks), measured on the merged tree.
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 12 | 37 154 | 37 154 |
-| `all` | `write` | 23 | 60 001 | 60 001 |
-| `all` | `all` | 23 | 60 001 | 60 001 |
-| `memory` | `read` | 9 | 28 793 | 28 793 |
-| `memory` | `write` | 16 | 44 169 | 44 169 |
-| `memory` | `all` | 16 | 44 169 | 44 169 |
-| `memory+lint` | `read` | 11 | 34 963 | 34 963 |
-| `memory+lint` | `write` | 18 | 50 339 | 50 339 |
-| `memory+lint` | `all` | 18 | 50 339 | 50 339 |
-| `memory+tasks` | `read` | 10 | 30 984 | 30 984 |
-| `memory+tasks` | `write` | 21 | 53 831 | 53 831 |
-| `memory+tasks` | `all` | 21 | 53 831 | 53 831 |
-| `core` | `read` | 4 | 16 575 | 16 575 |
-| `core` | `write` | 6 | 23 485 | 23 485 |
-| `core` | `all` | 6 | 23 485 | 23 485 |
+| `all` | `read` | 12 | 37 428 | 37 428 |
+| `all` | `write` | 23 | 60 275 | 60 275 |
+| `all` | `all` | 23 | 60 275 | 60 275 |
+| `memory` | `read` | 9 | 29 067 | 29 067 |
+| `memory` | `write` | 16 | 44 443 | 44 443 |
+| `memory` | `all` | 16 | 44 443 | 44 443 |
+| `memory+lint` | `read` | 11 | 35 237 | 35 237 |
+| `memory+lint` | `write` | 18 | 50 613 | 50 613 |
+| `memory+lint` | `all` | 18 | 50 613 | 50 613 |
+| `memory+tasks` | `read` | 10 | 31 258 | 31 258 |
+| `memory+tasks` | `write` | 21 | 54 105 | 54 105 |
+| `memory+tasks` | `all` | 21 | 54 105 | 54 105 |
+| `core` | `read` | 4 | 16 712 | 16 712 |
+| `core` | `write` | 6 | 23 622 | 23 622 |
+| `core` | `all` | 6 | 23 622 | 23 622 |
 | — | `instructions` | — | 2 391 |
 | — | `instructions, eight rules` | — | 1 879 |
 | — | `instructions, seven rules` | — | 1 388 |

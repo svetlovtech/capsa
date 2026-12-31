@@ -137,6 +137,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 		return fail("memory_search", err), out, nil
 	}
 	out = shapedSearch(r, in.Fields, in.Bundle)
+	out.NearPrefixes = s.nearPrefixes(ctx, tok, in.Bundle, in.PathPrefix, len(out.Hits) == 0)
 	// The documents are read before the budget is applied, whole to open_bytes: the budget cuts them
 	// after it has cut the passage and the snippets — a hit's own bytes go first, the best hits stay.
 	if in.Open > 0 && len(out.Hits) > 0 {
@@ -170,6 +171,9 @@ func (s *Server) searchGroups(ctx context.Context, tok *store.Token, in *searchI
 	}
 	out.Hits = []hitView{}
 	out.Groups = make([]searchshape.Group, 0, len(in.Queries))
+	// empty says no query found a path under the prefix: a hit proves the prefix, and the store would name
+	// nothing then.
+	empty := true
 	for _, text := range in.Queries {
 		q.Text = text
 		r, err := s.svc.Search(ctx, tok, q)
@@ -177,8 +181,12 @@ func (s *Server) searchGroups(ctx context.Context, tok *store.Token, in *searchI
 			return fail("memory_search", err)
 		}
 		one := shapedSearch(r, in.Fields, in.Bundle)
+		empty = empty && len(one.Hits) == 0
 		out.Groups = append(out.Groups, searchshape.GroupOf(text, &one.Output))
 	}
+	// The hint is asked as one search asks it, and stands once at the answer's top: the prefix is the call's,
+	// and every search read it.
+	out.NearPrefixes = s.nearPrefixes(ctx, tok, in.Bundle, in.PathPrefix, empty)
 	s.fitGroups(out)
 	return nil
 }
@@ -337,14 +345,19 @@ func createdRange(tool string, after, before, updatedAfter, updatedBefore *strin
 	return from, to, updFrom, updTo, nil
 }
 
-// fitSearch brings a one-query answer within the byte budget: the passage texts go first, then the
-// snippets — the two stages fitHitLists runs —, then the opened documents give way before a hit does —
-// the best hits stay —, and hits go from the end, counted in hits_dropped.
+// fitSearch brings a one-query answer within the byte budget: the hints of a wrong prefix go first, whole from
+// the end (fitNearPrefixes); then the passage texts, then the snippets — the two stages shortenHitLists runs —;
+// then the opened documents give way before a hit does — the best hits stay —, and hits go from the end,
+// counted in hits_dropped. A shortened text ends with a marker saying how many bytes were left out, so a cut
+// is never read for the end of a chunk.
 func (s *Server) fitSearch(out *searchOutput) {
 	if s.fits(out) {
 		return
 	}
 	out.Truncated = true
+	if s.fitNearPrefixes(out) {
+		return
+	}
 	hits, done := s.shortenHitLists(out.Hits, func(short []hitView) bool {
 		c := *out
 		c.Hits = short
@@ -463,14 +476,18 @@ func (s *Server) shortenHitLists(hits []hitView, fits func([]hitView) bool) ([]h
 	return hits, false
 }
 
-// fitGroups brings an answer of several queries within one byte budget: every group's hits are fitted as
-// one list, in the groups' order, so the last hits of the last groups go first and no group loses a hit
-// while one behind it keeps one. Each group's own truncated and hits_dropped say what went of it.
+// fitGroups brings an answer of several queries within one byte budget: the hints of a wrong prefix go first,
+// whole from the end (fitNearPrefixes); then every group's hits are fitted as one list, in the groups' order,
+// so the last hits of the last groups go first and no group loses a hit while one behind it keeps one. Each
+// group's own truncated and hits_dropped say what went of it.
 func (s *Server) fitGroups(out *searchOutput) {
 	if s.fits(out) {
 		return
 	}
 	out.Truncated = true
+	if s.fitNearPrefixes(out) {
+		return
+	}
 	whole := make([][]hitView, len(out.Groups))
 	flat := []hitView{}
 	for g := range out.Groups {

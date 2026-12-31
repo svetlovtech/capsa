@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The keys a hit, a slim row and a listing row share by name alone.
@@ -200,6 +201,12 @@ type Output struct {
 	// hundred of the order after the filters: where the answer lives, read before a second call narrows to it.
 	// Present when the search asked for them.
 	Facets *service.Facets `json:"facets,omitempty" jsonschema:"the candidates counted by their type and by the first folder of their path, over the first two hundred of the order after the filters; present when facets was true"`
+	// NearPrefixes is the hint of a path_prefix no path starts with: the folders of the bundle nearest to it,
+	// at most three, each with the number of concepts under it — identifiers and counts alone. Absent when the
+	// prefix was left out, when a path starts with it, and when the search named no bundle: its hits may span
+	// bundles then, and no one trie is theirs. The prefix is the call's, so in an answer of several queries the
+	// hint stands once, here, and in no group.
+	NearPrefixes []store.NearPrefix `json:"near_prefixes,omitempty"`
 	// Groups is the answer of several queries in one call, one a query, in their order. Then Hits is empty and each
 	// group carries what one search's answer carries. Present when the call gave queries.
 	Groups []Group `json:"groups,omitempty" jsonschema:"the answer of several queries, one a query, in their order; present when the call gave queries — then hits is empty and each group carries what one search's answer carries"`
