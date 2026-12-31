@@ -39,7 +39,7 @@ import { pathSegments } from './path-segments.jsx'
 import { slugOf } from './review-data.js'
 import { BASE, Link } from './router.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { Failure, Loading, View, When } from './ui.jsx'
+import { Failure, Reading, View, When } from './ui.jsx'
 import './eval.css'
 
 const enc = encodeURIComponent
@@ -88,7 +88,7 @@ function EvalHead({ me }) {
           ))}
         </ul>
       )}
-      {!bundles.data && !bundles.error && <Loading what="the bundles" />}
+      {!bundles.data && !bundles.error && <Reading what="the bundles" />}
     </View>
   )
 }
@@ -213,7 +213,7 @@ function BundleEval({ slug, me }) {
   if (!loaded.data && !loaded.error)
     return (
       <View title={title}>
-        <Loading what="the eval of the base" />
+        <Reading what="the eval of the base" />
       </View>
     )
   if (loaded.error)
@@ -301,7 +301,7 @@ function BundleEval({ slug, me }) {
           {next && (
             <div className="state-actions">
               <button type="button" className="btn btn-quiet" onClick={loadMore} disabled={more.loading}>
-                {more.loading ? 'Loading…' : 'More'}
+                {more.loading ? 'Reading…' : 'More'}
               </button>
             </div>
           )}

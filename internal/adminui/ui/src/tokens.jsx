@@ -3,7 +3,7 @@ import { api } from './api.js'
 import { manifestOf } from './bundle-manifest.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
+import { Alert, Dialog, Failure, Reading, Panes, View, When } from './ui.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { SECRET_HELP, WEBHOOK_HELP, maySetWebhook, mintWebhook, refusedWebhook, setBody, stateWords, webhookOf } from './tokens-data.js'
 import './browse.css'
@@ -971,7 +971,7 @@ export default function TokensScreen() {
         </button>
       </div>
       {error && <Failure error={error} onRetry={() => (pending ? refresh() : setError(null))} />}
-      {pending && !error && <Loading what="the tokens and the bundles" />}
+      {pending && !error && <Reading what="the tokens and the bundles" />}
       {!pending && (
         <Panes
           aside={

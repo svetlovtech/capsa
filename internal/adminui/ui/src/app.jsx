@@ -5,7 +5,7 @@ import { Weave } from './weave.jsx'
 import { Login } from './login.jsx'
 import { NavContext, useRoute } from './router.jsx'
 import { Shell } from './shell.jsx'
-import { Failure, Loading } from './ui.jsx'
+import { Failure, Reading } from './ui.jsx'
 
 // The gate of the console: /api/admin/me says whether a session is open, and
 // who holds it — the login, the role and, for a user, the bases they are given
@@ -108,7 +108,7 @@ export default function App() {
       </a>
       {session === 'checking' && (
         <Gate>
-          <Loading what="the session" />
+          <Reading what="the session" />
         </Gate>
       )}
       {session.failed && (

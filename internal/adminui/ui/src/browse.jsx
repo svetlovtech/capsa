@@ -25,7 +25,7 @@ import {
 import { asksSuccession, chainLine, stopLine, successionURL } from './succession-data.js'
 import { targetOf } from './logs.jsx'
 import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
-import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
+import { Alert, Dialog, Failure, Reading, Panes, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { CONTEXT, diffLines, rowsOf } from './diff.js'
 import { followScroll, highlightNodes, tokenClass } from './markdown-tokens.js'
@@ -367,7 +367,7 @@ function Chunks({ slug, path }) {
     }
   }, [first.data])
   if (first.error) return <Failure error={first.error} onRetry={first.reload} />
-  if (!first.data) return <Loading what="the chunks" />
+  if (!first.data) return <Reading what="the chunks" />
   const rows = [ ...(first.data.chunks || []), ...pages.flatMap((p) => p.chunks || []) ]
   return (
     <section className="parts" aria-labelledby="chunks-title">
@@ -574,7 +574,7 @@ function Versions({ slug, view, onSaved, may }) {
     st.setAsk(null)
   }
   if (list.error) return <Failure error={list.error} onRetry={list.reload} />
-  if (!list.data) return <Loading what="the versions" />
+  if (!list.data) return <Reading what="the versions" />
   const rows = list.data.versions || []
   const only = rows.length === 1
   const to = other ?? view.version
@@ -672,7 +672,7 @@ function Versions({ slug, view, onSaved, may }) {
           {one.error ? (
             <Failure error={one.error} onRetry={one.reload} />
           ) : !one.data ? (
-            <Loading what={`version ${picked}`} />
+            <Reading what={`version ${picked}`} />
           ) : (
             <>
               {way === SIDE ? (
@@ -684,7 +684,7 @@ function Versions({ slug, view, onSaved, may }) {
                     two.error ? (
                       <Failure error={two.error} onRetry={two.reload} />
                     ) : (
-                      <Loading what={`version ${other}`} />
+                      <Reading what={`version ${other}`} />
                     )
                   ) : (
                     <Column
@@ -698,7 +698,7 @@ function Versions({ slug, view, onSaved, may }) {
                 two.error ? (
                   <Failure error={two.error} onRetry={two.reload} />
                 ) : (
-                  <Loading what={`version ${other}`} />
+                  <Reading what={`version ${other}`} />
                 )
               ) : one.data.version === to ? (
                 <p className="state">
@@ -758,7 +758,7 @@ function Versions({ slug, view, onSaved, may }) {
 // says any other.
 function Succession({ slug, read }) {
   if (read.error) return <Failure error={read.error} onRetry={read.reload} />
-  if (!read.data) return <Loading what="the succession" />
+  if (!read.data) return <Reading what="the succession" />
   const answer = read.data
   const to = (p) => (
     <Link key={p} to={browseTo(slug, p)}>
@@ -983,7 +983,7 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
         {q.error.status === 404 && <p className="help">No concept lives at this path — it was deleted, renamed, or never written.</p>}
       </Failure>
     )
-  if (!q.data) return <Loading what={path} />
+  if (!q.data) return <Reading what={path} />
   const view = q.data
   const file = splitFile(view.content)
   return (
@@ -1195,7 +1195,7 @@ function Catalogue({ slug, current, refreshKey, head, children, curator = false,
         aside={
           <nav className="catalogue" aria-label="Catalogue">
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
-      {!q.error && !q.data && <Loading what="the catalogue" />}
+      {!q.error && !q.data && <Reading what="the catalogue" />}
       {q.data && rows.length === 0 && (
         <p className="state">
           {filtered
@@ -1918,7 +1918,7 @@ function Bundles({ me }) {
         <p className="lede">Open a bundle to explore its folders, read notes and review past versions.</p>
         <ScreenSwitch screens={MEMORY_SCREENS} />
         {q.error && <Failure error={q.error} onRetry={q.reload} />}
-        {!q.error && !q.data && <Loading what="the bundles" />}
+        {!q.error && !q.data && <Reading what="the bundles" />}
         {q.data && list.length === 0 && (
           <p className="state">
             {admin ? (

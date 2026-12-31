@@ -1083,16 +1083,26 @@ stamp: a chart's days are a scale (`dayKey`, the server's UTC days), and Board's
 
 ## The audit of 2027-01
 
-The walk of 2026-12-31, the first half: the nine screens of the rail, each at
-1440 and at 800 in the light theme, on a server of the walk's own — the branch's
-binary, the pinned image in a container, `testdata/smoke` as `smoke`, one
-administrator, no embeddings provider; Chrome over Playwright, a shot at once
-after the route changed and one 1.5 s later. **Not walked yet:** the views
-behind the switchers (Replay, Pulse, Journal, Tokens, Users, Plugins, the base
-at a glance, the reader, the lint, the files, the eval, the graph), the error
-and the partial states, the keyboard's way (Tab, Escape, the palette), the dark
-theme at 800. Their rows come with the second half. A row is closed by the
-commit that fixes it and by its issue when it is left for the owner's choice.
+The walk of 2026-12-31, in two halves, on a server of the walk's own — the
+branch's binary, the pinned image in a container, `testdata/smoke` as `smoke`,
+one administrator, no embeddings provider; Chrome over Playwright. The first
+half: the nine screens of the rail, each at 1440 and at 800 in the light theme,
+a shot at once after the route changed and one 1.5 s later. The second: the
+twenty-five routes the rail and the pages link to — the views behind the
+switchers (Tree, Bases, Trash, Files, Reads, Eval, Pulse, Replay, Journal,
+Tokens, Users, Plugins, a base's Catalogue, Graph and Review) — each at 1440
+in the light theme and at 800 in the dark; the failure state (the server
+stopped behind the page, then the route changed); the keyboard's way (Tab
+across Today, the palette by Ctrl K and closed by Escape). **Held in the second
+half:** no page error on any route; one `h1` a route; no sideways scroll at 800
+in the dark; the dark scheme answers dark on every route; a server that stopped
+answers «capsa did not answer. The server may be down, or the tunnel closed.»
+with «Try again» — an error with a way on; Tab's ring is drawn on a button and
+on a link, and the palette gives the focus back. **Not walked:** the reader of
+a concept and the editor, the dialogs' own states (their fifteen are one
+component), a base with many concepts and tasks (the walk's base has three), a
+screen at 390. A row is closed by the commit that fixes it and by its issue
+when it is left for the owner's choice.
 
 **Held, and kept:** one `<dialog>` behind the fifteen named dialogs
 (`ui.jsx`); one focus ring (`:focus-visible`); every table in its `table-wrap`
@@ -1102,14 +1112,17 @@ text under 11px; no sideways scroll at 800; the tokens — 309 `var(--)` in
 
 | # | rank | the screen | what was seen | where |
 |---|---|---|---|---|
-| 1 | slowed | State, the rail | the version three times on one screen: the lede, the first figure at 24px over three lines, the rail's footer — and the footer breaks inside the number (`4b28fd2ff541` on its own line at 1440 and at 800); a pseudo-version says nothing a person reads where «the latest» does | `state.jsx`, `shell.jsx` (`.rail-foot`) |
-| 2 | slowed — **fixed** | Activity, the feed | while the feed loads, its filter line said «The newest **0 of 0** changes read» over «Loading the change feed…» — a count that read as empty; the count stands from the read | `logs.jsx` |
-| 3 | slowed | Search | the lede promises «Compare word and vector results side by side» while Vector is refused («no embeddings provider»); the choice is a checked box styled as a button beside a disabled one — two controls for one choice; the primary «Search» stands washed out before a query | `search.jsx` |
-| 4 | slowed | API | 135 routes on one page — 137 KB of text and 139 buttons, sixteen groups down one scroll, no contents and no anchor; a field a line | `api.jsx` |
+| 1 | slowed — the rail's half **fixed** | State, the rail | the version three times on one screen: the lede, the first figure at 24px over three lines, the rail's footer — and the footer breaks inside the number (`4b28fd2ff541` on its own line at 1440 and at 800); a pseudo-version says nothing a person reads where «the latest» does. The footer now says a pseudo-version short — `0.13.1-4b28fd2f`, the whole of it in its title — on one line; State's two remain | `state.jsx`, `release.jsx` (`shortVersion`), `styles.css` (`.who-version`) |
+| 2 | slowed — **fixed** | Activity, the feed | while the feed loads, its filter line said «The newest **0 of 0** changes read» over «Reading the change feed…» — a count that read as empty; the count stands from the read | `logs.jsx` |
+| 3 | slowed — **fixed** | Search | the lede promised «Compare word and vector results side by side» while Vector was refused («no embeddings provider»); the choice was a checked box styled as a button beside a disabled one — two controls for one choice. The lede now says what this server does (by words alone when it has no provider) and a server without a provider draws no choice of methods; the primary «Search» stands washed out before a query — as it should, nothing to send | `search.jsx` |
+| 4 | slowed — **fixed** | API | 135 routes on one page — 137 KB of text and 139 buttons, sixteen groups down one scroll, no contents and no anchor; a field a line. The groups are a contents now — a group a link with its count, folding under itself — and each title is the anchor | `api.jsx`, `api.css` (`.api-contents`) |
 | 5 | slowed | Activity, the figures | at 800 the timeline's last label (`12-31`) is cut by the panel's edge; «SEARCHES EMPTY» and «LATENCY, P50» answer «—» and then a sentence says it again | `logs.jsx`, the timeline |
-| 6 | polish | every screen | the loading copy in two voices: «Reading the boards / searches / near edges / hygiene / graph…» and «Loading the figures / change feed / query log / audit rows…» — forty `Loading` against six «Reading»; this page says «Reading …» | the screens |
+| 6 | polish — **fixed** | every screen | the loading copy was in two voices: «Reading the boards / searches / near edges / hygiene / graph…» and «Loading the figures / change feed / query log / audit rows…» — eighty-six `Loading` against eighteen «Reading»; this page says «Reading …», and every screen says it now | the screens |
 | 7 | polish | Today | the dark band is the one dark surface of the light theme, and its «0 of 3» with a bar at 0 % is said again by the card under it («0 / 3 indexed») | `home.jsx` |
 | 8 | polish | State | the figures are sentences in the mono — «words only», «as written» — beside counts («1», «3»): one row, two kinds of figure | `state.jsx` |
+| 9 | slowed — **fixed** | Bases, the table | at 800 the Title and the Description folded to three lines while Concepts — one digit — held a third of the width | `base.jsx`, `styles.css` (`.count-col`) |
+| 10 | polish | Tokens | «Refresh» stands alone on a line between the switcher and the form, far from the list it reads again; the scopes are a row of three radios and a row of three boxes — two controls for one choice, as Search's was | `tokens.jsx` |
+| 11 | polish | the screens behind a switcher | eight of the sixteen (Tree, Trash, Files, Reads, Eval, Replay, a base's Graph and Review, Pulse) open on a base's choice or a still and say little else at 1440 — the page's lower two thirds are empty until a base is chosen; Today's cards fill the same room | the screens |
 
 ## How it is built
 

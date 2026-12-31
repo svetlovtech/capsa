@@ -15,13 +15,13 @@ export function Alert({ tone = 'info', children }) {
   )
 }
 
-// Loading: a line whose fill runs from end to end, and what is waited for,
+// Reading: a line whose fill runs from end to end, and what is waited for,
 // named.
-export function Loading({ what }) {
+export function Reading({ what }) {
   return (
     <p className="state" role="status">
       <span className="loading-line" aria-hidden="true" />
-      Loading {what}…
+      Reading {what}…
     </p>
   )
 }

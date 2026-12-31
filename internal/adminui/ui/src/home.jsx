@@ -385,7 +385,7 @@ function Snapshot({ sections, me }) {
     <>
       <Overview status={status} live={live} rows={rows} trends={trends} />
       <div className="today today-trio">
-        {status.data ? <Bundles rows={rows} admin={admin} /> : <p className="muted" role="status">{status.error ? 'Bundle totals unavailable' : 'Loading bundles…'}</p>}
+        {status.data ? <Bundles rows={rows} admin={admin} /> : <p className="muted" role="status">{status.error ? 'Bundle totals unavailable' : 'Reading bundles…'}</p>}
         <Changes />
         <Misses
           heading="What the agents asked and did not find"

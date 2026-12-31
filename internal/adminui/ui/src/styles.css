@@ -387,6 +387,7 @@ code {
 
 .rail-foot .who-version {
   color: var(--color-muted);
+  white-space: nowrap;
 }
 
 .rail-foot .who-news {
@@ -993,6 +994,13 @@ code {
   font-variant-numeric: tabular-nums;
   font-family: var(--font-mono);
   font-size: var(--type-data);
+}
+
+/* A column of counts takes the width of its digits alone: the columns of
+   words beside it keep theirs (the Bases' titles folded at 800). */
+.table .count-col {
+  width: 1%;
+  white-space: nowrap;
 }
 
 /* The playground, a leg and the strip of figures are cards: a raised

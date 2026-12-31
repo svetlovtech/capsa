@@ -19,7 +19,7 @@ import { isAdmin } from './access.js'
 import { icon } from './icons.jsx'
 import { Link, NavContext } from './router.jsx'
 import { browseTo } from './reader.jsx'
-import { Failure, Figure, Loading, View, When } from './ui.jsx'
+import { Failure, Figure, Reading, View, When } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { Timeline, emptyCells, loadPulse, pct } from './pulse.jsx'
 import './logs.css'
@@ -303,7 +303,7 @@ function QueryLog({ refresh = 0 }) {
         </span>
       </div>
       {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
-      {!rows && !error && <Loading what="the query log" />}
+      {!rows && !error && <Reading what="the query log" />}
       {rows && rows.length === 0 ? (
         <p className="state">No search in the log matches.</p>
       ) : rows ? (
@@ -388,7 +388,7 @@ function Figures({ refresh, admin }) {
     }
   }, [refresh, again, admin])
   if (error) return <Failure error={error} onRetry={() => setAgain(again + 1)} />
-  if (!data) return <Loading what={`the figures of the last ${DAYS} days`} />
+  if (!data) return <Reading what={`the figures of the last ${DAYS} days`} />
   const { pulse, byServer, listingError } = data
   const changes = pulse?.changes
   const hours = pulse?.queries
@@ -636,7 +636,7 @@ export default function LogsScreen({ me }) {
           </span>
         </div>
         {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
-        {!rows && !error && <Loading what="the change feed" />}
+        {!rows && !error && <Reading what="the change feed" />}
         {rows && shown.length === 0 && <p className="state">Nothing changed yet{kind || bundle || actor ? ' in this filter' : ''}. The feed carries a write the moment it commits.</p>}
         {shown.length > 0 && (
           <div className="table-wrap">
@@ -679,7 +679,7 @@ export default function LogsScreen({ me }) {
         <p className="help">Every row of the installation with the detail the store wrote — identifiers, never a body. Read again when the feed sees a change.</p>
         {auditOff && <p className="state">The audit log is the whole installation&apos;s: this session may not read it. The feed above is what it may.</p>}
         {auditError && !auditOff && <Failure error={auditError} onRetry={() => readAudit(true)} />}
-        {!auditRows && !auditError && !auditOff && <Loading what="the audit rows" />}
+        {!auditRows && !auditError && !auditOff && <Reading what="the audit rows" />}
         {auditRows && auditRows.length === 0 && <p className="state">No row yet.</p>}
         {auditRows && auditRows.length > 0 && (
           <div className="table-wrap">

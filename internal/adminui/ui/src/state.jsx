@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Failure, Figure, Loading, View, When } from './ui.jsx'
+import { Failure, Figure, Reading, View, When } from './ui.jsx'
 import { ReleaseFigure } from './release.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { switches, toolGroups } from './status-lines.js'
@@ -205,7 +205,7 @@ export default function StateScreen({ release }) {
   if (!health && !status && !error) {
     return (
       <View title="State">
-        <Loading what="the state of the instance" />
+        <Reading what="the state of the instance" />
       </View>
     )
   }
@@ -318,7 +318,7 @@ export default function StateScreen({ release }) {
       )}
 
       <h2>Indexing by bundle</h2>
-      {!rows && !rowsError && <Loading what="the indexing by bundle" />}
+      {!rows && !rowsError && <Reading what="the indexing by bundle" />}
       {rowsError && <Failure error={rowsError} onRetry={() => setRefresh(refresh + 1)} />}
       {rows && rowList.length === 0 && (
         <p className="state">
@@ -358,7 +358,7 @@ export default function StateScreen({ release }) {
       )}
 
       <h2>Latency by tool</h2>
-      {!stats && !statsError && <Loading what="the tools' averages" />}
+      {!stats && !statsError && <Reading what="the tools' averages" />}
       {statsError && <Failure error={statsError} onRetry={() => setRefresh(refresh + 1)} />}
       {stats && stats.data?.queries?.length === 0 && <p className="state">No tool was called yet.</p>}
       {stats && stats.data?.queries?.length > 0 && (
@@ -415,7 +415,7 @@ export default function StateScreen({ release }) {
         </label>
       </div>
       {usage?.restricted && <p className="state">The use of the models is the whole installation&apos;s: not answered to a token restricted to its bundles.</p>}
-      {!usage && !usageError && <Loading what="the use of the models" />}
+      {!usage && !usageError && <Reading what="the use of the models" />}
       {usageError && <Failure error={usageError} onRetry={() => setRefresh(refresh + 1)} />}
       {usage?.data && <UseOfModels view={usage.data} status={s} updated={fresh(usage)} />}
     </View>

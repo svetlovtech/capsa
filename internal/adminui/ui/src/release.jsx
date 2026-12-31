@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
-import { newsOf, releaseURL, versionOf, waitSeconds } from './release.js'
+import { newsOf, releaseURL, versionOf, waitSeconds, shortVersion } from './release.js'
 import { Figure, When } from './ui.jsx'
 
 // The release check on the console. The version is always said; a newer
@@ -207,7 +207,7 @@ export function FootRelease({ release }) {
           <News update={update} />
         </span>
       ) : (
-        <span className="who-version">{`capsa\u00a0${update.current}`}</span>
+        <span className="who-version" title={update.current}>{`capsa\u00a0${shortVersion(update.current)}`}</span>
       )}
     </>
   )
