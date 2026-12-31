@@ -82,14 +82,14 @@ It becomes bundle `kb`, stored in the database. `pending_chunks` reaches 0 once 
 - `memory_get` (`read`): a concept, `outline`, `paths`, `sections`, `frontmatter`, `keys`.
 - `memory_file` (`read`): a stored file's text.
 - `memory_links` (`read`): a concept's links, both ways.
-- `memory_list` (`read`): lists bundle concepts.
+- `memory_list` (`read`): lists concepts.
 - `memory_map` (`read`): bundle folders.
 - `memory_changes` (`read`): every write's feed.
 - `memory_digest` (`read`): changes sized.
 - `memory_diff` (`read`): two versions' difference.
-- `memory_health` (`read`): bundle hygiene; `fix: "apply"` writes.
+- `memory_health` (`read`): hygiene; `fix: "apply"` writes.
 - `okf_lint` (`read`): checks against OKF; `fix: "apply"` writes.
-- `task_list` (`read`): lists a bundle's tasks.
+- `task_list` (`read`): lists tasks.
 - `memory_grep` (`read`): literal search.
 - `memory_whoami` (any token): its scopes.
 - `memory_start` (`read`): session start.
@@ -98,7 +98,7 @@ It becomes bundle `kb`, stored in the database. `pending_chunks` reaches 0 once 
 - `memory_deprecate` (`write`): retires a concept.
 - `memory_restore` (`write`): back from the trash.
 - `memory_move` (`write`): renames a document, links carried.
-- `memory_merge` (`write`): joins two documents, links carried.
+- `memory_merge` (`write`): merges pairs, links carried.
 - `memory_attach` (`write`): a file becomes a Document.
 - `task_create` (`write`): creates a task.
 - `task_claim` (`write`): claims a task.
