@@ -262,3 +262,168 @@ func taskStatuses(status string) []string {
 		return []string{status}
 	}
 }
+
+// TaskCounts is the board's counts of a listing's scope — the prefix and the addressee, every status: by
+// status and by the first folder of the path, and the ready ones. Small, and always in task_list's answer:
+// a page's rows need not repeat what they say.
+type TaskCounts struct {
+	ByStatus map[string]int `json:"by_status"`
+	ByFolder map[string]int `json:"by_folder"`
+	// Ready is how many of the scope's tasks task_claim next takes: open, every dependency done, no live lease.
+	Ready int `json:"ready"`
+}
+
+// CountTasks counts the tasks of a bundle as the board does: every status under the filter's prefix and
+// addressee — the status filter is not the counts', a page is. The scope's rows are read once, whatever
+// their number, and the ready ones need the dependencies and the leases, as a listing's rows do.
+func (s *Service) CountTasks(ctx context.Context, tok *store.Token, slug string, in TaskFilter) (*TaskCounts, error) { //nolint:gocritic // hugeParam: a TaskFilter by value: the question asked, never a state to change
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	if err := validateTaskFilter(in); err != nil {
+		return nil, err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	return s.countTasks(ctx, b, repo, in)
+}
+
+// countTasks is CountTasks over a bundle the caller opened: its rows read with every status, and counted.
+func (s *Service) countTasks(ctx context.Context, b *store.Bundle, repo store.Listings, in TaskFilter) (*TaskCounts, error) {
+	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
+		Prefix: NormalizePath(in.Prefix), Assignee: normalizeLogin(in.Assignee), Unassigned: in.Unassigned,
+	})
+	if err != nil {
+		return nil, wrap("count tasks", err)
+	}
+	views, err := s.taskViews(ctx, b, rows)
+	if err != nil {
+		return nil, err
+	}
+	out := &TaskCounts{ByStatus: map[string]int{}, ByFolder: map[string]int{}}
+	for i := range views {
+		out.ByStatus[views[i].Status]++
+		out.ByFolder[firstFolder(views[i].Path)]++
+		if views[i].Ready {
+			out.Ready++
+		}
+	}
+	return out, nil
+}
+
+// CountTasksAddressed is CountTasks over every bundle the token reads, as ListTasksAddressed lists them: the
+// scope of the addressee and the prefix, summed bundle by bundle.
+func (s *Service) CountTasksAddressed(ctx context.Context, tok *store.Token, in *TaskFilter) (*TaskCounts, error) {
+	if err := validateTaskFilter(*in); err != nil {
+		return nil, err
+	}
+	if in.Assignee == "" && !in.Unassigned {
+		return nil, fmt.Errorf("%w: a listing over every bundle is asked by the addressee", ErrInvalidTask)
+	}
+	bundles, err := s.repo.ListBundles(ctx, s.chunkIdentity())
+	if err != nil {
+		return nil, fmt.Errorf("list bundles: %w", err)
+	}
+	out := &TaskCounts{ByStatus: map[string]int{}, ByFolder: map[string]int{}}
+	for i := range bundles {
+		b := &bundles[i].Bundle
+		if visible(tok, b) != nil {
+			continue
+		}
+		repo, err := s.storeOf(ctx, b)
+		if err != nil {
+			return nil, err
+		}
+		one, err := s.countTasks(ctx, b, repo, *in)
+		if err != nil {
+			return nil, err
+		}
+		out.add(one)
+	}
+	return out, nil
+}
+
+// add sums another bundle's counts into these.
+func (c *TaskCounts) add(o *TaskCounts) {
+	for k, n := range o.ByStatus {
+		c.ByStatus[k] += n
+	}
+	for k, n := range o.ByFolder {
+		c.ByFolder[k] += n
+	}
+	c.Ready += o.Ready
+}
+
+// BoardTasks lists the ready tasks of a bundle — open, every dependency done, no live lease: what task_claim
+// next hands out — the first limit of them in path order from the cursor. The status filter is not the
+// board's: a ready task is open. next is the path the next page starts after, when open tasks follow the last
+// row kept.
+func (s *Service) BoardTasks(ctx context.Context, tok *store.Token, slug string, in TaskFilter) ([]TaskView, string, error) { //nolint:gocritic // hugeParam: a TaskFilter by value: the question asked, never a state to change
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, "", err
+	}
+	if err := validateTaskFilter(in); err != nil {
+		return nil, "", err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, "", err
+	}
+	limit := in.Limit
+	if limit <= 0 {
+		limit = defaultTaskPage
+	}
+	limit = min(limit, maxTaskPage)
+	kept := []TaskView{}
+	after := in.Cursor
+	for len(kept) < limit {
+		rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
+			Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(""), After: after, Limit: maxTaskPage + 1,
+			Assignee: normalizeLogin(in.Assignee), Unassigned: in.Unassigned,
+		})
+		if err != nil {
+			return nil, "", wrap("list tasks", err)
+		}
+		more := len(rows) > maxTaskPage
+		rows = rows[:min(len(rows), maxTaskPage)]
+		views, err := s.taskViews(ctx, b, rows)
+		if err != nil {
+			return nil, "", err
+		}
+		for i := range views {
+			if views[i].Ready {
+				kept = append(kept, views[i])
+			}
+			if len(kept) == limit {
+				if more || i+1 < len(views) {
+					return kept, views[i].Path, nil
+				}
+				return kept, "", nil
+			}
+		}
+		if !more {
+			return kept, "", nil
+		}
+		after = rows[len(rows)-1].Path
+	}
+	return kept, "", nil
+}
+
+// firstFolder is the first segment of a path: the folder the board groups its counts by. A path of one
+// segment is its own folder.
+func firstFolder(path string) string {
+	if i := strings.IndexByte(path, '/'); i >= 0 {
+		return path[:i]
+	}
+	return path
+}

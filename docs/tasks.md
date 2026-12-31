@@ -115,6 +115,11 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
 - `task_note` by the holder of a live lease renews it too, in the note's own
   request, and answers `lease_expires_at`; the note's row says `renewed`. A
   note by any other token, and under a lease that ran out, renews nothing.
+- `task_list` answers the board's counts in every page — `counts`: by status, by the
+  first folder of the path, and the ready ones — over the listing's scope (its
+  prefix and addressee) and every status, whatever the page's filter says;
+  `fields` picks the keys a row answers, and `view: "board"` answers the ready
+  tasks alone, the first of them in path order.
 - `task_claim` with `context: true` answers, on a fresh claim, the concepts
   nearest to the task's title — each with the passage the search matched, the
   chunk's text as `memory_search` answers it — and its dependencies: one

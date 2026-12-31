@@ -26,7 +26,9 @@ const taskListSchema = `{
     "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled", "all"], "description": "Default: open"},
     "prefix": {"type": "string", "description": "A path prefix"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Tasks per page, 1 to 200; default 50"},
-    "cursor": {"type": "string", "description": "The previous page's next_cursor"}
+    "cursor": {"type": "string", "description": "The previous page's next_cursor"},
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "title", "status", "version", "depends_on", "blocked_by", "ready", "lease", "notes", "rank", "assign", "receipt", "receipt_reason"]}, "description": "The keys each row answers; leave out for the whole row"},
+    "view": {"type": "string", "enum": ["board"], "description": "board: the ready tasks alone, the first of them in path order — task_claim next's candidates; counts are in every answer"}
   },
   "anyOf": [{"required": ["bundle"]}, {"required": ["assignee"]}],
   "additionalProperties": false
