@@ -47,7 +47,7 @@ const searchSchema = `{
     "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
     "tags_match": {"type": "string", "enum": ["any", "all"], "description": "all: a concept carries every tag; any, the default: one is enough"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 20"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 10"},
     "mode": {"type": "string", "enum": ["hybrid", "vector", "word"], "description": "hybrid, the default: both legs fused; vector: meaning only, needs the embeddings model; word: BM25, no model"},
     "include_deprecated": {"type": "boolean"},
     "path_prefix": {"type": "string", "minLength": 1, "description": "Only paths starting with it, e.g. facts/"},
@@ -135,7 +135,8 @@ const getSchema = `{
     "inspect": {"type": "boolean", "description": "` + descInspect + `"},
     "outline": {"type": "boolean", "description": "The headings in their order and no content; with section, those under it alone. Takes neither offset nor limit"},
     "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Paths in place of path: under documents, one entry per path as path alone answers, one that cannot be read with error. Takes neither offset nor limit, nor sections"},
-    "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Headings in place of section: under documents, one entry per heading as path with section answers"}
+    "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Headings in place of section: under documents, one entry per heading as path with section answers"},
+    "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "section": {"type": "string", "minLength": 1, "description": "` + descSection + `"}, "offset": {"type": "integer", "minimum": 0, "description": "` + descOffset + `"}, "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes of this item"}}, "required": ["path"], "additionalProperties": false}, "description": "In place of path, a mixed batch, e.g. [{path: runbooks/restore, section: Rollback}, {path: runbooks/rollback, limit: 800}]: under documents, one entry per item as path with its section, offset and limit answers it, one that cannot be read with error; those the byte budget left whole out come back under next_items. Takes neither path, paths, sections nor offset and limit of its own"}
   },
   "required": ["bundle"],
   "additionalProperties": false

@@ -102,8 +102,8 @@ var (
 	}
 	getTool = &gomcp.Tool{
 		Name: "memory_get",
-		Description: "Read one concept when a search names its path: its file, status, trust tier, version and linked concepts; near: true adds its three nearest; section reads one by its heading; version reads an earlier one; outline: headings alone. " +
-			"Over the byte budget, content is trimmed — call again with offset=next_offset.",
+		Description: "Read one concept when a search names its path: its file, status, trust tier, version and linked concepts; near: true adds its three nearest; section reads a heading; version reads an earlier one; outline: headings alone; items: batches. " +
+			"Over the byte budget, content is trimmed: call again with offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
