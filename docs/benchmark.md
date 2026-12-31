@@ -274,6 +274,14 @@ The gold files belong to the corpus imported under `--slug`, which may differ fr
 
 **One part of one public corpus, a lexical one.** A corpus decides; a corpus of longer documents, where one answer holds a concept twice, is where the fold has a page to fold. **No default is moved by these figures**: the product's order stays the answer, and the page's arms stay `--arm`s to ask of another corpus.
 
+## The two arms of the words, landed and not yet measured (2026-12-31)
+
+**Landed, nothing moved.** Two `--arm`s of the word leg, asked with `--mode fts` and no endpoint. `dual-token` indexes a chunk's words as two terms each — the stem the normaliser makes and the lower-cased surface form — in a column and a BM25 index of their own: the run makes and fills them after its import, never a start or the ledger, and ranks through the word search's own statement, the restriction by base standing as on every search. `prf-words` asks the word leg, joins the query with the mid-frequency terms of its best five chunks — a term's share of the indexed chunks within 0.005 to 0.10, at most ten, the shares read by one pass of PostgreSQL's own statistics over the normalised words — and asks the leg again; the answer blends the two passes, a hit's score its first-pass one and a quarter of its second-pass one. **No figure stands here**: a run on `testdata/smoke` answers through both arms and measures nothing — three concepts are no corpus. A row of each is asked of a stand and written here with its day; until then the word search of the product reads neither.
+
+```bash
+capsa eval run --mode fts --corpus <a bundle> --questions <a file> --arm dual-token,prf-words
+```
+
 ## The vector index over halfvec at 2,048 dimensions (2026-12-30)
 
 **The engine's figure, not the product's.** Above 2,000 dimensions the store builds the vector index over `embedding::halfvec(n)` — pgvector's index takes up to 2,000 dimensions over `vector` and 4,000 over `halfvec` — so the candidates come in half precision's order and the page is the index's ([postgresql.md](postgresql.md), the row of `chunks_by_vector`). What that costs in recall was asked of the engine alone, on a throwaway server: no bundle, no chunk and no model — one table of one vector column, and the store's statement as it stood that day: the order's expression over the vector as it stands, the three settings of the search's transaction, the page of ten. It is not a figure of the product on a corpus, and it is not set against the SciFact rows above.
