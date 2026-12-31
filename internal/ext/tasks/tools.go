@@ -606,6 +606,15 @@ func (t *tools) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in ta
 	return nil, out, nil
 }
 
+// claimedMetaBytes is what a claim's answer carries beside the content and the context: the task's own
+// fields and its journal, measured as claimed() measures them — the paging keys at their longest — so
+// the window the content's cut leaves and the one the passages' cut leaves agree.
+func claimedMetaBytes(task *service.ClaimedTask, notes []taskNoteView) int {
+	return sdk.JSONBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
+		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, Session: task.Session, Harness: task.Harness,
+		Machine: task.Machine, ClaimedAt: task.ClaimedAt, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
+}
+
 // claimed is the answer's view of a claimed task, its content in a window
 // that leaves room for the context beside it (nil: none).
 func (t *tools) claimed(task *service.ClaimedTask, block *taskContextView) *claimedTask {
@@ -615,9 +624,7 @@ func (t *tools) claimed(task *service.ClaimedTask, block *taskContextView) *clai
 	out := &claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
 		Holder: task.Holder, Session: task.Session, Harness: task.Harness, Machine: task.Machine, ClaimedAt: task.ClaimedAt,
 		LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes}
-	overhead := sdk.JSONBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
-		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, Session: task.Session, Harness: task.Harness,
-		Machine: task.Machine, ClaimedAt: task.ClaimedAt, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
+	overhead := claimedMetaBytes(task, notes)
 	// The context beside the task is part of the answer too: its bytes are
 	// the window's to leave.
 	if block != nil {

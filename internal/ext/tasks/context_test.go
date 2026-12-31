@@ -74,7 +74,7 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 	at := func(budget int) *tools { return &tools{door: mcp.New(nil, &mcp.Options{MaxResultBytes: budget})} }
 
 	// A wide budget: the passages stand whole, and nothing says a cut.
-	got := at(32<<10).withPassages(view(), hits)
+	got := at(32 << 10).withPassages(view(), hits, 0)
 	assert.False(t, got.Truncated)
 	for i := range got.Related {
 		assert.Equal(t, text, got.Related[i].Passage)
@@ -82,7 +82,7 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 
 	// A tight budget: the passages are cut to one cap, each ends with its marker, the block fits its room.
 	base := sdk.JSONBytes(view())
-	got = at(base+claimTaskFloor+600).withPassages(view(), hits)
+	got = at(base+claimTaskFloor+600).withPassages(view(), hits, 0)
 	assert.True(t, got.Truncated)
 	caps := map[int]bool{}
 	for i := range got.Related {
@@ -100,10 +100,40 @@ func TestWithPassagesCutsToOneCapThatFits(t *testing.T) {
 	assert.Equal(t, rows, got.Related, "the rows' other keys are as they were")
 
 	// A budget that leaves the room no marker: the passages go.
-	got = at(base+claimTaskFloor).withPassages(view(), hits)
+	got = at(base + claimTaskFloor).withPassages(view(), hits, 0)
 	assert.True(t, got.Truncated)
 	for i := range got.Related {
 		assert.Empty(t, got.Related[i].Passage)
 	}
 	assert.Equal(t, rows, got.Related)
+
+	// The allowance is the passages' own, beside the context's other keys: a block over claimPassageBytes
+	// stands whole when the budget leaves the allowance the keys stand under.
+	wide := make([]service.Hit, 7)
+	rows7 := make([]contextHit, 7)
+	for i := range rows7 {
+		wide[i] = service.Hit{Text: strings.Repeat("a", 550)}
+		rows7[i] = contextHit{Bundle: "kb", Path: fmt.Sprintf("notes/%d", i), Type: "Note", Title: "A note", Status: "stable", TrustTier: "t1"}
+	}
+	view7 := func() *taskContextView {
+		return &taskContextView{Mode: "hybrid", Related: slices.Clone(rows7), DependsOn: []contextTask{}, BlockedBy: []contextTask{}}
+	}
+	base7 := sdk.JSONBytes(view7())
+	got = at(base7 + claimTaskFloor + 5000).withPassages(view7(), wide, 0)
+	assert.False(t, got.Truncated, "the allowance is beside the keys, not the block's whole")
+	assert.Greater(t, sdk.JSONBytes(got), claimPassageBytes, "the case stands over the allowance alone, or pins nothing")
+	for i := range got.Related {
+		assert.Equal(t, wide[i].Text, got.Related[i].Passage)
+	}
+
+	// What the answer carries beside the context and the content is reserved first: a claim whose task
+	// takes meta of the budget gets the allowance the budget leaves under it, and the block keeps under
+	// base plus that allowance — the task's floor is never spent on passages.
+	got = at(base + claimTaskFloor + 1000 + 600).withPassages(view(), hits, 1000)
+	assert.True(t, got.Truncated)
+	assert.LessOrEqual(t, sdk.JSONBytes(got), base+600, "the meta the answer carries is out of the passages' room")
+	for i := range got.Related {
+		assert.True(t, utf8.ValidString(got.Related[i].Passage))
+		assert.Contains(t, got.Related[i].Passage, "bytes)")
+	}
 }

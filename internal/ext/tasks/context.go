@@ -83,23 +83,29 @@ func (t *tools) claimContext(ctx context.Context, tok *store.Token, task *servic
 		t.door.Log().Warn("capsa: the context of a claim was not read", "bundle", task.Bundle, "path", task.Path, "error", err)
 		return &taskContextView{Fallback: contextUnreadReason, Related: []contextHit{}, DependsOn: []contextTask{}, BlockedBy: []contextTask{}}
 	}
-	// The passages come after the fit of the other keys: they are cut by their own rule.
-	return t.withPassages(fitContext(contextView(c)), c.Related)
+	// The passages come after the fit of the other keys: they are cut by their own rule, in the room the
+	// answer leaves beside the task's own fields and its journal — claimedMetaBytes, as claimed() carries them.
+	return t.withPassages(fitContext(contextView(c)), c.Related, claimedMetaBytes(task, noted(task.Notes)))
 }
 
 // withPassages is the context carrying the passage of each of its concepts — the chunk the search matched,
 // hits[i] being the hit the row i was made of (fitContext keeps the first rows). Whole when the block stands in
 // the passages' room; else every passage longer than one cap is cut to it, all to the same cap — the longest
 // that fits, never through a character — and ends with the marker of what was left out; truncated says so. A
-// room that holds no marker leaves the passages out.
-func (t *tools) withPassages(v *taskContextView, hits []service.Hit) *taskContextView {
+// room that holds no marker leaves the passages out. meta is what the claim's answer carries beside the
+// context and the content — the task's own fields and its journal, as claimed() measures them: the passages
+// spend the budget that is theirs, and never the task's floor.
+func (t *tools) withPassages(v *taskContextView, hits []service.Hit, meta int) *taskContextView {
 	base := sdk.JSONBytes(v)
 	texts := make([]string, len(v.Related))
 	for i := range v.Related {
 		texts[i] = hits[i].Text
 		v.Related[i].Passage = texts[i]
 	}
-	room := max(base, min(claimPassageBytes, t.door.MaxResultBytes()-base-claimTaskFloor))
+	// claimPassageBytes is the passages' own allowance beside the context's other keys; the answer's rest —
+	// the task's fields, its journal, claimTaskFloor of the content — is reserved before it, and a budget
+	// that leaves none is a room the base alone stands in, so the search below has a room at all.
+	room := base + max(0, min(claimPassageBytes, t.door.MaxResultBytes()-meta-base-claimTaskFloor))
 	if sdk.JSONBytes(v) <= room {
 		return v
 	}
