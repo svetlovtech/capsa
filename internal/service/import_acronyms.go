@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/svetlovtech/capsa/internal/acronym"
@@ -39,7 +40,13 @@ func (r *importRun) storeAcronyms(ctx context.Context, stored []writtenConcept) 
 		bundle = b
 	}
 	for _, s := range stored {
-		if _, err := r.repo.PutAcronyms(ctx, bundle.ID, s.c.ID, s.version, acronymPairs(s.c)); err != nil {
+		_, err := r.repo.PutAcronyms(ctx, bundle.ID, s.c.ID, s.version, acronymPairs(s.c))
+		if errors.Is(err, store.ErrNotFound) {
+			// Trashed, or purged, by another request between the concept's write and this one: its rows are nobody's
+			// to make here — a restore brings the concept back, and `capsa index` its pairs — and the import goes on.
+			continue
+		}
+		if err != nil {
 			return fmt.Errorf("import bundle: %s: the acronyms: %w", s.c.ID, err)
 		}
 	}

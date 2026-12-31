@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -98,4 +99,86 @@ func TestTheAcronymsOfAFirstImportGoUnderTheStoredBundle(t *testing.T) {
 	forms, err := repo.LongForms(t.Context(), []string{stored.ID}, []string{"mcp"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]string{"mcp": {"Model Context Protocol"}}, forms, "the pairs stand under the bundle that stands")
+}
+
+// listingDoor is a store whose listing of a bundle's concepts runs a step of the test's own once the rows are read,
+// and answers them: another request's deletion between a pass's listing and its writes.
+type listingDoor struct {
+	store.Store
+	step func()
+}
+
+func (d *listingDoor) ListConceptContents(ctx context.Context, slug string) ([]store.ConceptContent, error) {
+	rows, err := d.Store.ListConceptContents(ctx, slug)
+	if err == nil {
+		d.step()
+	}
+	return rows, err
+}
+
+// trashedConcept puts a stored concept in the trash, as an administrator's delete does.
+func trashedConcept(t *testing.T, repo store.Store, stored *store.Bundle, row *store.ConceptContent) {
+	t.Helper()
+	_, err := repo.TrashConcept(t.Context(), stored.ID, row.Path, store.WriteOptions{ExpectedVersion: row.Version},
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+}
+
+// A concept another request trashed between the import's write of it and its table's write is passed by: the run
+// goes on to the concepts after it — their pairs land — and ends no error's.
+func TestAnImportPassesByAConceptTrashedAfterItsWrite(t *testing.T) {
+	svc, repo, rows, stored := twoConceptsAndTheirRows(t)
+	trashedConcept(t, repo, stored, &rows[0])
+	_, err := repo.PutAcronyms(t.Context(), stored.ID, rows[1].Path, rows[1].Version, nil)
+	require.NoError(t, err)
+
+	a := &okf.Concept{ID: rows[0].Path, Title: "A", Body: "The Model Context Protocol (MCP) is a standard."}
+	b := &okf.Concept{ID: rows[1].Path, Title: "B", Body: "WHO (World Health Organization)"}
+	r := &importRun{s: svc, slug: "kb", bundle: stored, repo: repo}
+	require.NoError(t, r.storeAcronyms(t.Context(), []writtenConcept{{c: a, version: rows[0].Version}, {c: b, version: rows[1].Version}}))
+	forms, err := repo.LongForms(t.Context(), nil, []string{"mcp", "who"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"who": {"World Health Organization"}}, forms, "nothing is written for the concept in the trash, and B's pairs stand")
+}
+
+// The pass of `capsa index` passes by a concept trashed after its listing the same way: the concepts after it are
+// made, and the pass answers what stands.
+func TestTheAcronymsPassPassesByAConceptTrashedAfterItsListing(t *testing.T) {
+	svc, repo, rows, stored := twoConceptsAndTheirRows(t)
+	_, err := repo.PutAcronyms(t.Context(), stored.ID, rows[1].Path, rows[1].Version, nil)
+	require.NoError(t, err)
+
+	trashed := false
+	svc.repo = &listingDoor{Store: repo, step: func() {
+		if trashed {
+			return
+		}
+		trashed = true
+		trashedConcept(t, repo, stored, &rows[0])
+	}}
+	n, err := svc.AcronymsPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "B's pair alone: A is in the trash")
+	forms, err := repo.LongForms(t.Context(), nil, []string{"mcp", "who"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"who": {"World Health Organization"}}, forms)
+}
+
+// twoConceptsAndTheirRows is the bundle of two concepts imported — each with a pair — with its stored row and its
+// concepts' rows, in path order.
+func twoConceptsAndTheirRows(t *testing.T) (*Service, store.Store, []store.ConceptContent, *store.Bundle) {
+	t.Helper()
+	svc, repo := rowService(t)
+	root := writeFiles(t, map[string]string{
+		fileNameA: "---\ntype: Note\ntitle: A\n---\n# A\n\nThe Model Context Protocol (MCP) is a standard.\n",
+		fileNameB: "---\ntype: Note\ntitle: B\n---\n# B\n\nWHO (World Health Organization) and nothing more.\n",
+	})
+	_, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	stored, err := svc.bundle(t.Context(), "kb")
+	require.NoError(t, err)
+	rows, err := repo.ListConceptContents(t.Context(), "kb")
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	return svc, repo, rows, stored
 }
