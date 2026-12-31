@@ -171,7 +171,11 @@ type taskRow struct {
 }
 
 func (r taskRow) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
-	return searchshape.Project(r.TaskView, TaskRowKeys, r.keep)
+	b, err := searchshape.Project(r.TaskView, TaskRowKeys, r.keep)
+	if err != nil {
+		return nil, fmt.Errorf("task row: %w", err)
+	}
+	return b, nil
 }
 
 // taskRows is the service's views as the page's rows, projected by keep (nil: whole).
