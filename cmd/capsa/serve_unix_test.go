@@ -82,7 +82,7 @@ func TestServeFlushesTheMeterBeforeTheStoreCloses(t *testing.T) {
 	assert.False(t, answers(health), "the listener is gone")
 	require.NotNil(t, c.st, "the server's store is the cli's")
 	require.NoError(t, c.st.Ping(t.Context()), "open once serve has returned: the cli closes it, not the server")
-	c.close() // what the root runs at a command's end
+	c.close() // what run does at a command's end
 
 	assert.Error(t, c.st.Ping(t.Context()), "closed at the command's end")
 	rows, calls = c.cfg.Meter.Held()
