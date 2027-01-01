@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -161,6 +162,43 @@ func TestAMintWithARefusedWebhookWritesNothing(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidWebhook, "an account's mint reads the rule the same")
 	assert.Len(t, details(t, svc, store.ActionTokenCreate), before, "no row was written")
 	assert.Empty(t, details(t, svc, store.ActionTokenWebhook))
+}
+
+// The mint and the set stand under the rule: an address the fetch refuses mints no token and sets nothing — by
+// the literal and by what a name resolves to — and writes no row. The table is the rule's own (notPublicRows).
+func TestARefusedWebhookAddressIsRefusedAtTheMintAndAtTheSet(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	_, plain, err := svc.tokens.CreateToken(ctx, "cli", "plain", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	require.Nil(t, plain.Webhook)
+
+	var refused []string
+	for i, row := range notPublicRows() {
+		if row.public {
+			continue
+		}
+		svc.webhookLookup = stubResolver{addrs: map[string][]string{"hooks.example.com": {row.ip}}}
+		name, byName := fmt.Sprintf("refused-%d", i), fmt.Sprintf("refused-%d-name", i)
+		refused = append(refused, name, byName)
+		_, _, err := svc.tokens.MintToken(ctx, nil, "cli", &MintRequest{Name: name, Webhook: webhookLiteral(row.ip)})
+		assert.ErrorIs(t, err, ErrInvalidWebhook, "%s: at the mint, by the literal", row.name)
+		_, _, err = svc.tokens.MintToken(ctx, nil, "cli", &MintRequest{Name: byName, Webhook: "https://hooks.example.com/incoming"})
+		assert.ErrorIs(t, err, ErrInvalidWebhook, "%s: at the mint, by what the name resolves to", row.name)
+		_, err = svc.tokens.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, webhookLiteral(row.ip))
+		assert.ErrorIs(t, err, ErrInvalidWebhook, "%s: at the set, by the literal", row.name)
+		_, err = svc.tokens.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, "https://hooks.example.com/incoming")
+		assert.ErrorIs(t, err, ErrInvalidWebhook, "%s: at the set, by what the name resolves to", row.name)
+	}
+	for _, name := range refused {
+		_, err := repo.GetTokenByName(ctx, name)
+		assert.ErrorIs(t, err, store.ErrNotFound, "%s: no token was made", name)
+	}
+	row, err := repo.GetToken(ctx, plain.ID)
+	require.NoError(t, err)
+	assert.False(t, row.HasWebhook(), "no refused address was set")
+	assert.Empty(t, details(t, svc, store.ActionTokenWebhook), "no row of a webhook was written")
+	assert.Len(t, details(t, svc, store.ActionTokenCreate), 1, "the plain token's row alone: no refused mint wrote one")
 }
 
 func TestWhoSetsAndClearsAWebhook(t *testing.T) {

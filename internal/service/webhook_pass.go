@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -53,7 +54,7 @@ var errWebhookStatus = errors.New("the webhook answered outside 2xx")
 
 // errWebhookDialRefused is a dial to an address the rule refuses. The dial asks again what the check asked: a
 // name can resolve otherwise between the two moments.
-var errWebhookDialRefused = errors.New("a webhook is never posted to a loopback or a private address")
+var errWebhookDialRefused = errors.New("a webhook is never posted to an address that is not on the public Internet")
 
 // webhookDialControl refuses at the dial what the rule refused at the check. The address a dial connects to is
 // the one the resolver gave — an IP, or a name the dialer resolves under the same control. The error names the
@@ -63,7 +64,7 @@ func webhookDialControl(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return fmt.Errorf("webhook dial: %w", err)
 	}
-	if ip := net.ParseIP(host); ip != nil && refusedWebhookIP(ip) {
+	if ip, ok := webhookIP(host); ok && httpx.NotPublic(ip) != "" {
 		return errWebhookDialRefused
 	}
 	return nil
