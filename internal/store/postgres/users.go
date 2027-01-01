@@ -229,19 +229,26 @@ func grantsJSON(grants []store.Grant) ([]byte, error) {
 	return b, nil
 }
 
-// setUserRoleSQL changes the role of one user. Two guards stand in the one statement, so two admins demoting
-// themselves at once leave one: the admins are locked in id order and counted where they stand — a row another
-// request demoted meanwhile fails the condition again and is not counted — and the count must be above one;
-// and a user is made only where a bundle is given. A row that needs no change (the role is the one asked) moves
-// nothing.
-const setUserRoleSQL = `WITH admins AS (SELECT id FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE)
-	UPDATE users SET role = $2 WHERE id = $1 AND role <> $2
-	AND ($2 <> 'user' OR (SELECT count(*) FROM admins) > 1)
+// ableAdmins is the check of the last admin who can sign in, and the two writes that can take one away — a
+// demotion and a disabling — stand behind it: the admins who can sign in, of the role admin and not disabled,
+// are locked in id order and counted where they stand, so two requests that would each take one away leave one.
+// A row another request demoted or disabled meanwhile fails the condition again, on the row as that request
+// left it, and is not counted. The count is of the rows under the lock, never of the snapshot the statement began
+// with. Under READ COMMITTED a waited row is judged again as its holder left it; under a stricter level the wait
+// is a serialization failure and nothing is written — never an administrator taken away uncounted.
+const ableAdmins = `WITH admins AS (SELECT id FROM users WHERE role = 'admin' AND disabled_at IS NULL ORDER BY id FOR UPDATE)`
+
+// setUserRoleSQL changes the role of one user, under ableAdmins: a demotion moves only where another admin who
+// can sign in stands, or where the user is not one — a disabled admin's demotion takes nobody able away — and a
+// user is made only where a bundle is given. A row that needs no change (the role is the one asked) moves nothing.
+const setUserRoleSQL = ableAdmins + ` UPDATE users SET role = $2 WHERE id = $1 AND role <> $2
+	AND ($2 <> 'user' OR users.disabled_at IS NOT NULL OR (SELECT count(*) FROM admins) > 1)
 	AND ($2 <> 'user' OR EXISTS (SELECT 1 FROM user_bundles ub WHERE ub.user_id = users.id))`
 
 // SetUserRole sets a user's role and, when audit is given, its row in the same transaction. A user already in
-// the role asked for is no error: nothing is written and no row. The last admin is never demoted — ErrLastAdmin —
-// and role user is given only to a user that holds a bundle: ErrUserNoBundle. An unknown id is ErrNotFound.
+// the role asked for is no error: nothing is written and no row. The last admin who can sign in is never
+// demoted — ErrLastAdmin — and role user is given only to a user that holds a bundle: ErrUserNoBundle. An
+// unknown id is ErrNotFound.
 func (s *Store) SetUserRole(ctx context.Context, id, role string, audit *store.AuditRow) error {
 	return s.set(ctx, "set user role", audit, id, func(q querier) (bool, error) {
 		n, err := rowsMoved(q.ExecContext(ctx, setUserRoleSQL, id, role))
@@ -453,27 +460,40 @@ func (s *Store) SetUserPassword(ctx context.Context, id, passwordHash string, ke
 	return ended, nil
 }
 
+// setUserDisabledSQL closes a user's door or opens it again, and a door is closed under ableAdmins: only where
+// another admin who can sign in stands, or where the user is not one. The write stands only where the state is the
+// other one.
+const setUserDisabledSQL = ableAdmins + ` UPDATE users SET disabled_at = CASE WHEN $2 THEN now() ELSE NULL END
+	WHERE id = $1 AND (disabled_at IS NULL) = $2
+	AND (NOT $2 OR users.role <> 'admin' OR (SELECT count(*) FROM admins) > 1)`
+
 // SetUserDisabled disables a user, disabled_at being the database's clock, or enables it again. A user already
-// in the state asked for is no error: nothing is written, no row, and disabled_at keeps its first time. An
-// unknown id is ErrNotFound.
+// in the state asked for is no error: nothing is written, no row, and disabled_at keeps its first time. The last
+// admin who can sign in is never disabled — ErrLastAdmin; a door is never refused on opening. An unknown id is
+// ErrNotFound.
 func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool, audit *store.AuditRow) error {
 	return s.set(ctx, "set user disabled", audit, id, func(q querier) (bool, error) {
-		// The write stands only where the state is the other one.
-		n, err := rowsMoved(q.ExecContext(ctx, `UPDATE users SET disabled_at = CASE WHEN $2 THEN now() ELSE NULL END
-			WHERE id = $1 AND (disabled_at IS NULL) = $2`, id, disabled))
+		n, err := rowsMoved(q.ExecContext(ctx, setUserDisabledSQL, id, disabled))
 		if err != nil {
 			return false, err
 		}
 		if n > 0 {
 			return true, nil
 		}
-		// Nothing moved: the user is not there, or was in that state already.
-		var there int
-		err = q.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = $1`, id).Scan(&there)
+		// Nothing moved: the user is not there, was in that state already, or was refused — an enabled admin
+		// whose door was asked closed.
+		var isDisabled bool
+		err = q.QueryRowContext(ctx, `SELECT disabled_at IS NOT NULL FROM users WHERE id = $1`, id).Scan(&isDisabled)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, store.ErrNotFound
 		}
-		return false, mapErr(err)
+		if err != nil {
+			return false, mapErr(err)
+		}
+		if isDisabled == disabled {
+			return false, nil
+		}
+		return false, store.ErrLastAdmin
 	})
 }
 

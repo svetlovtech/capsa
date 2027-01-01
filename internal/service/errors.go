@@ -29,7 +29,7 @@ var (
 	ErrInvalidConnection = store.ErrInvalidConnection
 	// ErrLoginTaken marks a user that was not created: the login is another user's already.
 	ErrLoginTaken = store.ErrLoginTaken
-	// ErrLastAdmin marks a role change refused because it would leave no admin: the last one is never demoted.
+	// ErrLastAdmin marks a change refused because it would leave no admin who can sign in: the last enabled one is never demoted and never disabled.
 	ErrLastAdmin = store.ErrLastAdmin
 	// ErrUserNoBundle marks a write that would leave a user of role user with no bundle.
 	ErrUserNoBundle = store.ErrUserNoBundle
