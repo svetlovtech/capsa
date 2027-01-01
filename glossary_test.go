@@ -31,6 +31,7 @@ var glossaryTerms = []string{
 	"home",
 	"hybrid",
 	"inbox",
+	"instance",
 	"lease",
 	"ledger",
 	"near edge",

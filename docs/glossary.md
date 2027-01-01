@@ -110,6 +110,12 @@ Removed from capsa with the consolidate group its tool belonged to: what has no 
 
 Links: [the README](../README.md#tasks-and-where-memory-goes), [docs/mcp.md](mcp.md#3-the-catalog)
 
+### instance
+
+A PostgreSQL server — the one `CAPSA_DATABASE_URL` reaches: the [home](#home) database and every [base](#base)'s database of its own (`CAPSA_DATABASE_PER_BASE`) live in it.
+
+Links: [the README](../README.md#configuration), [docs/postgresql.md §4](postgresql.md#a-base-in-a-database-of-its-own)
+
 ### lease
 
 A claim on a [task](#task): `task_claim` sets it in one guarded request, and exactly one of concurrent callers wins. While the lease is live, no write path changes the task but its holder's; `CAPSA_TASK_LEASE_SECONDS` (900 by default) is its length, and the server's clock decides when it has run out.
