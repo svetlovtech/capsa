@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -11,6 +13,25 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
+
+// lateWriter is a store where another way's write lands between an import's read and its writes. land is
+// armed by the test; once, when the read of the bases has answered — the last read a file's way is
+// decided by — it runs, before the first file is sent. Every call goes through to the store it wraps.
+type lateWriter struct {
+	store.Store
+	land func(ctx context.Context)
+	// landed says the other write ran.
+	landed bool
+}
+
+func (w *lateWriter) ImportBases(ctx context.Context, conceptIDs []int64) (map[int64]store.ImportBase, error) {
+	bases, err := w.Store.ImportBases(ctx, conceptIDs)
+	if w.land != nil && !w.landed {
+		w.landed = true
+		w.land(ctx)
+	}
+	return bases, err
+}
 
 // importNote is the file of one note of a bundle an import fills: the name is its title and its text.
 func importNote(name, text string) string {
@@ -112,5 +133,93 @@ func TestWayOfDecidesByTheLastImport(t *testing.T) {
 		{"both changed", 3, base, conflict},
 	} {
 		assert.Equal(t, tt.want, wayOf(store.ImportBase{Versions: tt.versions, ImportHash: tt.importHash}, file, stored), tt.name)
+	}
+}
+
+// An import stores no file over a write another way landed after its read. Every file is sent under the
+// version the read saw, so the store refuses it: the file is left alone as the import leaves its own — a
+// conflict when the file changed too, kept when it did not — the run goes on, and what the other way
+// wrote stands. The exception is a concept that moved on to the file's own content: nothing is left to
+// refuse, and the file counts unchanged.
+func TestAnImportDoesNotStoreOverAWriteThatLandedAfterItsRead(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// files is the directory as the second import reads it: a changed b, a new c.
+		files map[string]string
+		// path and text are what the other way writes while the import runs.
+		path, text string
+		// version is what the concept stands at once the run is over.
+		version int
+		// want is the run's counts, the pending chunks and the lint apart.
+		want ImportStats
+	}{
+		{
+			name: "the file changed, and the concept after the read",
+			files: map[string]string{
+				"b.md": importNote("B", "Changed in the file."),
+			},
+			path: "b", text: "Changed in capsa.", version: 2,
+			want: ImportStats{Concepts: 2, Unchanged: 1, Conflicts: 1, Complete: true},
+		},
+		{
+			name:  "the file did not change, and the concept did after the read",
+			files: nil,
+			path:  "b", text: "Changed in capsa.", version: 2,
+			want: ImportStats{Concepts: 2, Unchanged: 1, Kept: 1, Complete: true},
+		},
+		{
+			name: "a path the read saw free was written after it",
+			files: map[string]string{
+				"c.md": importNote("C", "Text C."),
+			},
+			path: "c", text: "Written in capsa.", version: 1,
+			want: ImportStats{Concepts: 3, Unchanged: 2, Conflicts: 1, Complete: true},
+		},
+		{
+			// The one write the store does not refuse over a concept that moved on: its content is the
+			// file's own, so there is nothing to write — answered as unchanged, counted as unchanged.
+			name: "the file changed, and another way stored the file's own text after the read",
+			files: map[string]string{
+				"b.md": importNote("B", "Changed in the file."),
+			},
+			path: "b", text: "Changed in the file.", version: 2,
+			want: ImportStats{Concepts: 2, Unchanged: 2, Complete: true},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs strings.Builder
+			// landedErr is what the other write answered.
+			var landedErr error
+			w := &lateWriter{Store: teststore.Store(t)}
+			svc := New(w, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+			root := writeFiles(t, map[string]string{
+				"a.md": importNote("A", "Text A."), "b.md": importNote("B", "Text B."),
+			})
+			_, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+			require.NoError(t, err)
+			tok := token(t, svc, store.ScopeWrite)
+			for rel, content := range tt.files {
+				require.NoError(t, writeFile(root, rel, content))
+			}
+			w.land = func(ctx context.Context) {
+				_, _, landedErr = svc.PutConcept(ctx, tok, "kb", tt.path, importNote(strings.ToUpper(tt.path), tt.text))
+			}
+
+			st, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+			require.NoError(t, err, "a file left alone is no failed import")
+			require.True(t, w.landed, "the other write landed between the read and the writes")
+			require.NoError(t, landedErr, "the other write landed")
+			want := tt.want
+			want.Pending = st.Pending
+			assert.Equal(t, want, withoutLint(st))
+			got, err := svc.GetConcept(t.Context(), tok, "kb", tt.path)
+			require.NoError(t, err)
+			assert.Equal(t, tt.version, got.Version)
+			assert.Contains(t, got.Content, tt.text, "what the other way wrote stands")
+			if tt.want.Conflicts > 0 {
+				// A path alone is not quoted on the line; two, with the space between them, are.
+				assert.Contains(t, logs.String(), fmt.Sprintf(`count=%d paths=[%s]`, tt.want.Conflicts, tt.path), "the file is named among those left alone")
+			}
+		})
 	}
 }

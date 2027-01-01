@@ -155,8 +155,12 @@ func TestMemoryDigestIsCutByTheByteBudget(t *testing.T) {
 	}
 	assert.Len(t, seen, 8, "the two pages name every change once")
 
+	// A budget that cannot hold one change's row is an error naming the budget; the refusal is within
+	// the budget too (docs/mcp.md §4): under one this small its own text is cut, and its head names it.
 	tiny := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: 60})), token: f.plain[tokenReader]}
-	assert.Contains(t, tiny.fails(toolMemoryDigest, `{"bundle":"ops","since":0}`), "cannot hold one change's row")
+	refused := tiny.fails(toolMemoryDigest, `{"bundle":"ops","since":0}`)
+	assert.Contains(t, refused, "the byte budget (", "an error naming the budget, not an empty page")
+	assert.Contains(t, refused, markerAt, "the refusal's text is within the budget")
 	// A baseline needs no row.
 	assert.Empty(t, tiny.must(toolMemoryDigest, `{}`)["changes"])
 }

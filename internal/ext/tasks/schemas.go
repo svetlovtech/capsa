@@ -6,7 +6,7 @@ package tasks
 const taskCreateSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "title": {"type": "string", "minLength": 1, "description": "One line"},
     "description": {"type": "string", "description": "One sentence: what it is; the work goes in body"},
     "path": {"type": "string", "description": "Omit: tasks/<slug of the title>"},
@@ -21,7 +21,7 @@ const taskCreateSchema = `{
 const taskListSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "The bundle to list; leave out only with assignee"},
+    "bundle": {"type": "string", "maxLength": 100, "description": "The bundle to list; leave out only with assignee"},
     "assignee": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._@-]{1,64}$", "description": "The account the tasks are addressed to: a login, or mine for the account your token was made for; unassigned: the tasks addressed to nobody. With it, and no bundle: every bundle you read, by slug"},
     "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled", "all"], "description": "Default: open"},
     "prefix": {"type": "string", "description": "A path prefix"},
@@ -37,7 +37,7 @@ const taskListSchema = `{
 const taskClaimSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "path": {"type": "string", "description": "This task (renews when this token holds it)"},
     "next": {"type": "boolean", "description": "The next ready task under prefix, instead of path"},
     "prefix": {"type": "string", "description": "A path prefix"},
@@ -54,7 +54,7 @@ const taskClaimSchema = `{
 const taskUpdateSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "path": {"type": "string"},
     "action": {"type": "string", "enum": ["complete", "fail", "cancel", "assign", "seen", "declined", "release", "reopen"]},
     "assign": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9._@-]{0,64}$", "description": "With assign: the addressee's login, an account of this installation given the bundle; an empty string clears the addressee"},
@@ -69,7 +69,7 @@ const taskUpdateSchema = `{
 const taskNoteSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "path": {"type": "string"},
     "text": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Where you stopped, for the next holder: 1 to 2000 characters after trimming"}
   },

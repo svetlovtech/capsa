@@ -152,7 +152,8 @@ itself, so a chunk is findable by its words from the moment it is written.
     give and take its members, and list the live tokens restricted to it.
   - **The whole installation — 403:** `GET /api/admin/status`, `/stats`,
     `/usage`, `/queries`, `/audit`, `/journal`, `/tokens` (listing, creating,
-    revoking), the six routes of `/api/admin/users`, and `POST
+    revoking) and a token's webhook (`PUT /api/admin/tokens/{id}/webhook`,
+    set or cleared), the six routes of `/api/admin/users`, and `POST
     /api/admin/bundles`.
 
   A restricted admin token never sees another bundle's slug, title or

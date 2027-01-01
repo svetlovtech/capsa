@@ -20,8 +20,10 @@ const (
 )
 
 // pinnedSingleProperties are the single shape's properties in memory_store's input schema, compact.
+// bundle carries the slug's own bound, as on every tool: a name over it is refused by its length, never
+// quoted by a refusal of the service's.
 var pinnedSingleProperties = map[string]string{
-	"bundle":           `{"type":"string"}`,
+	"bundle":           `{"type":"string","maxLength":100}`,
 	"path":             `{"type":"string"}`,
 	"content":          `{"type":"string","minLength":1,"description":"The whole file: ---, frontmatter with a type, ---, markdown. YAML: a value with a colon-space or a space-hash is quoted"}`,
 	"expected_version": `{"type":"integer","minimum":0,"description":"Absent: no check. 0: the concept must not exist. n: the stored version the write expects"}`,
