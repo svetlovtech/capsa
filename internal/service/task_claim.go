@@ -251,7 +251,8 @@ func (s *Service) undoClaim(ctx context.Context, repo store.Tasks, b *store.Bund
 
 // RenewTask extends the lease of a task the token holds to now + the lease length; no version is
 // written. Only the token that claimed may: another token gets ErrForbidden, and a lease that ran out
-// is not extended — claim again. The lease keeps its holder. A renewal that
+// is not extended — claim again. A task that is not in progress is not renewed (ErrInvalidTask): the
+// refusal comes before the renewal lands and extends nothing. The lease keeps its holder. A renewal that
 // waited for a move of the base is made again in the base's database (onMoved).
 func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ClaimedTask, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
@@ -262,6 +263,18 @@ func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, concept
 		c, err := s.task(ctx, repo, b, conceptPath)
 		if err != nil {
 			return nil, err
+		}
+		// The lease first, then the status (inProgress): asked of a lease the read names as the token's own,
+		// and before the renewal lands — a refusal extends nothing. The read refuses nothing by itself: a lease
+		// the renewal does not find is explained where it stands (leaseLost), in the database the base is in.
+		held, has, err := repo.GetTaskLease(ctx, c.ID)
+		if err != nil {
+			return nil, wrap("get task lease", err)
+		}
+		if has && held.TokenID == tok.ID {
+			if err := inProgress(c, "renew"); err != nil {
+				return nil, err
+			}
 		}
 		lease, ok, err := repo.RenewTaskLease(ctx, b.ID, c.ID, tok.ID, s.lease())
 		if err != nil {
@@ -335,10 +348,14 @@ func noteTextOf(given, what string) (string, error) {
 	return text, nil
 }
 
-// releaseTaskWith is the release with or without a handoff: held, the write, the lease released after.
+// releaseTaskWith is the release with or without a handoff: held, the status, the write, the lease
+// released after.
 func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, conceptPath, handoff string) (*releasedTask, error) {
 	b, repo, c, lease, err := s.held(ctx, tok, slug, conceptPath)
 	if err != nil {
+		return nil, err
+	}
+	if err := inProgress(c, "release"); err != nil {
 		return nil, err
 	}
 	out, err := s.releaseHeld(ctx, tok, b, c, &lease, handoff)
@@ -363,7 +380,8 @@ func (s *Service) releaseHeld(ctx context.Context, tok *store.Token, b *store.Bu
 
 // held resolves the bundle, the task and the lease the token holds on it: complete, fail and release
 // are the holder's alone. A lease that ran out still names its holder until another token takes the
-// task — work that is done can still be recorded.
+// task — work that is done can still be recorded. The status is asked after the lease and never before
+// it (inProgress).
 func (s *Service) held(ctx context.Context, tok *store.Token, slug, conceptPath string) (*store.Bundle, store.Store, *store.Concept, store.TaskLease, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
@@ -384,6 +402,18 @@ func (s *Service) held(ctx context.Context, tok *store.Token, slug, conceptPath 
 		return nil, nil, nil, lease, heldByAnother(c.Path, lease.Holder)
 	}
 	return b, repo, c, lease, nil
+}
+
+// inProgress is the status's word on complete, fail, release and a renewal: each is a transition of a
+// claimed task and starts from in_progress alone — a closed task stays closed until it is reopened, and
+// an open task is not closed or given back under a lease a claim left on it. Asked once the lease is
+// the token's (held), never before it: a task nobody holds is not claimed, whatever its status. The
+// refusal names the status and the transition; identifiers only.
+func inProgress(c *store.Concept, transition string) error {
+	if st := okf.TaskStatusOf(c.Status); st != okf.TaskInProgress {
+		return fmt.Errorf("%w: %s is %s, not in progress — %s refused", ErrInvalidTask, c.Path, st, transition)
+	}
+	return nil
 }
 
 // heldByAnother answers a task write refused because another token holds the lease: the task and
