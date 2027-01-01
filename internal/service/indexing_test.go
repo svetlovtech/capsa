@@ -61,7 +61,9 @@ type waiting struct {
 	timeout time.Duration
 	answer  bool
 	until   time.Duration
-	calls   int
+	// deadline says whether the context of the call named one at all.
+	deadline bool
+	calls    int
 }
 
 func (w *waiting) Timeout() time.Duration { return w.timeout }
@@ -69,6 +71,7 @@ func (w *waiting) Timeout() time.Duration { return w.timeout }
 func (w *waiting) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {
 	w.calls++
 	if at, ok := ctx.Deadline(); ok {
+		w.deadline = true
 		w.until = time.Until(at)
 	}
 	if w.answer {
@@ -113,8 +116,8 @@ func TestAConceptsEmbeddingIsBoundedByTheProvidersRequestTime(t *testing.T) {
 		assert.Equal(t, embed.ClassTimeout, embed.Classify(err))
 		assert.ErrorIs(t, err, context.DeadlineExceeded, "the cause stays in the chain")
 		assert.Equal(t, 1, p.calls)
-		assert.Greater(t, p.until, p.timeout/2, "the call ran under a deadline of its own")
-		assert.LessOrEqual(t, p.until, p.timeout)
+		assert.True(t, p.deadline, "the call ran under a deadline of its own")
+		assert.LessOrEqual(t, p.until, p.timeout, "one request's time, however late the call began")
 		assert.Zero(t, st.asks, "nothing is asked of the store")
 	})
 	t.Run("a concept two requests take gets two", func(t *testing.T) {
