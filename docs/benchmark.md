@@ -56,6 +56,19 @@ Paired question by question (`capsa eval compare`): at five, 42 questions found 
 
 **The pass's cost.** A base made by the rule before is made again by the worker of `capsa serve` or by `capsa index`: the words of 5,758 chunks were made in 6.96 s wall — the command whole, with its `ANALYZE`, on a host that ran other lanes — 827 chunks a second. Until a chunk is made again, it is searched as it was.
 
+## An Arabic word is reduced to its stem (2026-12-25)
+
+A term of Arabic letters goes through the Snowball Arabic stemmer, ported by hand beside the Russian and the English ones, no module added (`fts_norm_ar.go`), and a query's terms by the same function: the article and the endings of the sound plurals go, so a plural meets its singular with the article and without it. Two rules stand beside the definition: the ات of a sound plural without the article is cut whole, where the definition left the plural's alif, and the article goes before the definition runs, so a word with its article is stemmed as the same word without it.
+
+Measured on 2026-12-25 through the product in the word mode, on ten documents and thirty questions:
+
+| The words through the product, on the Arabic stand | R@5 | R@10 | MRR@10 |
+|---|---|---|---|
+| The port as published, and with the first rule | 66.7 | 66.7 | 0.667 |
+| With both rules beside the definition | 60.0 | 60.0 | 0.600 |
+
+With both rules, الحيوانات asked by الحيوان is a term's now and was the nearest words', and البلدان asked by بلد is no term's now. SciFact's 300 do not move by the word leg: R@5 86.3, R@10 90, MRR@10 0.783 before and after.
+
 ## When the words find nothing, the nearest words answer (2026-12-12)
 
 **Made, and kept: a query one letter off a word found no concept, and an empty answer was the whole of it.** Now, when the word search answers no row — in the hybrid, when neither leg does — the chunks nearest to the query by trigram similarity answer in their place, and the answer says so: `fallback: "similar"`. **A word is still matched whole whenever the words find something**: the fallback runs at zero alone, and the reranker is not asked of its order. The measure is `pg_trgm`'s `word_similarity()`, the query against the nearest extent of a chunk over the normalised words, at 0.6 — the engine's default — and at most twenty chunks. `similarity()` of a short query against a whole chunk was measured first and is not the measure: it is small for every chunk — 0.25 for a word one letter off the chunk that carries it — so a threshold on it separates nothing. With `CAPSA_FTS_NORM=0` the fallback answers nothing: it reads the normalised column alone, and no index is built over a chunk's text.
