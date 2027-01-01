@@ -188,6 +188,7 @@ func Users(t *testing.T, newStore factory) {
 		r := newStore(t)
 		ctx := t.Context()
 		ada := mustUser(t, r, "ada", hashOfAda)
+		mustUser(t, r, "bob", hashOfBob) // a second admin: the last one who can sign in is never disabled
 		live := mustSession(t, r, ada, 1, sessionTTL)
 		ranOut := mustSession(t, r, ada, 2, -time.Minute)
 
@@ -331,6 +332,7 @@ func Users(t *testing.T, newStore factory) {
 		r := newStore(t)
 		ctx := t.Context()
 		ada := mustUser(t, r, "ada", hashOfAda)
+		mustUser(t, r, "bob", hashOfBob) // a second admin: the last one who can sign in is never disabled
 		row := &store.AuditRow{Actor: harnessCLI, Action: "user.disable"}
 		require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, row))
 		first, err := r.GetUser(ctx, ada.ID)
