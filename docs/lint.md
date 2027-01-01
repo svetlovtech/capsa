@@ -140,7 +140,16 @@ links of its body — is asked once, eight at a time, by `HEAD` and on 405 or 50
 by `GET`, ten seconds an ask. A 401, a 403, a 429 and a redirect that ends well
 are answers; a 404, a 410, a 5xx and a URL that does not answer are findings, on
 every line the URL is written on, with the URL's query and fragment left out. The
-URLs are asked from the machine the command runs on, whatever host they name.
+URLs are asked from the machine the command runs on, through the door
+`memory_attach` fetches by: an address that is not on the public Internet — a
+loopback, a private range, link-local, a name that resolves to one — is refused
+before a connection is made and is a finding, a URL that cannot be reached; a
+redirect is asked by the same rule, three at the most; and `CAPSA_FETCH_ALLOW`
+lifts the refusal, read as every door reads it — the env files in their order,
+then the environment — and on its own: no other setting is read for a
+directory's lint, so one that does not load does not hide it; a
+`CAPSA_FETCH_ALLOW` that does not load is the command's error, not a URL that
+cannot be reached.
 Without the flag the linter makes no network call, and a stored bundle is never
 asked for: the service has no such door.
 
