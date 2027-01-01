@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/fetch"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -38,7 +40,9 @@ func newLintCmd(c *cli) *cobra.Command {
 An error means the bundle is not conformant, or a file cannot be read as OKF. A warning is a SHOULD of
 the spec that is violated, or something an agent will trip on. An info is worth knowing: trust,
 staleness, history, structure. --check-urls asks the external URLs of a concept whether they answer
-(CAPSA-W010, a warning: no answer in ten seconds, a 404, a 410 or a 5xx); without it the linter
+(CAPSA-W010, a warning: no answer in ten seconds, a 404, a 410 or a 5xx), through the door memory_attach
+fetches by: an address that is not on the public Internet is refused, not connected to, and is a URL that
+cannot be reached — CAPSA_FETCH_ALLOW lifts the refusal. Without the flag the linter
 makes no network call, and a stored bundle is never asked for. The spec is permissive on purpose: a conformant bundle has zero errors
 however ugly it is. ` + "`capsa lint --rules`" + ` lists every rule.
 
@@ -80,7 +84,7 @@ would change something; 2 for a usage error.`,
 	cmd.Flags().BoolVar(&strict, "strict", false, "warnings fail too")
 	cmd.Flags().BoolVar(&fix, "fix", false, "apply the fixes that are deterministic and lossless; a dry run without --yes")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write the fixes (the directory, or new versions of the concepts)")
-	cmd.Flags().BoolVar(&checkURLs, "check-urls", false, "ask the external URLs of a concept whether they answer (CAPSA-W010); without it the linter makes no network call. With --dir alone")
+	cmd.Flags().BoolVar(&checkURLs, "check-urls", false, "ask the external URLs of a concept whether they answer (CAPSA-W010), through the door memory_attach fetches by: an address that is not on the public Internet is refused, and CAPSA_FETCH_ALLOW lifts it; without it the linter makes no network call. With --dir alone")
 	return cmd
 }
 
@@ -163,7 +167,13 @@ func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format stri
 	}
 	var urls *http.Client // nil: CAPSA-W010 does not run and nothing is asked
 	if checkURLs {
-		urls = &http.Client{Timeout: urlAskTimeout}
+		// The fetch's door: a URL in another's hand is an address to refuse unless it is on the public Internet —
+		// CAPSA_FETCH_ALLOW lifts the refusal, read as every door reads it: the env files in their order, then the
+		// environment. A configuration that does not load is not this command's to report — a directory's lint
+		// needs no server —, and where the setting was not read the refusal stays the default's. The linter words a
+		// refusal as a URL that cannot be reached.
+		cfg, _, _ := capsa.LoadConfigFrom(os.Getenv("ENV_FILE"))
+		urls = fetch.Client(fetch.Options{Allow: cfg.FetchAllow, Timeout: urlAskTimeout})
 	}
 	report, err := lintScanned(cmd.Context(), dir, b, urls)
 	if err != nil {
