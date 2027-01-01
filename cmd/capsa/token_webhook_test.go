@@ -46,4 +46,13 @@ func TestTokenCreateWebhook(t *testing.T) {
 	assert.NotContains(t, out.stdout, "sk-capsa-", "nothing was minted")
 	code, _ = runArgs(t, cmdToken, "revoke", flagName, "never")
 	assert.Equal(t, exitFail, code, "a refused address mints no token")
+
+	// A token without the read scope is refused the feed at every door, and a webhook is its feed posted: named
+	// with one, the rule is named and nothing is minted.
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "writer", "--scopes", "write", "--webhook", address)
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "invalid webhook address: a webhook is the address a change the token may read is posted to")
+	assert.NotContains(t, out.stdout, "sk-capsa-", "nothing was minted")
+	code, _ = runArgs(t, cmdToken, "revoke", flagName, "writer")
+	assert.Equal(t, exitFail, code, "a token without read is given no webhook and mints none")
 }
