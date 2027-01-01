@@ -1,7 +1,6 @@
 package filetext
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"regexp"
@@ -16,10 +15,31 @@ import (
 // paragraphs, lists, code, links, emphasis, quotes and tables. The head is not
 // read. An element no Markdown holds — a frame, a control of a form, a drawing —
 // is counted, and said once.
-func readHTML(_ context.Context, _ *Reader, src *source) (*draft, error) {
-	doc, err := html.Parse(bytes.NewReader(src.data))
+//
+// The page's tree is bounded as any document's (tree.go): its tokens are counted
+// before a node is made, the parser is stopped at the memory of a tree at the
+// bound, and the tree that stands is measured — nodes and depth — before a walk
+// of this file goes into it. The walks recurse a level; none goes deeper than
+// maxTreeDepth, and the text a nest of inline elements rebuilds a level is
+// bounded with it.
+func readHTML(ctx context.Context, _ *Reader, src *source) (*draft, error) {
+	tokens, err := countHTML(src.data, maxTreeNodes)
 	if err != nil {
+		return nil, err
+	}
+	doc, err := html.Parse(newParseReader(ctx, src.data, tokens.longest))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("the document was not read: %w", ctx.Err())
+		}
 		return nil, fmt.Errorf("the HTML document cannot be parsed: %w", err)
+	}
+	nodes, depth := htmlBounds(doc)
+	switch {
+	case depth > maxTreeDepth:
+		return nil, &treeError{what: "levels", got: depth, max: maxTreeDepth}
+	case nodes > maxTreeNodes:
+		return nil, &treeError{what: "nodes", got: nodes, max: maxTreeNodes}
 	}
 	m := &toMarkdown{unread: map[string]int{}}
 	m.children(bodyOf(doc))

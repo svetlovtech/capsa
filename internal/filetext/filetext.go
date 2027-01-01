@@ -23,6 +23,12 @@
 //     Result.Omitted. When no heading starts within the bound, the first section
 //     runs past it by itself: it is cut at the end of a line and counted among
 //     those left out. A rune is never cut.
+//   - A tree: 256 levels and 1,000,000 nodes — maxTreeDepth and maxTreeNodes in
+//     tree.go. A document is a tree before it is a text — a DOCX and an XLSX
+//     from their XML, an HTML page by golang.org/x/net/html — and a small
+//     document names a huge one: a part of 6 MB names 2,000,000 elements. A
+//     document whose tree is over either bound is refused whole, ErrTreeBound
+//     naming the bound.
 //
 // No model is called, and no document leaves the process but a PDF — read by
 // the command the administrator names, through a pipe and never a shell, in
