@@ -265,10 +265,16 @@ itself, so a chunk is findable by its words from the moment it is written.
   refuses an old timestamp. A listing shows the address's host and whether a
   secret stands — never the secret. The address is refused unless it is
   `https` with a host, a port of 443 or none, no userinfo and no fragment — and
-  loopback and private addresses are refused, by the literal and by what the
-  host resolves to at the check (`localhost`, `127.0.0.0/8`, `::1`, the RFC
-  1918 ranges, link-local, unique-local): a webhook is never a door back into
-  the server's own network. **An operator must know two things.** A webhook
+  the host must be on the public Internet: loopback, the private ranges,
+  link-local, the unspecified address and multicast are refused, and so are the
+  ranges that are neither private nor public — the shared address space of an
+  overlay network (`100.64.0.0/10`, where a tailnet's addresses are) and IPv6's
+  ways of carrying an address of IPv4 among them, so `[64:ff9b::c0a8:0101]`
+  does not name `192.168.1.1` past the rule. It is the rule `memory_attach`
+  fetches a file by, written once for both, and no setting lifts it for a
+  webhook. It is asked by the literal and by what the host resolves to at the
+  check (`localhost` by its name too), and once more at the dial: a webhook is
+  never a door back into the server's own network. **An operator must know two things.** A webhook
   sees the change feed of the bundles its token may read — the token's
   restriction and the currency rule hold as on every read, and the token's own
   writes are posted too — so the receiver is told everything an audit of those

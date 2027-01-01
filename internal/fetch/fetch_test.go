@@ -105,36 +105,27 @@ func TestPrivateAddressesAreRefused(t *testing.T) {
 	assert.Zero(t, hits.Load(), "no refused address was connected to: the unspecified one reaches the fixture")
 }
 
-func TestNotPublic(t *testing.T) {
-	cases := []struct {
-		ip  string
-		why string
-	}{
-		{"127.0.0.1", "loopback"},
-		{"::1", "loopback"},
-		{"10.0.0.1", "in a private range"},
-		{"172.16.0.1", "in a private range"},
-		{"192.168.1.1", "in a private range"},
-		{"fd00::1", "in a private range"},
-		{"169.254.169.254", "link-local"},
-		{"fe80::1", "link-local"},
-		{"0.0.0.0", "the unspecified address"},
-		{"::", "the unspecified address"},
-		{"224.0.0.1", "multicast"},
-		{"ff02::1", "multicast"},
-		{"100.64.0.1", "in a range kept in reserve"},
-		{"240.0.0.1", "in a range kept in reserve"},
-		{"64:ff9b::a9fe:a9fe", "in a range kept in reserve"},
-		{"2002:0a00:0001::1", "in a range kept in reserve"},
-		{"1.1.1.1", ""},
-		{"8.8.8.8", ""},
-		{"93.184.216.34", ""},
-		{"2606:4700::1111", ""},
-		{"2a00:1450:4001:81b::200e", ""},
+// literal is an address as a URL's host spells it: an IPv6 one between brackets.
+func literal(ip string) string {
+	if netip.MustParseAddr(ip).Is6() {
+		return "[" + ip + "]"
 	}
-	for _, tc := range cases {
-		t.Run(tc.ip, func(t *testing.T) {
-			assert.Equal(t, tc.why, notPublic(netip.MustParseAddr(tc.ip)))
+	return ip
+}
+
+// The fetch refuses by its door every range the rule keeps in reserve: the rows are read from the rule itself, the
+// list a webhook's tests are asked of too (internal/service), so the two doors cannot refuse apart. Nothing is
+// dialed: the refusal comes before the connection.
+func TestTheReservedRangesAreRefused(t *testing.T) {
+	for _, p := range httpx.ReservedRanges() {
+		ip := p.Addr().Next().Next()
+		t.Run(p.String(), func(t *testing.T) {
+			res, err := Fetch(context.Background(), "http://"+literal(ip.String())+"/spec.txt",
+				Options{MaxBytes: kib, Timeout: 10 * time.Second})
+			require.Nil(t, res)
+			refused := refusedBy(t, err)
+			assert.Equal(t, ip.String(), refused.Addr.String())
+			assert.Equal(t, "in a range kept in reserve", refused.Why)
 		})
 	}
 }
