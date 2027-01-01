@@ -42,7 +42,9 @@ const (
 	// allowed in a line: the stub's answer.
 	allowed = "200"
 	// theInstallation: a route of the installation — an admin's alone, a session's and a token's. The users'
-	// six routes are of it: a member's session is refused by all six.
+	// six routes are of it: a member's session is refused by all six. A bearer restricted to some bases passes
+	// the gate, which asks the scope alone: its 403 is the handler's door, and the real handlers say it
+	// (TestTheMatrixOfRightsRefusesTheInstallationToARestrictedToken).
 	theInstallation = "200 403 403 403 403 401"
 	// anOwnersLine: a line of an owner of the base it names — the management of a base. An administrator's session
 	// and an owner's reach it; a member at read or at write is refused by the door owning, naming the level; a
@@ -347,6 +349,37 @@ func TestTheMatrixOfRights(t *testing.T) {
 		assert.True(t, asked[key], "a line of the matrix names a route the table has not: %s", key)
 	}
 	assert.Len(t, matrixOf, len(asked), "every route of the table has its line, and no line is spare")
+}
+
+// The half of the installation's class the stubs cannot say (docs/roles.md): the gate holds a bearer to the
+// admin scope alone, so a token restricted to some bases passes it, and whether it is answered is its
+// handler's door (wholeInstallation). Every row of the class is asked again, as such a token, of the real
+// handlers: each answers 403, before anything is read or written. The reviewed set's three rows are the
+// exception by design — they ask nothing at the door and are scoped by the service, so a restricted bearer
+// reads and keeps the cases of the bases it is given alone (eval_cases_test.go).
+func TestTheMatrixOfRightsRefusesTheInstallationToARestrictedToken(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"`+slugOps+`"}`).status)
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	require.NoError(t, err)
+
+	const reviewedSet = "/eval/cases" // the three rows the service scopes to the token's bases
+	refused, scoped := 0, 0
+	for _, rt := range (&Handler{}).routes() {
+		key := rt.method + " " + rt.pattern
+		if rt.planned || !rt.admin || matrixOf[key] != theInstallation {
+			continue
+		}
+		if strings.HasPrefix(rt.pattern, reviewedSet) {
+			scoped++
+			continue
+		}
+		r := call(t, h, rt.method, prefix+matrixPath(rt.pattern, slugOps), restricted, "")
+		assert.Equal(t, http.StatusForbidden, r.status, "%s to a token restricted to a base: %s", key, r.raw)
+		refused++
+	}
+	assert.Equal(t, 3, scoped, "the reviewed set's rows alone are left to the service")
+	assert.Positive(t, refused, "the class has rows its handlers' door refuses")
 }
 
 // The door of the tool groups (docs/roles.md): a caller whose groups leave `tasks` out — the grant of a
