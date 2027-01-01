@@ -231,23 +231,51 @@ func markAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) (
 // pending or failed with the write's hash stands as it is, the worker's own attempts. Elsewhere, and where no row
 // of the kind stands, the row is marked as before (markAsset), which writes nothing where none stands. An
 // upload's row is never read for this, never claimed and never set anew. The answer says whether anything of the
-// row moved: it was set anew, a mark moved or a row was claimed.
-func renewAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) (bool, error) {
+// row moved: it was set anew, a mark moved or a row was claimed — and the hash the row cited before and cites
+// no more (freedHash).
+func renewAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) (moved bool, freed []string, err error) {
 	if a.Kind == store.AssetConnection {
-		var hash sql.NullString
+		var hash, sum sql.NullString
 		var state string
-		err := tx.QueryRowContext(ctx, `SELECT source_hash, state FROM assets WHERE concept_id = $1 AND kind = $2 FOR SHARE`, id, a.Kind).
-			Scan(&hash, &state)
+		err := tx.QueryRowContext(ctx, `SELECT source_hash, state, sha256 FROM assets WHERE concept_id = $1 AND kind = $2 FOR SHARE`, id, a.Kind).
+			Scan(&hash, &state, &sum)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return false, mapErr(err)
+			return false, nil, mapErr(err)
 		}
 		if err == nil && ((a.SourceHash != "" && (!hash.Valid || hash.String != a.SourceHash)) ||
 			(state == store.AssetGone && a.State != store.AssetGone)) {
-			return true, upsertAsset(ctx, tx, id, a)
+			if err := upsertAsset(ctx, tx, id, a); err != nil {
+				return false, nil, err
+			}
+			return true, freedHash(sum.String, a.SHA256), nil
 		}
 	}
 	n, err := markAsset(ctx, tx, id, a)
-	return n > 0, err
+	return n > 0, nil, err
+}
+
+// assetHash is the hash the asset's row cites under a concept — "" where no row stands or the row holds none,
+// a connection's file not fetched. The caller holds the concept's row, as every lane does before the asset's
+// is read: no two writes of one asset interleave.
+func assetHash(ctx context.Context, tx *sql.Tx, concept int64) (string, error) {
+	var sum sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT sha256 FROM assets WHERE concept_id = $1`, concept).Scan(&sum)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", mapErr(err)
+	}
+	return sum.String, nil
+}
+
+// freedHash names the hash an asset's row cited before a write set it anew and cites no more: the former,
+// where the row named one and the write names another.
+func freedHash(before, after string) []string {
+	if before == "" || before == after {
+		return nil
+	}
+	return []string{before}
 }
 
 // assetColumns is a row of the assets as GetAsset and AssetsWaiting read it.

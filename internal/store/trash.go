@@ -28,6 +28,17 @@ type TrashPage struct {
 	Next TrashCursor
 }
 
+// TrashPurge is what one request of the purge answers: how many concepts went, how many a live lease keeps
+// waiting, whether the page came back full — concepts may still stand to go —, and the hashes in the file store
+// the gone concepts' assets cited and no row of the database cites any more. Another database may cite them: the
+// service asks every one before the file store's Delete.
+type TrashPurge struct {
+	Gone  int64
+	Held  int64
+	More  bool
+	Freed []string
+}
+
 // TrashPageLimit is a page of a base's trash when the caller names no limit.
 const TrashPageLimit = 100
 

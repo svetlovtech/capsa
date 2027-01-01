@@ -185,8 +185,10 @@ type Concepts interface {
 	// request, so a refused row takes the purge back with it. A concept a live lease sits on is never purged,
 	// whoever holds it: it is counted held and waits for the pass after the lease runs out. A base moved to a
 	// database of its own is left to that database. The audit log, the journal and the query log keep their rows.
-	// more says the page came back full: concepts older than before may still stand.
-	PurgeTrash(ctx context.Context, before time.Time, limit int, audit AuditRow) (gone, held int64, more bool, err error)
+	// more says the page came back full: concepts older than before may still stand. freed names the hashes in
+	// the file store the gone concepts' assets cited, read in the same request: the bytes go after the row, by the
+	// service, once no database cites them (TrashPurge).
+	PurgeTrash(ctx context.Context, before time.Time, limit int, audit AuditRow) (TrashPurge, error)
 	MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing, native []string, total int, err error)
 	UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error)
 	UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error)
@@ -528,6 +530,15 @@ type Files interface {
 	// by their hash — as an asset's do — and its row is written with no bytes in the column; nil, and they stay in
 	// the column as they always did. A read answers the same bytes from either place. Called before the first write.
 	SetFileStore(fs BlobFileStore)
+	// CitedHashes answers, of the hashes given, those a row of this database cites in the file store: an asset's
+	// (assets.sha256) or a Document's source moved there (blobs.sha256 with no bytes in the column). A hash
+	// nothing cites here may be cited in another database — the service asks every one before the file store's
+	// Delete. An empty list is an empty answer and no statement.
+	CitedHashes(ctx context.Context, hashes []string) ([]string, error)
+	// HashesOfBase is every hash a base's rows cite in the file store, each once: its assets' and its Documents'
+	// sources moved there — what the base's deletion frees in this database. A base of another database answers
+	// none here: its rows are where it lives.
+	HashesOfBase(ctx context.Context, b *Bundle) ([]string, error)
 }
 
 // Connections is the connections, a folder of a provider a bundle's files are followed by, and the assets a pass reads by the provider's id. Its types: connections.go (Connection, ListingPage, AbsentAsset).

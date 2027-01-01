@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 )
 
 // Store is a file store: the bytes of a blob under their hash, and nothing else of it. The bound of a write
@@ -15,16 +16,31 @@ import (
 // The errors are the store contract's own (store.ErrBlobInvalid, store.ErrBlobHash, store.ErrBlobTooLarge,
 // store.ErrNotFound), so a door words them as it words a Document's source. Nothing of a request reaches a
 // path: the name is the hash. The store's protection is the host's (docs/hardening.md).
+// Blob is one a store holds: its hash, its size and when it was put.
+type Blob struct {
+	SHA256  string
+	Size    int64
+	ModTime time.Time
+}
+
 type Store interface {
 	// Put stores the next size bytes of r under sha256 — 64 lower-case hex characters. A hash the store
-	// holds is no write: the stream is not read.
+	// holds is no write: the stream is not read, and the blob's time moves to now (ModTime).
 	Put(ctx context.Context, sha256 string, size int64, r io.Reader) error
 	// Open answers a blob's bytes as they were stored; the caller closes them. An unknown blob is
 	// store.ErrNotFound.
 	Open(ctx context.Context, sha256 string) (io.ReadCloser, error)
 	// Stat answers the size the store knows. An unknown blob is store.ErrNotFound.
 	Stat(ctx context.Context, sha256 string) (int64, error)
-	// Delete takes a blob nothing cites: the service asks, never the store.
+	// ModTime answers when the blob was last put: by a write, or by a Put of a hash the store held. The
+	// service takes no blob put a moment ago — a write stands between its Put and its row, and for that
+	// time nothing cites the hash. An unknown blob is store.ErrNotFound.
+	ModTime(ctx context.Context, sha256 string) (time.Time, error)
+	// List visits every blob the store holds, in the order of its names, and what is not a blob of the
+	// store's own is left out. A visit that answers an error ends the list with it.
+	List(ctx context.Context, visit func(Blob) error) error
+	// Delete takes a blob nothing cites: the service asks, never the store. A blob the store holds not is
+	// store.ErrNotFound.
 	Delete(ctx context.Context, sha256 string) error
 }
 

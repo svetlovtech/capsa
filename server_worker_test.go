@@ -520,11 +520,11 @@ func passNamed(t *testing.T, list []workerPass, name string) workerPass {
 
 // The worker's passes are a list: a pass a row, in the order the worker runs them — the lease janitor first, the
 // plugin's two at their places — the start's passes at the first tick alone, the indexing with a provider alone.
-// The hour's five carry a stamp of their own, a field of the stamps, and run by it. A unit test: the list is built
+// The hour's six carry a stamp of their own, a field of the stamps, and run by it. A unit test: the list is built
 // from a server that started nothing.
 func TestTheWorkersPassesAreAList(t *testing.T) {
 	every := []string{"release-expired-tasks", "expire-sessions", "deliver-webhooks", "sync-connections", "close-idle-base-stores", "fold-query-log",
-		"prune-query-log", "fold-journal", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins"}
+		"prune-query-log", "fold-journal", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "sweep-files", "reload-plugins"}
 	start := []string{"relink-at-start", "fill-task-ranks", "note-no-user"}
 	for _, tt := range []struct {
 		name     string
@@ -555,7 +555,8 @@ func TestTheWorkersPassesAreAList(t *testing.T) {
 	all := s.allPasses(true)
 	inOrder := passNames(all)
 	hourly := map[*time.Time]string{&s.stamps.queryLog: "prune-query-log", &s.stamps.journal: "prune-journal",
-		&s.stamps.versions: "prune-versions", &s.stamps.trash: "purge-trash", &s.stamps.readsWeek: "prune-reads-weekly"}
+		&s.stamps.versions: "prune-versions", &s.stamps.trash: "purge-trash", &s.stamps.readsWeek: "prune-reads-weekly",
+		&s.stamps.files: "sweep-files"}
 	for _, p := range all {
 		if name, ok := hourly[p.Stamp]; ok {
 			assert.Equal(t, name, p.Name, "an hour's pass notes its run in its own field of the stamps")

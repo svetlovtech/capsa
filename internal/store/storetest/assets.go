@@ -14,8 +14,8 @@ import (
 
 // Assets is the suite of the asset's row: beside its concept in the concept's own request, set anew by a
 // changed write and kept by one that changes nothing, refused whole with its concept, gone with the concept
-// for good — and a page of the assets that wait. A test seeds through the writes alone and asserts through
-// the reads: GetAsset and AssetsWaiting.
+// for good — and a page of the assets that wait, and the hashes a row cites in the file store. A test seeds
+// through the writes alone and asserts through the reads: GetAsset and AssetsWaiting.
 func Assets(t *testing.T, newStore factory) {
 	t.Helper()
 
@@ -35,6 +35,7 @@ func Assets(t *testing.T, newStore factory) {
 	t.Run("the pictures are a page pending for the model, judged and stamped by the pass", func(t *testing.T) {
 		thePicturesArePagedJudgedAndStamped(t, newStore)
 	})
+	t.Run("the hashes a row cites in the file store are answered", func(t *testing.T) { theHashesCitedAreAnswered(t, newStore) })
 }
 
 // thePicturesArePagedJudgedAndStamped: a picture's chunk — of an empty text — is listed pending for the model by the
@@ -353,25 +354,29 @@ func aChangedWriteSetsTheAssetRowAnew(t *testing.T, newStore factory) {
 		store.WriteOptions{ExpectedVersion: 1, Asset: upload("notes/two", assetSum(1), 5, store.AssetEmbedded)})
 	require.NoError(t, err)
 	assert.False(t, res.Changed)
+	assert.Empty(t, res.Freed, "a write that changes nothing frees no hash")
 	a, err := r.GetAsset(ctx, b, "notes/two")
 	require.NoError(t, err)
 	assert.Equal(t, store.AssetRead, a.State, "an unchanged write writes no row of the asset")
 
-	// Another file under the same path: the concept takes a version and the row its new facts.
+	// Another file under the same path: the concept takes a version, the row its new facts, and the write answers
+	// the hash the row cited before — the bytes are the service's to take once nothing cites them.
 	c := assetConcept(b.ID, "notes/two", "second")
 	res, err = r.UpsertConceptIn(ctx, c, b, "tok", store.WriteOptions{Asset: upload("notes/two", assetSum(2), 6, store.AssetRead)})
 	require.NoError(t, err)
 	assert.True(t, res.Changed)
+	assert.Equal(t, []string{assetSum(1)}, res.Freed, "the write frees the hash the row cited before")
 	a, err = r.GetAsset(ctx, b, "notes/two")
 	require.NoError(t, err)
 	assert.Equal(t, res.ID, a.ConceptID)
 	assert.Equal(t, assetSum(2), a.SHA256)
 	assert.Equal(t, int64(6), a.Size)
 
-	// A write of the path without an asset — an edit of the text — leaves the row.
+	// A write of the path without an asset — an edit of the text — leaves the row, and frees nothing.
 	c = assetConcept(b.ID, "notes/two", "third")
-	_, err = r.UpsertConceptIn(ctx, c, b, "tok", store.WriteOptions{})
+	res, err = r.UpsertConceptIn(ctx, c, b, "tok", store.WriteOptions{})
 	require.NoError(t, err)
+	assert.Empty(t, res.Freed)
 	a, err = r.GetAsset(ctx, b, "notes/two")
 	require.NoError(t, err)
 	assert.Equal(t, assetSum(2), a.SHA256, "the row is the write's that carries it, and no other's")
@@ -474,10 +479,11 @@ func theAssetRowGoesWithTheConceptForGood(t *testing.T, newStore factory) {
 	// one row for one concept, and the old one does not refuse it.
 	_, err = r.TrashConcept(ctx, b.ID, "shots/gone", store.WriteOptions{ExpectedVersion: res.Version + 1}, audit)
 	require.NoError(t, err)
-	gone, _, more, err := r.PurgeTrash(ctx, time.Now().Add(time.Hour), 10, store.AuditRow{Actor: "worker", Action: store.ActionConceptPurge})
+	p, err := r.PurgeTrash(ctx, time.Now().Add(time.Hour), 10, store.AuditRow{Actor: "worker", Action: store.ActionConceptPurge})
 	require.NoError(t, err)
-	require.Equal(t, int64(1), gone)
-	require.False(t, more)
+	require.Equal(t, int64(1), p.Gone)
+	require.False(t, p.More)
+	assert.Equal(t, []string{assetSum(1)}, p.Freed, "the purge answers the hash the gone asset cited: the bytes are the service's to take")
 	res, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/gone", "the text"), b, "tok",
 		store.WriteOptions{Asset: upload("shots/gone", assetSum(2), 2, store.AssetRead)})
 	require.NoError(t, err, "the create lane inserts its row under the concept made anew")

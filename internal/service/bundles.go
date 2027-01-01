@@ -398,12 +398,15 @@ func (s *Service) DeleteBundleAs(ctx context.Context, actor, slug, confirm strin
 // DeleteBundle removes a bundle with everything in it. A base in a database of its own loses its store first; the
 // home's row and the grants go as every base's do — one request, with its audit row — and the database is dropped
 // after: a row never names a database that is gone, and one the server refused to drop stands without a row, said
-// by the error, until an administrator drops it.
+// by the error, until an administrator drops it. The bytes of its files leave the file store after the row, once
+// no base cites them; what the base's rows cited is read before the door — a read that fails is logged and
+// answers nothing, and the worker's sweep takes the bytes.
 func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return err
 	}
+	freed := s.hashesOfBase(ctx, b)
 	own := s.baseStores != nil && b.Database != ""
 	if own {
 		s.baseStores.closeNamed(b.Database)
@@ -422,7 +425,25 @@ func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
 			return fmt.Errorf("the base %s is deleted, and its database %s stands: %w", slug, b.Database, err)
 		}
 	}
+	s.releaseFiles(ctx, freed, "a deleted base")
 	return nil
+}
+
+// hashesOfBase is what a base's rows cite in the file store, read where the base lives — the home, or a database
+// of its own. A read that fails is one line and answers nothing: the bytes are the sweep's then, and a base whose
+// database cannot be opened is deleted as every base's is.
+func (s *Service) hashesOfBase(ctx context.Context, b *store.Bundle) []string {
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		s.logger.Warn("capsa: what a base's files cite in the file store could not be read; the bytes are the sweep's", "base", b.Slug, "error", err)
+		return nil
+	}
+	freed, err := repo.HashesOfBase(ctx, b)
+	if err != nil {
+		s.logger.Warn("capsa: what a base's files cite in the file store could not be read; the bytes are the sweep's", "base", b.Slug, "error", err)
+		return nil
+	}
+	return freed
 }
 
 // ValidSlug says whether s is a slug — the one grammar, read by every door that keeps the identifier a

@@ -91,8 +91,10 @@ type purgeRow struct {
 // rows are deleted with everything the database's cascades take with them. Each deleted concept writes its audit
 // row last in the same transaction: a refused row takes the whole page back. The row is not a change of the
 // knowledge — the delete's row said it already — so it carries changed false and stands in no feed. A concept a
-// live lease sits on is outside the page's read and counted apart: it waits for the lease to run out.
-func (s *Store) PurgeTrash(ctx context.Context, before time.Time, limit int, audit store.AuditRow) (gone, held int64, more bool, err error) {
+// live lease sits on is outside the page's read and counted apart: it waits for the lease to run out. The hashes
+// the gone concepts' assets cited are read before the rows go, and answered: the bytes are the service's to take
+// once no database cites them.
+func (s *Store) PurgeTrash(ctx context.Context, before time.Time, limit int, audit store.AuditRow) (out store.TrashPurge, err error) {
 	if limit <= 0 {
 		limit = store.TrashPurgePage
 	}
@@ -120,7 +122,7 @@ func (s *Store) PurgeTrash(ctx context.Context, before time.Time, limit int, aud
 		}
 		// The lease's side of the bound: what waits is counted, never taken.
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM concepts
-			WHERE deleted_at IS NOT NULL AND deleted_at < $1 AND lease_token IS NOT NULL AND lease_until > now()`, before.UTC()).Scan(&held); err != nil {
+			WHERE deleted_at IS NOT NULL AND deleted_at < $1 AND lease_token IS NOT NULL AND lease_until > now()`, before.UTC()).Scan(&out.Held); err != nil {
 			return fmt.Errorf("%s: %w", opPurge, mapErr(err))
 		}
 		// Each base of the page is held once, as every write holds it: a base moved since the read — or gone — is
@@ -148,6 +150,11 @@ func (s *Store) PurgeTrash(ctx context.Context, before time.Time, limit int, aud
 		for i, c := range live {
 			ids[i] = c.id
 		}
+		// The hashes the page's assets cite, read under the page's locks and before the cascade takes the rows.
+		freed, err := citedBy(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
 		// The acronyms hang under the bundle, not the concept: their rows go with the concept here, or a concept
 		// written at the path later would answer the pairs of the one purged.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM acronyms a USING concepts c
@@ -172,14 +179,33 @@ func (s *Store) PurgeTrash(ctx context.Context, before time.Time, limit int, aud
 				return err
 			}
 		}
-		gone, more = n, len(page) == limit
+		out.Gone, out.More, out.Freed = n, len(page) == limit, freed
 		return nil
 	})
 	if err != nil {
-		return 0, 0, false, err
+		return store.TrashPurge{}, err
 	}
-	if gone > 0 {
+	if out.Gone > 0 {
 		s.wakeFeed()
 	}
-	return gone, held, more, nil
+	return out, nil
+}
+
+// citedBy is the hashes the assets under the concepts cite in the file store, each once and in the order of the
+// hashes: what the concepts' going frees, for the service to take once no database cites it.
+func citedBy(ctx context.Context, q querier, concepts []int64) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT a.sha256 FROM assets a WHERE a.concept_id = ANY($1) AND a.sha256 IS NOT NULL ORDER BY 1`, concepts)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", opPurge, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var sum string
+		if err := rows.Scan(&sum); err != nil {
+			return nil, fmt.Errorf("%s: %w", opPurge, mapErr(err))
+		}
+		out = append(out, sum)
+	}
+	return out, mapErr(rows.Err())
 }

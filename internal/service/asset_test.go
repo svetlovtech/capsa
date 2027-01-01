@@ -184,12 +184,14 @@ func TestAnAssetIsStoredInABucket(t *testing.T) {
 	assert.Equal(t, okf.AssetType, c.Type)
 	assert.Contains(t, string(c.Frontmatter), sumOf(content))
 
-	// The same file again: no change, and one call to the bucket — the ask for its hash.
-	calls := bucket.Calls()
+	// The same file again: no change, and the bucket is asked for its hash and the object copied onto itself —
+	// its time moves, as for any Put of a hash the store holds —, and no PUT is made.
+	calls, copies := bucket.Calls(), bucket.Copies()
 	again, err := putAsset(ctx, f, "docs/deploy.md", "text/markdown", "The deploy flow", content, &countingReader{r: bytes.NewReader(content)})
 	require.NoError(t, err)
 	assert.Equal(t, 1, again.Version)
-	assert.Equal(t, calls+1, bucket.Calls(), "a HEAD and no PUT")
+	assert.Equal(t, calls+2, bucket.Calls(), "a HEAD and a COPY, and no PUT")
+	assert.Equal(t, copies+1, bucket.Copies(), "the object's time moved")
 
 	// A stream not what its length declared: refused whole, no half an asset and no object.
 	_, err = putAsset(ctx, f, "short.txt", "text/plain", "", []byte("a longer note"), &countingReader{r: bytes.NewReader([]byte("short"))})
