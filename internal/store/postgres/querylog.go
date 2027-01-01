@@ -217,7 +217,7 @@ const queryStatsSQL = `WITH folded AS (
 	WHERE starts_with(name, $2) AND name <> $2
 ), tail AS (
 	SELECT tool, count(*)::bigint AS calls,
-		count(*) FILTER (WHERE mode = 'vector')::bigint AS vector_calls,
+		count(*) FILTER (WHERE split_part(mode, '+', 1) IN ('vector', 'hybrid'))::bigint AS vector_calls,
 		sum((data->>'latency_ms')::bigint) AS latency_sum,
 		sum((data->>'results')::bigint) AS results_sum,
 		max(at) AS last_at
@@ -229,9 +229,9 @@ SELECT tool, calls, vector_calls, latency_sum, results_sum, last_at FROM folded
 UNION ALL
 SELECT tool, calls, vector_calls, latency_sum, results_sum, last_at FROM tail`
 
-// QueryStats aggregates the query log per tool: the calls, how many of them in the vector mode (`vector`
-// exactly), the mean latency and result count, and when the tool was last used. Ordered by tool. A log with
-// no row and no counter aggregates to nothing.
+// QueryStats aggregates the query log per tool: the calls, how many of them asked the vectors (the modes
+// whose base is `vector` or `hybrid`, a `+rerank` suffix apart), the mean latency and result count, and when
+// the tool was last used. Ordered by tool. A log with no row and no counter aggregates to nothing.
 func (s *Store) QueryStats(ctx context.Context) ([]store.QueryStats, error) {
 	rows, err := s.db.QueryContext(ctx, queryStatsSQL, len(queryLogCounter)+1, queryLogCounter)
 	if err != nil {

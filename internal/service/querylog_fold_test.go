@@ -18,7 +18,7 @@ func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 	svc, repo := newService(t, embedtest.NewFake(store.VectorDim))
 	ctx := t.Context()
 	want := []store.QueryStats{
-		{Tool: toolAdminSearch, Calls: 2, AvgLatencyMs: 6.5, AvgResults: 1},
+		{Tool: toolAdminSearch, Calls: 2, VectorCalls: 1, AvgLatencyMs: 6.5, AvgResults: 1}, // its vector+rerank row asked the vectors
 		{Tool: toolMemorySearch, Calls: 5, VectorCalls: 3, AvgLatencyMs: 50, AvgResults: 2.8},
 	}
 	for _, e := range []struct {
@@ -78,7 +78,7 @@ func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 	st, err := svc.Stats(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []store.QueryStats{
-		{Tool: toolAdminSearch, Calls: 3, AvgLatencyMs: float64(16) / 3, AvgResults: float64(2) / 3},
+		{Tool: toolAdminSearch, Calls: 3, VectorCalls: 1, AvgLatencyMs: float64(16) / 3, AvgResults: float64(2) / 3},
 		want[1],
 	}, withoutTime(st), "a row after the fold is the tail")
 }
@@ -119,7 +119,7 @@ func TestPruneQueryLogKeepsTheStatisticsOfStats(t *testing.T) {
 	agrees := func(step string, calls int64) {
 		t.Helper()
 		want := []store.QueryStats{
-			{Tool: toolAdminSearch, Calls: 2, AvgLatencyMs: 6.5, AvgResults: 1},
+			{Tool: toolAdminSearch, Calls: 2, VectorCalls: 1, AvgLatencyMs: 6.5, AvgResults: 1},
 			{Tool: toolMemorySearch, Calls: calls, VectorCalls: 3, AvgLatencyMs: float64(250+(calls-5)*7) / float64(calls), AvgResults: float64(14+calls-5) / float64(calls)},
 		}
 		st, err := svc.Stats(ctx)
