@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **store** — `capsa restore` that fails at a later database leaves a base's database it made and restored standing, as its error says: the run took back every database it had made, the restored ones among them, so the home's registry named a database the server no longer had and the error said the opposite of what stood. The error now names every database by its state — restored and standing, or not restored —, and only what the run made and did not restore is taken back ([docs/postgresql.md](docs/postgresql.md), "A base in a database of its own").
+
 - **service, mcp** — `memory_changes` with a `path` that names no concept — `/`, `.md`, a space, `//`, every one inside the schema — is refused as an invalid path instead of answering the bundle's whole feed: narrowed to a path, the feed reads one concept's rows or an empty page where the bundle does not hold it, and a path that is no concept's is neither. The same from `since_time`.
 
 - **mcp** — `memory_search` refuses `open` beside `queries`: the call answered the `groups` as if `open` were absent — a group carries hits and no documents — so an argument a client sent was silently ignored. The refusal comes before any search is made and names the way on: one query with `open`, or the groups' paths through `memory_get`. `open: 0` stays what it is beside `query` — none ([docs/mcp.md](docs/mcp.md) §6).
