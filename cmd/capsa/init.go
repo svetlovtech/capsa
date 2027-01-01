@@ -146,7 +146,7 @@ func newInitCmd(c *cli) *cobra.Command {
 	cmd.Flags().StringVar(&in.httpPort, "http-port", initHTTPPort, "the port capsa answers on, on 127.0.0.1 (CAPSA_HTTP_PORT: the console and MCP at /mcp)")
 	cmd.Flags().StringVar(&in.databasePort, "database-port", initDatabasePort, "the port the database is published on, on 127.0.0.1 (CAPSA_DATABASE_PORT; with --docker)")
 	cmd.Flags().StringVar(&in.dataDir, "data-dir", "", "with --docker: the server's data on this existing directory of yours (CAPSA_DATA_DIR), on an encrypted disk by choice, in place of the named volume; the summary says whether the disk is encrypted")
-	cmd.Flags().BoolVar(&in.localEmbeddings, "local-embeddings", false, "also start the local embeddings model (COMPOSE_PROFILES=local-embeddings: a 5 GB image is pulled at up)")
+	cmd.Flags().BoolVar(&in.localEmbeddings, "local-embeddings", false, "also start the local embeddings model (COMPOSE_PROFILES=local-embeddings: a 240 MB image is pulled at up)")
 	cmd.Flags().StringVarP(&in.login, "login", "l", "", "the console's login (default: the OS user's name; none, "+initDefaultLogin+")")
 	cmd.Flags().BoolVarP(&in.passwordStdin, "password-stdin", "p", false, "read the password from the first line of the standard input (default: a terminal asks twice; without one the password is generated and shown once)")
 	cmd.Flags().StringVarP(&in.client, "client", "c", "", "also print the client's configuration for the agent token: "+strings.Join(clientNames(), ", "))

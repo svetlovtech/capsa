@@ -269,7 +269,7 @@ func (in *initOptions) askProviders(ctx context.Context, ask initAsker, envPath 
 // The ways of the embeddings, as a person is asked them.
 const (
 	initEmbedHosted = "A hosted provider: its base URL, its key and its model"
-	initEmbedLocal  = "The local model through Docker here: a 5 GB image to pull, 4.1 GB of memory while it runs; " +
+	initEmbedLocal  = "The local model through Docker here: a 240 MB image to pull, 4.1 GB of memory while it runs; " +
 		"the import of 898 concepts took 2 h 12 min on a 4-vCPU host's CPU, against 4.5 min hosted"
 	initEmbedEndpoint = "An embeddings server that already runs on this machine (OpenAI-compatible /embeddings)"
 	initEmbedNone     = "None for now: the words alone, a lesser search: by words the answer was among the first five " +
