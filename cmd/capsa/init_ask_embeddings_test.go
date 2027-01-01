@@ -107,7 +107,7 @@ func TestInitSetupAsksTheProviders(t *testing.T) {
 		initFromEnv + "FALLBACK_URL": true, initFromEnv + "FALLBACK_API_" + "KEY": true,
 		initKeyRerankURL: true, initKeyRerankModel: true, initKeyRerankKey: true}, in.decided,
 		"the local model clears the endpoint and a fallback with it: the old file's and the environment's give way to the answers")
-	assert.Contains(t, out.String(), "  2) The local model through Docker here: a 5 GB image to pull, 4.1 GB of memory while it runs; the import of 898 concepts took 2 h 12 min on a 4-vCPU host's CPU, against 4.5 min hosted\n")
+	assert.Contains(t, out.String(), "  2) The local model through Docker here: a 240 MB image to pull, 4.1 GB of memory while it runs; the import of 898 concepts took 2 h 12 min on a 4-vCPU host's CPU, against 4.5 min hosted\n")
 	assert.Contains(t, out.String(), "Choose 1-4 [4]: ")
 	assert.Contains(t, out.String(), "None for now: the words alone, a lesser search: by words the answer was among the first five hits for 58.6 % of 70 questions")
 	assert.Contains(t, out.String(), "Add one?\n  1) Not now\n  2) A hosted reranker")
