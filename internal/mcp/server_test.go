@@ -987,6 +987,7 @@ func TestLinksTruncatedSaysTheBudgetCut(t *testing.T) {
 	assert.Positive(t, len(page["links"].([]any)))
 	assert.True(t, page["truncated"].(bool), "the budget left rows out")
 	assert.True(t, page["has_more"].(bool))
+}
 
 // With the test server: open beside queries is refused before any search is made — a group's answer
 // carries hits and no documents, so an open asked there can be nothing but dropped. open 0 is the
