@@ -910,6 +910,9 @@ store does not hold is refused (404), the line names what to run, and the pass i
 			if from != "" && from != service.FromObsidian {
 				return usagef("--from knows obsidian alone, not %q", from)
 			}
+			if dir == "" || slug == "" {
+				return usagef("watch needs --dir and --slug")
+			}
 			// The door is read before the root's hook reads a file, as `capsa mcp` reads it.
 			var err error
 			plan, err = c.throughDoor(func() error { return cmd.Parent().PersistentPreRunE(cmd, nil) })
@@ -924,9 +927,6 @@ store does not hold is refused (404), the line names what to run, and the pass i
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if dir == "" || slug == "" {
-				return usagef("watch needs --dir and --slug")
-			}
 			cl, err := c.clientOf(plan)
 			if err != nil {
 				return err

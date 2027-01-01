@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -102,6 +103,92 @@ func TestRunExitCodes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A wrong flag is a usage error — exit 2, its sentence on stderr — answered before any configuration is read: on
+// a machine whose configuration is refused a person is told what to fix in the command, never in the
+// configuration, for a command whose flags were wrong.
+func TestAWrongFlagIsAnsweredBeforeTheConfiguration(t *testing.T) {
+	const (
+		server    = "http://127.0.0.1:1" // a made-up address: the door is read, never asked
+		fromUsage = "--from obsidian needs the database: the conversion runs where the database is"
+	)
+	// A server in the process's environment beside a setting that does not load: the configuration is refused
+	// under it, and the door is still known before any file is read.
+	badLevel := map[string]string{serverEnv: server, envLogLevel: "verbose"}
+	type invocation struct {
+		name    string
+		args    []string
+		setting map[string]string // beside the empty environment
+		want    string            // the sentence on stderr
+	}
+	clearSettings(t)
+	wrong := []invocation{
+		{name: "import without --dir", args: []string{cmdImport, flagSlug, "s"}, want: "import needs --dir and --slug"},
+		{name: "import --from obsidian against the environment's server, a setting that does not load",
+			args: []string{cmdImport, flagDir, "x", flagSlug, "s", "--from", "obsidian"}, setting: badLevel, want: fromUsage},
+		{name: "export without --slug", args: []string{cmdExport, flagDir, "x"}, want: "export needs --dir and --slug"},
+		{name: "export --since is not a cursor", args: []string{cmdExport, flagDir, "x", flagSlug, "s", "--since", "x"},
+			want: `--since is a cursor: the non-negative integer an earlier export printed as "cursor"`},
+		{name: "get --limit-bytes below zero", args: []string{"get", "kb", "a.md", "--limit-bytes", "-1"},
+			want: "--limit-bytes is 0 (the whole file) or more, got -1"},
+		{name: "get --section blank", args: []string{"get", "kb", "a.md", "--section", " "},
+			want: "--section names a heading of the body; a blank is no section"},
+		{name: "restore --sha256 is not a digest", args: []string{"restore", "b.cap", "--sha256", "x"},
+			want: `--sha256 is the 64 lower-case hex characters backup answered, got "x"`},
+		{name: "migrate-bases --yes with --dry-run", args: []string{"migrate-bases", "--yes", "--dry-run"},
+			want: "--yes and --dry-run say opposite things: name one"},
+		{name: "watch without --slug", args: []string{"watch", flagDir, "x"}, want: "watch needs --dir and --slug"},
+	}
+	for _, tt := range wrong {
+		t.Run(tt.name, func(t *testing.T) {
+			for k, v := range tt.setting {
+				t.Setenv(k, v)
+			}
+			code, out := runArgs(t, tt.args...)
+			assert.Equal(t, exitUsage, code, out.stderr)
+			assert.Contains(t, out.stderr, tt.want)
+			assert.Contains(t, out.stderr, "run `capsa --help` for usage")
+			assert.Empty(t, out.stdout, "nothing is printed as a result")
+			assert.NotContains(t, out.stderr, "error: configuration:", "the configuration was not read")
+		})
+	}
+
+	// The control: the same commands with their flags right answer the configuration's refusal — the load is
+	// not moved for a right invocation.
+	const refused = "error: configuration: CAPSA_DATABASE_URL is required"
+	right := []invocation{
+		{name: "import", args: []string{cmdImport, flagDir, "x", flagSlug, "s"}, want: refused},
+		{name: "import against the environment's server, a setting that does not load", args: []string{cmdImport, flagDir, "x", flagSlug, "s"},
+			setting: badLevel, want: "error: configuration: CAPSA_LOG_LEVEL must be debug, info, warn or error"},
+		{name: "export", args: []string{cmdExport, flagDir, "x", flagSlug, "s"}, want: refused},
+		{name: "get", args: []string{"get", "kb", "a.md"}, want: refused},
+		{name: "restore", args: []string{"restore", "b.cap"}, want: refused},
+		{name: "migrate-bases", args: []string{"migrate-bases"}, want: refused},
+		{name: "watch", args: []string{"watch", flagDir, "x", flagSlug, "s"}, want: refused},
+	}
+	for _, tt := range right {
+		t.Run("right "+tt.name, func(t *testing.T) {
+			for k, v := range tt.setting {
+				t.Setenv(k, v)
+			}
+			code, out := runArgs(t, tt.args...)
+			assert.Equal(t, exitFail, code, out.stderr)
+			assert.Contains(t, out.stderr, tt.want)
+			assert.NotContains(t, out.stderr, "run `capsa --help` for usage", "no usage error is answered")
+			assert.Empty(t, out.stdout, "nothing is printed as a result")
+		})
+	}
+
+	// A server a file names is the door's answer as well: --from obsidian is refused once the door is read.
+	named := filepath.Join(t.TempDir(), "client.env")
+	require.NoError(t, os.WriteFile(named, []byte(serverEnv+"="+server+"\n"), 0o600))
+	t.Setenv("ENV_FILE", named)
+	code, out := runArgs(t, cmdImport, flagDir, "x", flagSlug, "s", "--from", "obsidian")
+	assert.Equal(t, exitUsage, code, out.stderr)
+	assert.Contains(t, out.stderr, fromUsage)
+	assert.Contains(t, out.stderr, "run `capsa --help` for usage")
+	assert.Empty(t, out.stdout, "nothing is printed as a result")
 }
 
 // recordingSink keeps the batches the meter sent it: the flushes of a run.
