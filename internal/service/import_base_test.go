@@ -139,7 +139,8 @@ func TestWayOfDecidesByTheLastImport(t *testing.T) {
 // An import stores no file over a write another way landed after its read. Every file is sent under the
 // version the read saw, so the store refuses it: the file is left alone as the import leaves its own — a
 // conflict when the file changed too, kept when it did not — the run goes on, and what the other way
-// wrote stands.
+// wrote stands. The exception is a concept that moved on to the file's own content: nothing is left to
+// refuse, and the file counts unchanged.
 func TestAnImportDoesNotStoreOverAWriteThatLandedAfterItsRead(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -173,6 +174,16 @@ func TestAnImportDoesNotStoreOverAWriteThatLandedAfterItsRead(t *testing.T) {
 			},
 			path: "c", text: "Written in capsa.", version: 1,
 			want: ImportStats{Concepts: 3, Unchanged: 2, Conflicts: 1, Complete: true},
+		},
+		{
+			// The one write the store does not refuse over a concept that moved on: its content is the
+			// file's own, so there is nothing to write — answered as unchanged, counted as unchanged.
+			name: "the file changed, and another way stored the file's own text after the read",
+			files: map[string]string{
+				"b.md": importNote("B", "Changed in the file."),
+			},
+			path: "b", text: "Changed in the file.", version: 2,
+			want: ImportStats{Concepts: 2, Unchanged: 2, Complete: true},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
