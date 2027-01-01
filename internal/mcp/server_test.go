@@ -952,6 +952,43 @@ func TestFitSearch(t *testing.T) {
 	assert.Equal(t, strings.Repeat("слово ", 50), small.Hits[0].Text)
 }
 
+// truncated says the byte budget's cut alone: a page the limit ended whole is not truncated —
+// has_more says a page follows — and a page the budget cut says so.
+func TestLinksTruncatedSaysTheBudgetCut(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	var body strings.Builder
+	for i := range 40 {
+		p := fmt.Sprintf("hosts/hub-%02d", i)
+		f.put(t, opsBundle, p, fmt.Sprintf("---\ntype: Host\ntitle: Hub %02d\n---\n# Hub %02d\n\nA host.\n", i, i))
+		fmt.Fprintf(&body, "[Hub %02d](/%s.md) ", i, p)
+	}
+	f.put(t, opsBundle, "hosts/hub", "---\ntype: Host\ntitle: Hub\n---\n# Hub\n\n"+body.String()+"\n")
+
+	// Forty links, a page of twenty: the page holds its twenty whole, and a page follows.
+	page := e.must(toolMemoryLinks, `{"bundle":"ops","path":"hosts/hub","limit":20}`)
+	require.Len(t, page["links"].([]any), 20)
+	assert.True(t, page["has_more"].(bool), "a page follows")
+	assert.NotContains(t, page, "truncated", "a whole page is not truncated")
+	cursor, _ := page["next_cursor"].(string)
+	require.NotEmpty(t, cursor)
+
+	// The pages end whole: the last says no more, and no cut.
+	page = e.must(toolMemoryLinks, `{"bundle":"ops","path":"hosts/hub","limit":20,"cursor":`+js(cursor)+`}`)
+	assert.Len(t, page["links"].([]any), 20)
+	assert.False(t, page["has_more"].(bool))
+	assert.NotContains(t, page, "truncated")
+
+	// A page the budget cut says so.
+	tight := New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1500})
+	lean := &endpoint{t: t, url: served(t, tight), token: f.plain[tokenReader]}
+	page = lean.must(toolMemoryLinks, `{"bundle":"ops","path":"hosts/hub","limit":100}`)
+	assert.Less(t, len(page["links"].([]any)), 40, "the page was cut")
+	assert.Positive(t, len(page["links"].([]any)))
+	assert.True(t, page["truncated"].(bool), "the budget left rows out")
+	assert.True(t, page["has_more"].(bool))
+}
+
 func TestLintTool(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
