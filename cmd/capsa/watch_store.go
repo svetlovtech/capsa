@@ -31,8 +31,9 @@ import (
 // change feed says that the watched base changed since the state's cursor; one export since the cursor
 // brings what the base holds now, unpacked a file at a time — nothing is held but a file; and a file
 // whose bytes differ from the folder's is written as an editor saves. The cursor moves when the export is
-// read whole and never before — a pass that fails after the feed is taken again over the same window — and
-// the state is written after a pass that completed, with the hashes, as the state of the first direction does.
+// read whole and never before — a failed feed read or export leaves it where it was, and the pass after reads
+// the feed from there — and the state is written after a pass that completed, with the hashes, as the state
+// of the first direction does.
 
 const (
 	// watchTrash is where a concept the store deleted takes its file under --prune: made when absent,
