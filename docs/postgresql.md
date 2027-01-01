@@ -351,7 +351,9 @@ service's decision.
   path that is not in the trash — an unknown one, or one in the trash no
   longer — is `ErrNotFound`; a path that is live again is the write's
   `VersionConflictError`; a live lease on it, `ErrLeaseHeld`. A write of a path
-  in the trash makes it live as it writes. Nothing purges the trash: the purge
+  in the trash makes it live as it writes — not a write under `RefusesTrashed`
+  that names the row's version: the concept answers as one that is not there,
+  and the write is refused. Nothing purges the trash: the purge
   by days is not built.
 
 | Table | What a statement filters, orders or guards by | Indexes |
@@ -700,7 +702,9 @@ database, as the home's does. With the setting off nothing is asked.
 ### The one write
 
 `UpsertConceptIn` is one transaction. It reads the stored concept by its key and
-judges the guards: the expected version, `MustNotExist`, the lease rule. Then:
+judges the guards: the expected version, `MustNotExist`, the lease rule, and —
+for a write that names the version it read (`WriteOptions.RefusesTrashed`) — the
+trash, which the statement asks again (`deleted_at IS NULL`). Then:
 
 1. The concept's row, by one statement that carries the guards: an `INSERT`
    under the unique key, or an `UPDATE` that names the version the write read
