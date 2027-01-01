@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"strings"
@@ -218,25 +220,54 @@ func fixDirectory(ctx context.Context, dir string, exclude []string, report *ser
 	return after, applied, nil
 }
 
-// writeChanged writes through the root: a symlink swapped in cannot direct a write outside it.
+// lintTempSuffix names the temporary file a fix's bytes go into before the rename moves them over the original.
+const lintTempSuffix = ".capsa-tmp"
+
+// writeFixed is the one write a fix makes; a test's double fails it after the first bytes.
+var writeFixed = func(f *os.File, content []byte) (int, error) { return f.Write(content) }
+
+// writeChanged writes through the root: a symlink swapped in cannot direct a write outside it. Each
+// file lands whole or not at all: a write that fails midway leaves the person's file as it was.
 func writeChanged(rt *os.Root, changed map[string][]byte) error {
 	for p, content := range changed {
-		info, err := rt.Stat(p)
-		if err != nil {
-			return fmt.Errorf("lint: %w", err)
+		if err := writeWhole(rt, p, content); err != nil {
+			return err
 		}
-		f, err := rt.OpenFile(p, os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-		if err != nil {
-			return fmt.Errorf("lint: %w", err)
-		}
-		_, werr := f.Write(content)
-		cerr := f.Close()
-		if werr != nil {
-			return fmt.Errorf("lint: write %s: %w", p, werr)
-		}
-		if cerr != nil {
-			return fmt.Errorf("lint: write %s: %w", p, cerr)
-		}
+	}
+	return nil
+}
+
+// writeWhole writes content over name under the root: the bytes go to a temporary file beside it,
+// fsync puts them on the disk, and the rename moves the file over the name. The original's mode is
+// set on the temporary file after the creation, whose mode the umask cuts. A failure removes the
+// temporary file and leaves the original untouched.
+func writeWhole(rt *os.Root, name string, content []byte) error {
+	info, err := rt.Stat(name)
+	if err != nil {
+		return fmt.Errorf("lint: %w", err)
+	}
+	tmp := name + lintTempSuffix
+	if err := rt.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("lint: %w", err) // one left by a run cut while it wrote is removed, not failed on
+	}
+	f, err := rt.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return fmt.Errorf("lint: %w", err)
+	}
+	_, werr := writeFixed(f, content)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		_ = rt.Remove(tmp)
+		return fmt.Errorf("lint: write %s: %w", name, err)
+	}
+	if err := rt.Chmod(tmp, info.Mode().Perm()); err != nil {
+		_ = rt.Remove(tmp)
+		return fmt.Errorf("lint: write %s: %w", name, err)
+	}
+	if err := rt.Rename(tmp, name); err != nil {
+		_ = rt.Remove(tmp)
+		return fmt.Errorf("lint: write %s: %w", name, err)
 	}
 	return nil
 }

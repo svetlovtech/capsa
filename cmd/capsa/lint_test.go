@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -384,6 +386,54 @@ func TestLintFixDirectory(t *testing.T) {
 	out, err = cliRun(t, cmdLint, flagDir, root, "--fix")
 	require.NoError(t, err, "nothing left to fix: a dry run exits 0")
 	assert.NotContains(t, out, "would fix")
+}
+
+// A fix is written whole or not at all: the bytes go to a temporary file beside the original and a
+// rename moves them over, so a write that fails midway leaves the person's file byte for byte as
+// it was, and no temporary file is left beside it.
+func TestAFailedFixWriteLeavesTheFileWhole(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	before := map[string]string{}
+	for _, p := range []string{"index.md", "concepts/a.md", "concepts/b.md"} {
+		before[p] = readFixture(t, root, p)
+	}
+
+	orig := writeFixed
+	writeFixed = func(f *os.File, content []byte) (int, error) {
+		n, _ := f.Write(content[:min(4, len(content))]) // the first bytes go through; then the disk gives out
+		return n, io.ErrShortWrite
+	}
+	defer func() { writeFixed = orig }()
+
+	_, err := cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.Error(t, err, "the failed write is answered")
+	assert.Contains(t, err.Error(), "lint: write")
+	for p, want := range before {
+		assert.Equal(t, want, readFixture(t, root, p), "%s is byte for byte what it was", p)
+	}
+	_, err = os.Stat(filepath.Join(root, "concepts", "a.md") + ".capsa-tmp")
+	assert.True(t, errors.Is(err, fs.ErrNotExist), "no temporary file is left beside the file")
+}
+
+// A fix that succeeds lands whole and with the file's mode: the fixed bytes are renamed over the
+// original, whose mode is set on the temporary file after the creation, which the umask cuts.
+func TestAFixKeepsTheFilesMode(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	indexInfo, err := os.Stat(filepath.Join(root, "index.md"))
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(filepath.Join(root, "concepts", "a.md"), 0o640))
+
+	_, err = cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.NoError(t, err, "the fixed bundle lints without errors")
+
+	assert.Contains(t, readFixture(t, root, "concepts/a.md"), "title: A heading, to become the title\n")
+	for p, want := range map[string]fs.FileMode{"concepts/a.md": 0o640, "index.md": indexInfo.Mode().Perm()} {
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(p)))
+		require.NoError(t, err)
+		assert.Equal(t, want, info.Mode().Perm(), "%s keeps its mode", p)
+	}
 }
 
 func readFixture(t *testing.T, root, p string) string {
