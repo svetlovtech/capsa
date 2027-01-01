@@ -775,12 +775,19 @@ func (r *importRun) relink(ctx context.Context) error {
 // writeRow is the import's row: the sequence's record in the change feed, not what makes the writes
 // durable. It is written when the run changed something, and then only: the change feed is a log of
 // changes. A row the store refuses answers the stats with the error.
+//
+// The row is written without the caller's cancellation and bounded as the journal's row is
+// (journalWriteTimeout), as recordFailure's is: the run's work is done when the row is asked for, and a
+// caller that ended meanwhile loses no row. A database that does not answer holds the return this long at
+// most.
 func (r *importRun) writeRow(ctx context.Context) (*ImportStats, error) {
 	if r.isChange() {
 		detail, err := r.st.row(true)
 		if err != nil {
 			return nil, err
 		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalWriteTimeout)
+		defer cancel()
 		if err := r.repo.Audit(ctx, "", r.actor, store.ActionBundleImport, r.bundle.ID, r.root, detail); err != nil {
 			// The row did not land, so nothing durable says the run is
 			// complete: the stats say so too, and the same command finishes
@@ -831,7 +838,15 @@ func (s *Service) storedDraft(ctx context.Context, slug string, draft *store.Bun
 // A change is what isChange names, read after the failure: a link the run made an edge before it counts.
 // A run that changed something writes its row with complete:false, the awaited write that makes the rest
 // durable, on the store the run wrote on; a run that changed nothing writes none.
+//
+// The tail — the base a draft stood for, read back, and the row — runs without the caller's cancellation and
+// bounded as the journal's row is (journalWriteTimeout). A run is often ended by its own context — a client
+// that left, a shutdown, a deadline — and the next request under it fails; the row must stand then most,
+// since nothing else writes it back: the same command finds the files stored and writes no row. A database
+// that does not answer holds the return this long at most.
 func (r *importRun) recordFailure(ctx context.Context, err error) (*ImportStats, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalWriteTimeout)
+	defer cancel()
 	bundle := r.bundle
 	if fresh(bundle) {
 		stored, derr := r.s.storedDraft(ctx, r.slug, bundle)
