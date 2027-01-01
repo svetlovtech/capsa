@@ -193,8 +193,13 @@ func TestMemoryDiffIsCutByTheByteBudget(t *testing.T) {
 	assert.Contains(t, tight.fails(toolMemoryDiff, fmt.Sprintf(`{"bundle":"ops","path":%q,"to":2,"cursor":%q}`, diffPath, cursor)), "cursor")
 	assert.Contains(t, tight.fails(toolMemoryDiff, fmt.Sprintf(`{"bundle":"ops","path":%q,"cursor":"not-a-cursor"}`, diffPath)), "cursor")
 
+	// A budget that cannot hold the first section's row is an error naming the budget. The refusal is
+	// within the budget too (docs/mcp.md §4): under one this small — below the least the configuration
+	// permits — its own text is cut, and its head names the budget.
 	tiny := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: 60})), token: f.plain[tokenReader]}
-	assert.Contains(t, tiny.fails(toolMemoryDiff, fmt.Sprintf(`{"bundle":"ops","path":%q}`, diffPath)), "cannot hold the first section's row")
+	refused := tiny.fails(toolMemoryDiff, fmt.Sprintf(`{"bundle":"ops","path":%q}`, diffPath))
+	assert.Contains(t, refused, "the byte budget (", "an error naming the budget, not an empty page")
+	assert.Contains(t, refused, markerAt, "the refusal's text is within the budget")
 }
 
 // A version that is not kept is not found, and the versions that are kept are named; a concept that is not

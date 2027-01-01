@@ -154,23 +154,24 @@ Then, over that tree, `feat(mcp): memory_digest answers the changes since a curs
 Then, over that tree, `feat(mcp): memory_diff answers the changed sections of two versions of a concept` joined beside it: +1 443 B on every set and profile that lists the `memory` group — the tool is of that group and not of the core list, the core's keeping its numbers
 Then, over `main` `0ea54c22` — beside #1590, the two meeting at their merge, the table and the ceilings measured again over the merged tree — `feat(mcp): memory_edit takes items — a batch of section edits, each its own write`: +2 222 B on the `write` and `all` profiles of every set, the tool being a write; the `read` profiles stand (2026-12-31).
 Then the two met at their merge, `memory_diff` beside the `items` of `memory_edit`, and the table and the ceilings were measured again over the merged tree; the rows below are the merged tree's kept file's cells (2026-12-31). Then, over that tree, `feat(mcp): memory_health applies a mechanical reason in a dry run or for real` — `fix` and `confirm` in the tool's input, `fix` in its output, its annotation okf_lint's: +1 115 B on every set and profile that lists the `lint` group, `all` and `memory+lint`, the others keeping theirs (measured on the branch before its landing, 2026-12-31).
+Then, over that tree, `fix(mcp): an error answer is within the byte budget` — `bundle` takes a `maxLength` of 100 in every schema that defines it, a slug's own bound, and `section` one of 4 096 on `memory_get`, `memory_read` and `memory_edit`, an item's too: +485 B on all/write, all/all; +275 B on all/read; +373 B on memory/write, memory/all; +227 B on memory/read; +405 B on memory+lint/write, memory+lint/all; +259 B on memory+lint/read; +453 B on memory+tasks/write, memory+tasks/all; +243 B on memory+tasks/read; +148 B on core/write, core/all; +82 B on core/read — the input schemas of `memory+tasks` passing their ceiling, which moved to 32 120 as the ratchet's rule says (measured on the branch before its landing, 2027-01-01).
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 16 | 47 269 | 47 269 |
-| `all` | `write` | 27 | 73 646 | 73 646 |
-| `all` | `all` | 27 | 73 646 | 73 646 |
-| `memory` | `read` | 13 | 36 583 | 36 583 |
-| `memory` | `write` | 20 | 55 418 | 55 418 |
-| `memory` | `all` | 20 | 55 418 | 55 418 |
-| `memory+lint` | `read` | 15 | 44 345 | 44 345 |
-| `memory+lint` | `write` | 22 | 63 180 | 63 180 |
-| `memory+lint` | `all` | 22 | 63 180 | 63 180 |
-| `memory+tasks` | `read` | 14 | 39 507 | 39 507 |
-| `memory+tasks` | `write` | 25 | 65 884 | 65 884 |
-| `memory+tasks` | `all` | 25 | 65 884 | 65 884 |
-| `core` | `read` | 4 | 16 954 | 16 954 |
-| `core` | `write` | 6 | 26 086 | 26 086 |
-| `core` | `all` | 6 | 26 086 | 26 086 |
+| `all` | `read` | 16 | 47 544 | 47 544 |
+| `all` | `write` | 27 | 74 131 | 74 131 |
+| `all` | `all` | 27 | 74 131 | 74 131 |
+| `memory` | `read` | 13 | 36 810 | 36 810 |
+| `memory` | `write` | 20 | 55 791 | 55 791 |
+| `memory` | `all` | 20 | 55 791 | 55 791 |
+| `memory+lint` | `read` | 15 | 44 604 | 44 604 |
+| `memory+lint` | `write` | 22 | 63 585 | 63 585 |
+| `memory+lint` | `all` | 22 | 63 585 | 63 585 |
+| `memory+tasks` | `read` | 14 | 39 750 | 39 750 |
+| `memory+tasks` | `write` | 25 | 66 337 | 66 337 |
+| `memory+tasks` | `all` | 25 | 66 337 | 66 337 |
+| `core` | `read` | 4 | 17 036 | 17 036 |
+| `core` | `write` | 6 | 26 234 | 26 234 |
+| `core` | `all` | 6 | 26 234 | 26 234 |
 | — | `instructions` | — | 2 391 |
 | — | `instructions, eight rules` | — | 1 879 |
 | — | `instructions, seven rules` | — | 1 388 |
@@ -197,6 +198,10 @@ No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB; at
 least 1 024) once encoded as JSON. The largest answers over `testdata/smoke`
 with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 1 578, `memory_list` 909, `task_claim` 425; every other tool under 200.
+An answer in error is within it too: a refusal that quotes what a client sent —
+an argument no bound refuses first, a value of a wrong type, a property the
+schema does not know — has its text cut as a content is, keeping its head (the
+tool and the cause, or the SDK's own words) and ending with ` …(+N bytes)`.
 
 | Tool | What is cut, and how the rest is fetched |
 | --- | --- |
@@ -519,7 +524,14 @@ query over 8,192 characters is searched as its first 8,192, and the answer's
 `query_runes` names the length it had. A value of `where` — an
 object of strings, each bounded in the schema — is refused the same way,
 never by its key: `Error: memory_search: where: a value of 257 characters, at
-most 256`.
+most 256`. An element of an array of strings is refused by its place, which is
+a number and never the client's text: `Error: memory_search:
+exclude_path_prefixes[2]: 257 characters, at most 256`. `bundle` is a slug, at
+most 100 characters on every tool that takes one — a longer name is no slug —
+and `section` at most 4 096 on `memory_get`, `memory_read` and `memory_edit`:
+over the bound each is refused the same way, never quoted. What no bound
+refuses first is answered in the SDK's or the tool's own words, and that text
+is within the byte budget (§4).
 
 ## 6a. How a client learns about changes
 
