@@ -11,13 +11,14 @@ import (
 )
 
 // CompleteTask writes status done as a new version and releases the lease.
-// Only the holder may.
+// Only the holder may, and only of a task in progress.
 func (s *Service) CompleteTask(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
 	return s.closeTask(ctx, tok, slug, conceptPath, okf.TaskDone, "", store.ActionTaskComplete)
 }
 
 // FailTask writes status failed as a new version and releases the lease. The reason goes into
-// the body under `## Outcome` — content like the rest of the concept. Only the holder may.
+// the body under `## Outcome` — content like the rest of the concept. Only the holder may, and only
+// of a task in progress.
 func (s *Service) FailTask(ctx context.Context, tok *store.Token, slug, conceptPath, reason string) (*ConceptView, error) {
 	return s.closeTask(ctx, tok, slug, conceptPath, okf.TaskFailed, reason, store.ActionTaskFail)
 }
@@ -55,9 +56,10 @@ func (s *Service) closeTask(ctx context.Context, tok *store.Token, slug, concept
 }
 
 // closeTaskWith is closeTask with or without a closing note. The lease's rule is asked first — only
-// its token closes, and only its token notes — then the note, as task_note writes it, then the
-// transition: two requests, two rows, the note's before the transition's. A transition refused after
-// its note landed leaves the note, as the two calls leave it.
+// its token closes, and only its token notes — and then the status: the transition starts from
+// in_progress, and a task that is not is refused before its note lands. Then the note, as task_note
+// writes it, then the transition: two requests, two rows, the note's before the transition's. A
+// transition refused after its note landed leaves the note, as the two calls leave it.
 func (s *Service) closeTaskWith(ctx context.Context, tok *store.Token, slug, conceptPath, status, outcome, action, note string) (*ClosedTask, error) {
 	text, err := noteTextOf(note, "a note")
 	if err != nil {
@@ -65,6 +67,14 @@ func (s *Service) closeTaskWith(ctx context.Context, tok *store.Token, slug, con
 	}
 	b, repo, c, lease, err := s.held(ctx, tok, slug, conceptPath)
 	if err != nil {
+		return nil, err
+	}
+	// The refusal names the transition by the caller's word for it.
+	transition := "fail"
+	if status == okf.TaskDone {
+		transition = "complete"
+	}
+	if err := inProgress(c, transition); err != nil {
 		return nil, err
 	}
 	var written *store.TaskNote
