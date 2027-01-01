@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **mcp** — a line of stdin the bridge and the hub read is bounded — 4 MiB, the number a request body is bounded by at the server's door: a line over it is dropped up to its newline and counted with the lines that are not messages, and the next line is carried. Before, `ReadBytes` collected a line of any length whole: a byte stream with no newline was buffered whole before anything refused it.
+
 - **mcp** — `memory_attach` by a URL refused for a private address answers the host and the rule alone. The refusal carried the address the server's resolver had answered — `db.internal is 10.2.3.4, which is in a private range and refused` — so any token with `write` mapped the network behind the server name by name, one call a name, in the transcript where the text that suggested the names reads too. The resolved address stays off the text now; the struct keeps it for an operator's log, and the refusal names `CAPSA_FETCH_ALLOW` as before.
 
 - **api** — `PUT /api/admin/tokens/{id}/webhook` answers 403 to an admin token restricted to some bases, as every route of the whole installation: the route stood without that door, so such a token set, changed or cleared the webhook of any token by its id and was shown the new secret — a token of another base included, whose deliveries then carried that base's slugs and paths to an address it named. The refusal stands before the body is read: an id that is no token's is 403, not 404, nothing changes and no answer carries a secret. An administrator's session and an unrestricted token keep today's answers ([SECURITY.md](SECURITY.md)).
