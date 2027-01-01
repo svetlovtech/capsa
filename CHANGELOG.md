@@ -35,6 +35,7 @@
 
 ### Fixed
 
+- **service, mcp** — `memory_changes` with a `path` that names no concept — `/`, `.md`, a space, `//`, every one inside the schema — is refused as an invalid path instead of answering the bundle's whole feed: narrowed to a path, the feed reads one concept's rows or an empty page where the bundle does not hold it, and a path that is no concept's is neither. The same from `since_time`.
 - **store** — two processes that open one database at once build a search index once. The open's read of the catalogue and its build — the vector index's, a word index's at a named pair of BM25's parameters, the normalised words' at the turn of the setting — run under one advisory lock, the transaction's: the second process waits for the first's build and reads the index built, and an open cut off while it waits leaves no lock behind. Before, each read «not built» on its own and the second's build met the first's row in the catalogue: the second start failed with `SQLSTATE 23505 at pg_class_relname_nsp_index`, and for the normalised words' index the failure was kept for the process's life, its word search answering it until a restart.
 - **store** — the query statistics count the hybrid search and a reranked one as vector calls: `vector_calls` counted the rows whose mode was `vector` exactly, and the default search is logged `hybrid` while a reranked one is `vector+rerank`, so the console's «Vector calls» stayed at zero where every search asked the vectors. The counters a fold wrote before keep their sum — nothing is counted again.
 

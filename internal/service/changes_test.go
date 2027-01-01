@@ -414,3 +414,19 @@ func TestChangesAt(t *testing.T) {
 	_, err = svc.changesAt(t.Context(), restricted, first.At, "ghost", 0)
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
+
+// A path that names no concept — one that normalizes to nothing, as `/`, `.md`, a space and `//` do
+// — is refused, never answered with the bundle's whole feed: narrowed to a path, the feed reads one
+// concept's rows or none. The same from a time.
+func TestChangesOfAPathThatIsNothingReadsNoFeed(t *testing.T) {
+	svc, _ := newService(t, nil)
+	writer := token(t, svc, store.ScopeWrite)
+	_, _, err := svc.PutConcept(t.Context(), writer, "kb", notePathA, "---\ntype: Note\n---\na\n")
+	require.NoError(t, err)
+	for _, path := range []string{"/", ".md", " ", "//"} {
+		_, err := svc.ChangesOf(t.Context(), writer, new(int64(0)), "kb", path, 10)
+		require.ErrorIs(t, err, ErrInvalidPath, "path %q", path)
+		_, err = svc.ChangesAtOf(t.Context(), writer, time.Now(), "kb", path, 10)
+		require.ErrorIs(t, err, ErrInvalidPath, "path %q", path)
+	}
+}

@@ -123,12 +123,17 @@ var errFeedPathNeedsBundle = errors.New("capsa: a path narrows the feed to one b
 
 // ChangesOf is Changes narrowed to one concept of the bundle named: the rows of that path alone,
 // oldest first. A path the bundle does not hold is an empty page — the feed never says whether a
-// concept exists — and a bundle the token may not read answers ErrNoBundle.
+// concept exists — and a bundle the token may not read answers ErrNoBundle. A path that
+// normalizes to nothing (`/`, `.md`) names no concept and is refused: ErrInvalidPath.
 func (s *Service) ChangesOf(ctx context.Context, tok *store.Token, since *int64, bundle, conceptPath string, limit int) (*ChangePage, error) {
 	if bundle == "" {
 		return nil, errFeedPathNeedsBundle
 	}
-	return s.feedFromCursor(ctx, tok, since, bundle, NormalizePath(conceptPath), limit)
+	path := NormalizePath(conceptPath)
+	if path == "" {
+		return nil, fmt.Errorf("%w: %q names no concept", ErrInvalidPath, conceptPath)
+	}
+	return s.feedFromCursor(ctx, tok, since, bundle, path, limit)
 }
 
 // feedFromCursor is the feed after a cursor for Changes and ChangesOf: a path named keeps one concept's rows.
@@ -177,12 +182,17 @@ func (s *Service) changesAt(ctx context.Context, tok *store.Token, at time.Time,
 	return s.feedFromTime(ctx, tok, at, bundle, "", limit)
 }
 
-// ChangesAtOf is changesAt narrowed to one concept of the bundle named, as ChangesOf narrows Changes.
+// ChangesAtOf is changesAt narrowed to one concept of the bundle named, as ChangesOf narrows Changes;
+// a path that normalizes to nothing is refused, as ChangesOf refuses it.
 func (s *Service) ChangesAtOf(ctx context.Context, tok *store.Token, at time.Time, bundle, conceptPath string, limit int) (*ChangePage, error) {
 	if bundle == "" {
 		return nil, errFeedPathNeedsBundle
 	}
-	return s.feedFromTime(ctx, tok, at, bundle, NormalizePath(conceptPath), limit)
+	path := NormalizePath(conceptPath)
+	if path == "" {
+		return nil, fmt.Errorf("%w: %q names no concept", ErrInvalidPath, conceptPath)
+	}
+	return s.feedFromTime(ctx, tok, at, bundle, path, limit)
 }
 
 // feedFromTime is the feed from a time for changesAt and ChangesAtOf: a path named keeps one concept's rows.

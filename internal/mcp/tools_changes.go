@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -110,6 +111,11 @@ func (s *Server) feedFrom(ctx context.Context, name string, tok *store.Token, in
 		page, err = s.svc.ChangesCursor(ctx, tok, in.Since, in.Cursor, in.Bundle, "", in.Limit)
 	}
 	if err != nil {
+		if errors.Is(err, service.ErrInvalidPath) {
+			// A path that names no concept is an argument the schema cannot refuse: it passes
+			// minLength with `/`, `.md`, a space.
+			return nil, invalid(name, "path %q names no concept; name a path a concept has, or leave path out", in.Path)
+		}
 		return nil, fail(name, err)
 	}
 	return page, nil
