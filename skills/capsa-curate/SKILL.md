@@ -1,6 +1,6 @@
 ---
 name: capsa-curate
-description: Tidy a capsa bundle with a plan first — concepts without a link, two concepts on one subject, what is stale, the linter's findings — and write only what the user approves. Use when a user asks to curate, tidy or clean up a bundle («наведи порядок»), after a large import or a consolidation, or on a schedule.
+description: Tidy a capsa bundle with a plan first — concepts without a link, two concepts on one subject, what is stale, the linter's findings — and write only what the user approves. Use when a user asks to curate, tidy or clean up a bundle («наведи порядок»), after a large import, or on a schedule.
 ---
 
 # Curate a bundle: the plan first
