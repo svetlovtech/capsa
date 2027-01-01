@@ -2862,6 +2862,46 @@ func TestSDKLogger(t *testing.T) {
 	assert.Empty(t, logs.String())
 }
 
+// The handler under the SDK's logger decides too: a server set to write errors alone
+// (CAPSA_LOG_LEVEL=error) writes none of the SDK's warnings, as it writes none of its own. A
+// handler's Handle reads no level — its Enabled is the one gate — so a wrapper that answers for
+// it has every line it refuses written.
+func TestSDKLoggerAsksTheHandlerUnderIt(t *testing.T) {
+	const line = "keepalive ping failed"
+	for name, c := range map[string]struct {
+		handler slog.Level
+		record  slog.Level
+		written bool
+	}{
+		"at info, a warning is written":        {slog.LevelInfo, slog.LevelWarn, true},
+		"at info, an error is written":         {slog.LevelInfo, slog.LevelError, true},
+		"at info, the bookkeeping is not":      {slog.LevelInfo, slog.LevelInfo, false},
+		"at error, a warning is not written":   {slog.LevelError, slog.LevelWarn, false},
+		"at error, an error is written":        {slog.LevelError, slog.LevelError, true},
+		"above error, an error is not written": {slog.LevelError + 1, slog.LevelError, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			h := sdkLog{slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: c.handler})}
+			is := assert.New(t)
+			is.Equal(c.written, h.Enabled(t.Context(), c.record), "Enabled")
+			slog.New(h).Log(t.Context(), c.record, line)
+			if c.written {
+				is.Contains(logs.String(), line)
+			} else {
+				is.Empty(logs.String(), "the line is written")
+			}
+		})
+	}
+	// Through a group and attributes, the handler under it is asked as well.
+	var logs bytes.Buffer
+	h := sdkLog{slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError})}.
+		WithGroup("sdk").WithAttrs([]slog.Attr{slog.String("server", "capsa")})
+	assert.False(t, h.Enabled(t.Context(), slog.LevelWarn))
+	slog.New(h).Warn(line)
+	assert.Empty(t, logs.String())
+}
+
 func js(v string) string {
 	raw, _ := json.Marshal(v)
 	return string(raw)
