@@ -416,6 +416,12 @@ func TestEditFindNamesItsSection(t *testing.T) {
 	require.True(t, ok, "memory_edit's schema has find")
 	assert.Contains(t, find.Description, "named by section", "find's description names the section it replaces inside")
 	assert.NotContains(t, find.Description, "alone", "find's description leaves nothing that reads as no section needed")
+	// The section is a requirement, not a place: the words that make it one are there, and no wording that
+	// permits a section-less edit stands (a reader took «alone» as exactly that).
+	assert.Contains(t, find.Description, "and a section", "find's description takes the section with replace_with")
+	for _, optional := range []string{"if provided", "otherwise", "optional", "without a section"} {
+		assert.NotContains(t, find.Description, optional, "find's description permits no section-less edit")
+	}
 }
 
 const conceptFile = "---\ntype: Host\ntitle: contabo-main\n---\n# contabo-main\n\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n"
