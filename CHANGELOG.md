@@ -35,6 +35,7 @@
 
 ### Fixed
 
+- **docs** — the documents say what the tree holds: docs/design.md cuts `memory_search`'s answer to ten hits by default (the default of 2026-12-30) and names the five languages its stemmers stem (§3, item 4), docs/tasks.md's audit list counts `task.reorder` among the rows the store writes, Dockerfile.db's usage comments teach `capsa-pg:local` as docs/postgresql.md §1 does, and the landing's `theme-color` is the page's own `--bg`; the landing's serif face that no rule used is gone with its claim in site/DESIGN.md — Source Sans 3 remains, its OFL records with it.
 - **service, mcp** — `memory_changes` with a `path` that names no concept — `/`, `.md`, a space, `//`, every one inside the schema — is refused as an invalid path instead of answering the bundle's whole feed: narrowed to a path, the feed reads one concept's rows or an empty page where the bundle does not hold it, and a path that is no concept's is neither. The same from `since_time`.
 
 - **mcp** — `memory_search` refuses `open` beside `queries`: the call answered the `groups` as if `open` were absent — a group carries hits and no documents — so an argument a client sent was silently ignored. The refusal comes before any search is made and names the way on: one query with `open`, or the groups' paths through `memory_get`. `open: 0` stays what it is beside `query` — none ([docs/mcp.md](docs/mcp.md) §6).
