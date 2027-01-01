@@ -768,9 +768,7 @@ func noteWithResource(u string) string {
 // lintNote lints a directory of one concept, in a directory of its own.
 func lintNote(t *testing.T, doc string, args ...string) string {
 	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte(doc), 0o644))
-	out, err := cliRun(t, append([]string{cmdLint, flagDir, dir}, args...)...)
+	out, err := cliRun(t, append([]string{cmdLint, flagDir, dirOfNote(t, doc)}, args...)...)
 	require.NoError(t, err, out, "a warning is not a failure")
 	return out
 }
@@ -815,6 +813,38 @@ func TestLintCheckURLsRefuseWhatIsNotPublic(t *testing.T) {
 	out := lintNote(t, noteWithResource("http://127.0.0.1:"+port+"/"), "--check-urls")
 	assert.EqualValues(t, 1, hits.Load(), "the address the setting names is asked")
 	assert.NotContains(t, out, "CAPSA-W010")
+
+	// The setting is read on its own. A setting of another kind in the same file that does not load — one the
+	// whole configuration stops at — hides it no more: the address is asked and under --strict the lint passes.
+	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_FETCH_ALLOW="+fixtureHost(t, srv)+"\nCAPSA_EMBEDDINGS_DIM=invalid\n"), 0o600))
+	hits.Store(0)
+	out, err = cliRun(t, cmdLint, flagDir, dirOfNote(t, noteWithResource("http://127.0.0.1:"+port+"/")), "--check-urls", "--strict")
+	require.NoError(t, err, out)
+	assert.EqualValues(t, 1, hits.Load(), "the address the setting names is asked")
+	assert.NotContains(t, out, "CAPSA-W010")
+
+	// A fault of the setting's own, and a file that does not parse, are the command's error, named: never a
+	// refusal passed off as a URL that cannot be reached.
+	for name, tc := range map[string]struct{ text, want string }{
+		"a setting that does not load": {"CAPSA_FETCH_ALLOW=not-an-address\n", "lint: CAPSA_FETCH_ALLOW: "},
+		"a file that does not parse":   {"CAPSA_FETCH_ALLOW\n", "lint: env file " + envFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(envFile, []byte(tc.text), 0o600))
+			hits.Store(0)
+			_, err := cliRun(t, cmdLint, flagDir, dirOfNote(t, noteWithResource("http://127.0.0.1:"+port+"/")), "--check-urls")
+			require.ErrorContains(t, err, tc.want)
+			assert.Zero(t, hits.Load(), "nothing is asked")
+		})
+	}
+}
+
+// dirOfNote is a directory of one file, a.md, holding the document.
+func dirOfNote(t *testing.T, doc string) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte(doc), 0o644))
+	return dir
 }
 
 // `x-capsa-required` in the root index.md: `--dir` reads it through the scan, `--slug` through the

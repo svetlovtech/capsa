@@ -145,7 +145,11 @@ URLs are asked from the machine the command runs on, through the door
 loopback, a private range, link-local, a name that resolves to one — is refused
 before a connection is made and is a finding, a URL that cannot be reached; a
 redirect is asked by the same rule, three at the most; and `CAPSA_FETCH_ALLOW`
-lifts the refusal, read as every door reads it.
+lifts the refusal, read as every door reads it — the env files in their order,
+then the environment — and on its own: no other setting is read for a
+directory's lint, so one that does not load does not hide it; a
+`CAPSA_FETCH_ALLOW` that does not load is the command's error, not a URL that
+cannot be reached.
 Without the flag the linter makes no network call, and a stored bundle is never
 asked for: the service has no such door.
 
