@@ -51,6 +51,13 @@ func TestATokensWebhookOnTheAdminAPI(t *testing.T) {
 	assert.NotContains(t, r.raw, "127.0.0.1")
 	assert.NotContains(t, tokensByName(t, call(t, h, methodGET, "/api/admin/tokens", jwt, "")), "never")
 
+	// A token without the read scope is refused the feed at every door, and a webhook is that feed posted: the
+	// mint answers 400 naming the rule, and nothing is made.
+	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"writer","scopes":["write"],"webhook":"`+address+`"}`)
+	require.Equal(t, http.StatusBadRequest, r.status, r.raw)
+	assert.Contains(t, r.raw, "invalid webhook address: a webhook is the address a change the token may read is posted to")
+	assert.NotContains(t, tokensByName(t, call(t, h, methodGET, "/api/admin/tokens", jwt, "")), "writer")
+
 	// PUT sets and changes: a new secret each time, answered the once.
 	r = call(t, h, "PUT", "/api/admin/tokens/"+id+"/webhook", jwt, `{"url":"`+address+`"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)

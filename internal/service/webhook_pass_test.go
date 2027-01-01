@@ -357,6 +357,92 @@ func TestWebhookDelivery(t *testing.T) {
 	})
 }
 
+// A webhook is a read of the feed, and the feed is read through the read scope at every door. A token whose scopes
+// hold no read is given no webhook at the mint — nothing is written — and one that stands with one, stored before
+// the mint asked, is skipped by the pass as a token whose life ran out is: no cursor is placed and nothing is
+// posted. The rows read the scopes as the doors do, each exact: write alone is refused the feed, and so is admin
+// alone.
+func TestAWebhookIsAReadOfTheFeed(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		scopes   []string
+		refused  bool // at the mint
+		delivers bool // in the pass
+	}{
+		{"read", []string{store.ScopeRead}, false, true},
+		{"read and write", []string{store.ScopeRead, store.ScopeWrite}, false, true},
+		{"write alone", []string{store.ScopeWrite}, true, false},
+		{"admin alone", []string{store.ScopeAdmin}, true, false},
+	} {
+		t.Run("a token at "+c.name, func(t *testing.T) {
+			t.Run("at the mint", func(t *testing.T) {
+				svc, repo := newService(t, nil)
+				svc.webhookLookup = publicResolver()
+				before := len(details(t, svc, store.ActionTokenCreate))
+				_, tok, err := svc.tokens.MintToken(t.Context(), nil, "cli", &MintRequest{Name: "hooked", Scopes: c.scopes, Webhook: webhookAddress})
+				if !c.refused {
+					require.NoError(t, err)
+					assert.True(t, tok.HasWebhook(), "the control: a token with read is made with its webhook")
+					return
+				}
+				require.ErrorIs(t, err, ErrInvalidWebhook)
+				assert.ErrorContains(t, err, "a change the token may read", "the refusal names the rule")
+				assert.NotContains(t, err.Error(), "hooks.example.com", "the refusal names the rule, never the value")
+				_, err = repo.GetTokenByName(t.Context(), "hooked")
+				assert.ErrorIs(t, err, store.ErrNotFound, "no token was made")
+				assert.Len(t, details(t, svc, store.ActionTokenCreate), before, "no row was written")
+				assert.Empty(t, details(t, svc, store.ActionTokenWebhook))
+
+				_, plain, err := svc.tokens.MintToken(t.Context(), nil, "cli", &MintRequest{Name: "unhooked", Scopes: c.scopes})
+				require.NoError(t, err, "the same scopes with no webhook name a token as before: nothing else moved")
+				assert.False(t, plain.HasWebhook())
+			})
+			t.Run("in the pass", func(t *testing.T) {
+				f := newDeliveryFixture(t, nil)
+				f.write(fixtureOps, "notes/before") // a change that stands before any cursor is placed
+				// Stored before the mint asked: the token is made with no webhook, and the store sets one.
+				_, made, err := f.svc.tokens.CreateToken(t.Context(), "agent", "hooked", c.scopes, nil)
+				require.NoError(t, err)
+				_, err = f.repo.SetTokenWebhook(t.Context(), made.ID, f.rec.srv.URL, fixtureWebhookSecret(), nil)
+				require.NoError(t, err)
+				f.hooked = made
+				tokens, posted := 0, 0
+				if c.delivers {
+					tokens, posted = 1, 1
+				}
+				assert.Equal(t, webhookPassStats{Tokens: tokens}, f.pass(), "the first pass: a cursor is placed for a token that is served alone")
+				f.write(fixtureOps, "notes/after")
+				assert.Equal(t, webhookPassStats{Tokens: tokens, Posted: posted}, f.pass(), "the second pass")
+				assert.Equal(t, posted, f.rec.count(), "the posts the receiver was sent")
+				if !c.delivers {
+					assert.Nil(t, f.row().WebhookCursor, "no cursor is placed for a token that is posted nothing")
+					return
+				}
+				if !assert.NotZero(t, f.rec.count()) {
+					return
+				}
+				body := f.assertSigned(f.rec.at(0))
+				assert.Equal(t, "notes/after", body["path"])
+			})
+		})
+	}
+
+	// An account's mint reads the rule the same.
+	t.Run("an account's mint", func(t *testing.T) {
+		svc, repo := newService(t, nil)
+		svc.webhookLookup = publicResolver()
+		ops, err := svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+		require.NoError(t, err)
+		ada, err := repo.CreateUserAs(t.Context(), "ada", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelWrite}}, nil)
+		require.NoError(t, err)
+		before := len(details(t, svc, store.ActionTokenCreate))
+		adaSession := &store.Session{UserID: ada.ID, UserLogin: ada.Login, Role: ada.Role}
+		_, _, err = svc.tokens.MintToken(t.Context(), adaSession, "ada", &MintRequest{Name: "for-ada", Scopes: []string{store.ScopeWrite}, Webhook: webhookAddress})
+		require.ErrorIs(t, err, ErrInvalidWebhook)
+		assert.Len(t, details(t, svc, store.ActionTokenCreate), before, "no row was written")
+	})
+}
+
 // The count of attempts is one change's, never a log's: a change that failed four times and was then delivered, and a
 // change given up, leave no count to the change after them — it fails at its first attempt, with the backoff's first
 // step, on the home's log as on a base's.

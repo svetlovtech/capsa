@@ -276,10 +276,12 @@ itself, so a chunk is findable by its words from the moment it is written.
   webhook. It is asked by the literal and by what the host resolves to at the
   check (`localhost` by its name too), and once more at the dial: a webhook is
   never a door back into the server's own network. **An operator must know two things.** A webhook
-  sees the change feed of the bundles its token may read — the token's
-  restriction and the currency rule hold as on every read, and the token's own
-  writes are posted too — so the receiver is told everything an audit of those
-  bundles would tell. And a leaked secret lets an attacker forge posts to the
+  sees the change feed of the bundles its token may read — the token's `read`
+  scope holds as on every read, so a token without it is given no webhook at
+  its making and is posted nothing, and its restriction and the currency rule
+  hold too, and the token's own writes are posted as well — so the receiver is
+  told everything an audit of those bundles would tell. And a leaked secret
+  lets an attacker forge posts to the
   receiver; it reads nothing, and the remedy is to clear the address and set it
   again, which mints a new secret. A write waits for no post: the delivery is
   the worker's pass, behind a cursor the token keeps — at most 50 changes a

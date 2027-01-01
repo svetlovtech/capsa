@@ -30,7 +30,8 @@ type MintRequest struct {
 	Tools     []string
 	ExpiresAt *time.Time
 	// Webhook is the address a change the token may read is posted to — empty is none. It stands under the
-	// rule of validWebhook, read before anything is written, and its secret is answered with the token's value.
+	// rule of validWebhook and asks the read scope of the token, both read before anything is written, and its
+	// secret is answered with the token's value.
 	Webhook string
 }
 

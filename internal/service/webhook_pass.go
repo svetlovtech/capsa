@@ -98,15 +98,16 @@ type webhookPassStats struct {
 
 // WebhookPass is one pass of the delivery, on the worker's ticker — it needs no provider. Every live token whose
 // webhook is due, the oldest first, posts the changes after its cursor, in order, at most webhookPassChanges of
-// them. A token whose life ran out is skipped: nothing is posted for it, as nothing is read at a door. One with
-// no cursor takes the head of the feed and posts nothing in that pass: what stood before its webhook was set
-// is not its news. A post the receiver does not take ends the token's pass: the next attempt is the backoff's
-// and the fifth failure gives the change up. A token cleared or revoked under its post writes nothing, and the
-// pass ends there. Two servers on one database may post one change twice: the delivery is at least once, and a
-// receiver reads the bundle and the cursor to tell one — a base's log is numbered on its own, and one number
-// stands on another change of another log. A pass that finds nothing does nothing. The token's account is read
-// with it, as at every door, and the token is cut to what the account holds to-day before a log is asked: a base
-// whose grant was revoked is walked no more, and its cursor stays where it was.
+// them. A token whose life ran out is skipped, and one whose scopes hold no read — the scope the feed is read
+// through at every door, a token stored before the mint asked it among them: nothing is posted for either, as
+// nothing is read at a door. One with no cursor takes the head of the feed and posts nothing in that pass: what
+// stood before its webhook was set is not its news. A post the receiver does not take ends the token's pass: the
+// next attempt is the backoff's and the fifth failure gives the change up. A token cleared or revoked under its
+// post writes nothing, and the pass ends there. Two servers on one database may post one change twice: the
+// delivery is at least once, and a receiver reads the bundle and the cursor to tell one — a base's log is numbered
+// on its own, and one number stands on another change of another log. A pass that finds nothing does nothing. The
+// token's account is read with it, as at every door, and the token is cut to what the account holds to-day before
+// a log is asked: a base whose grant was revoked is walked no more, and its cursor stays where it was.
 func (s *Service) WebhookPass(ctx context.Context) (webhookPassStats, error) {
 	var out webhookPassStats
 	now := s.now()
@@ -124,6 +125,9 @@ func (s *Service) WebhookPass(ctx context.Context) (webhookPassStats, error) {
 		}
 		if tok.Account != nil && (tok.Account.Disabled || !cutToAccount(&tok)) {
 			continue // a disabled account's token, or one whose account holds no base it reaches: refused as at a door
+		}
+		if !tok.HasScope(store.ScopeRead) {
+			continue // refused the feed at every door by its scopes: nothing is posted for it
 		}
 		out.Tokens++
 		s.deliverWebhook(ctx, &tok, &out)

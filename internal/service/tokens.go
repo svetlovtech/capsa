@@ -164,7 +164,8 @@ type tokenRequest struct {
 }
 
 // readTokenRequest reads a token as asked for, in the order a client reads the first refusal: the name, the
-// scopes, the tool groups, the moment, the bases, the webhook.
+// scopes, the tool groups, the moment, the bases, the webhook — its address under the rule, then its scope on
+// the token.
 func (t *tokens) readTokenRequest(ctx context.Context, asked *MintRequest) (*tokenRequest, error) {
 	name, err := validTokenName(asked.Name)
 	if err != nil {
@@ -189,6 +190,12 @@ func (t *tokens) readTokenRequest(ctx context.Context, asked *MintRequest) (*tok
 	webhook, err := t.tokenWebhook(ctx, asked.Webhook)
 	if err != nil {
 		return nil, err
+	}
+	if webhook != "" && !slices.Contains(scopes, store.ScopeRead) {
+		// The feed is read through the read scope at every door, and a webhook is that feed posted: a token
+		// without the scope is given none. Refused before anything is written, as an address under the rule is.
+		return nil, fmt.Errorf("%w: a webhook is the address a change the token may read is posted to, and the token's scopes hold no %q",
+			ErrInvalidWebhook, store.ScopeRead)
 	}
 	return &tokenRequest{name: name, scopes: scopes, tools: tools, expiresAt: expiresAt, bundles: ids, webhook: webhook}, nil
 }

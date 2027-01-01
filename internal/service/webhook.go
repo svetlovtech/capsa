@@ -21,7 +21,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/httpx"
 )
 
-// ErrInvalidWebhook is a webhook's address no token may take. The refusal names the rule and never the value.
+// ErrInvalidWebhook is a webhook no token may take: an address under the rule, or one asked for a token whose
+// scopes hold no read — the feed is posted as it is read. The refusal names the rule and never the value.
 var ErrInvalidWebhook = errors.New("invalid webhook address")
 
 // webhookResolver resolves a host to its addresses: net.Resolver's own method, so the system's resolver is the
