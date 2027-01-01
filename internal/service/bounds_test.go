@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -64,7 +65,7 @@ func (h *caught) Handle(_ context.Context, r slog.Record) error { //nolint:gocri
 func (h *caught) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *caught) WithGroup(string) slog.Handler      { return h }
 
-// The five contexts that take no cancellation from the caller are bounded in time: a store that waits
+// The seven contexts that take no cancellation from the caller are bounded in time: a store that waits
 // holds each of them this long at most, and the deadline is the error each answers — returned, or said in
 // the one warning line of the path — on a context the caller's end does not reach.
 func TestTheUncancelledContextsAreBounded(t *testing.T) {
@@ -74,8 +75,11 @@ func TestTheUncancelledContextsAreBounded(t *testing.T) {
 
 	tok := &store.Token{ID: "tok", Name: "agent"}
 	base := &store.Bundle{ID: "base", Slug: "kb", Database: "own"}
+	// The same base once a write stored it: no draft.
+	stored := *base
+	stored.CreatedAt = time.Unix(0, 0)
 	plugin := sdk.Caller{ID: "tok", Name: "plugin"}
-	// A request that has ended: its cancellation reaches none of the five.
+	// A request that has ended: its cancellation reaches none of the seven.
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -105,6 +109,22 @@ func TestTheUncancelledContextsAreBounded(t *testing.T) {
 			s.Audit(ended, plugin, "probe.run", "base", "probe/one", nil)
 			return false, nil
 		}, "capsa: audit row not written; the bundle's database was not reached", 0, false},
+		// An import's row, failed or complete: the base a draft stood for is read back under the same context.
+		{"recordFailure of a draft", func(s *Service) (bool, error) {
+			r := &importRun{s: s, slug: base.Slug, repo: waitingStore{}, bundle: base, st: &ImportStats{Created: 1}}
+			_, err := r.recordFailure(ended, errors.New("the run failed"))
+			return false, err
+		}, "", 0, true},
+		{"recordFailure", func(s *Service) (bool, error) {
+			r := &importRun{s: s, slug: base.Slug, repo: waitingStore{}, bundle: &stored, st: &ImportStats{Created: 1}}
+			_, err := r.recordFailure(ended, errors.New("the run failed"))
+			return false, err
+		}, "", 0, true},
+		{"writeRow", func(s *Service) (bool, error) {
+			r := &importRun{s: s, slug: base.Slug, repo: waitingStore{}, bundle: &stored, st: &ImportStats{Created: 1}}
+			_, err := r.writeRow(ended)
+			return false, err
+		}, "", 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := &caught{}
