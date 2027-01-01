@@ -77,8 +77,9 @@ type RestoreOptions struct {
 // commit, and a mismatch takes everything back. A ledger older than this capsa's is left as it stands: the next
 // start moves it forward, as it does for any database.
 //
-// Databases are restored one after the other — the home's first —, so a failure at the second of two leaves the
-// first restored: the error names both.
+// Databases are restored one after the other — the home's first —, so a failure at a later one leaves the ones
+// before it restored, a database the run made as one that stood before it, and the error names every database by
+// its state. What the run made and did not restore is taken back: there the server is as it found it.
 func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOptions) (Manifest, error) {
 	a, err := readArchive(file)
 	if err != nil {
@@ -157,13 +158,20 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 	if err != nil {
 		return Manifest{}, err
 	}
+	// What the run made and restored stands, as a database that stood before the run does: the error of a failure
+	// at a later database names it among the restored, and what becomes of it is the operator's. What the run made
+	// and did not restore is taken back: there the server is as it found it.
+	restored := make(map[string]bool, len(made))
 	loaded := false
 	defer func() {
-		// A run that fails takes back the databases it made: the server is as it found it.
-		if !loaded {
-			for _, name := range made {
-				_ = dropDatabase(context.WithoutCancel(ctx), homeDB, name)
+		if loaded {
+			return
+		}
+		for _, name := range made {
+			if restored[name] {
+				continue
 			}
+			_ = dropDatabase(context.WithoutCancel(ctx), homeDB, name)
 		}
 	}()
 	for _, name := range lacking {
@@ -182,11 +190,12 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 		err := restoreDatabase(ctx, file, pools[i], &d, a.Bytes[i], a.Sequences[i], migs[i], a.Manifest.SHA256)
 		switch {
 		case err == nil:
+			restored[d.Name] = true
 		case i == 0:
 			return Manifest{}, fmt.Errorf("%s: %w", d.Name, err)
 		default:
-			return Manifest{}, fmt.Errorf("%s: %w (the databases before it in the archive were restored: %s)", d.Name, err,
-				strings.Join(namesOf(a.Manifest.Databases[:i]), ", "))
+			return Manifest{}, fmt.Errorf("%s: %w (restored and standing: %s; not restored: %s)", d.Name, err,
+				strings.Join(namesOf(a.Manifest.Databases[:i]), ", "), strings.Join(namesOf(a.Manifest.Databases[i:]), ", "))
 		}
 	}
 	loaded = true

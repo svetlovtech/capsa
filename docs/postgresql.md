@@ -511,6 +511,10 @@ read as before.
   the home's server, under its name, the home loaded first. One the server
   lacks is made before anything is loaded, from the template, by a role with
   `CREATEDB`; a template that is missing is stood first as a start stands it.
+  Each database is loaded in one transaction of its own, and a failure at a
+  later one leaves the ones before it restored — one the run made as one that
+  stood before it: the error names every database by its state, and what the
+  run made and did not restore is taken back.
   An archive that holds a base's database is refused where the setting is `off`
   ([hardening.md](hardening.md)).
 - **The archive's format.** The manifest's `format` is 2: every table's bytes
