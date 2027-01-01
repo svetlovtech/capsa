@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,6 +149,42 @@ func TestDeprecateManyRefusals(t *testing.T) {
 	res, err := svc.DeprecateMany(t.Context(), &own, &Query{Bundle: f.slug, PathPrefix: "facts/"}, false)
 	require.NoError(t, err)
 	assert.Equal(t, 4, res.Count)
+}
+
+// A filter past the service's bounds is refused before the listing, as a search refuses it: an excluded path that
+// is empty or over MaxFilterRunes characters, more of them than MaxFilterPrefixes, a source over MaxFilterRunes —
+// the dry run and the confirm alike, the parameter named and never the value, and nothing written.
+func TestDeprecateManyRefusesAFilterPastItsBounds(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	seedDeprecate(t, svc, writer, f.slug, 0)
+	before := len(auditEntries(t, repo))
+	over := strings.Repeat("s", MaxFilterRunes+1)
+	many := make([]string, MaxFilterPrefixes+1)
+	for i := range many {
+		many[i] = "facts/"
+	}
+	for _, c := range []struct {
+		name   string
+		q      Query
+		needle string
+	}{
+		{"an excluded path that is empty", Query{PathPrefix: "facts/", ExcludePathPrefixes: []string{""}}, "exclude_path_prefixes"},
+		{"more excluded paths than are taken", Query{PathPrefix: "facts/", ExcludePathPrefixes: many}, "exclude_path_prefixes"},
+		{"an excluded path over the bound", Query{PathPrefix: "facts/", ExcludePathPrefixes: []string{over}}, "exclude_path_prefixes"},
+		{"a source over the bound", Query{PathPrefix: "facts/", Source: over}, "source"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.q.Bundle = f.slug
+			_, err := svc.DeprecateMany(t.Context(), writer, &c.q, true)
+			require.ErrorIs(t, err, ErrInvalidFilter, "the confirm is refused")
+			assert.Contains(t, err.Error(), c.needle, "the parameter is named")
+			assert.NotContains(t, err.Error(), over, "never the value")
+			_, err = svc.DeprecateMany(t.Context(), writer, &c.q, false)
+			assert.ErrorIs(t, err, ErrInvalidFilter, "the dry run is refused alike")
+		})
+	}
+	assert.Equal(t, before, len(auditEntries(t, repo)), "a refusal writes no audit row")
+	assert.Equal(t, 1, mustGet(t, svc, writer, f.slug, "facts/alpha").Version)
 }
 
 // The cap: a filter that keeps more than deprecateCap is refused before anything is written; one that keeps exactly

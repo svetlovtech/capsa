@@ -245,20 +245,22 @@ func whereRefused(tool string, where map[string]string) *gomcp.CallToolResult {
 	return nil
 }
 
-// pathAndSourceRefused names the excluded paths and the source past where's bounds — the schema names them and
-// the handlers ask again, so nothing past them reaches a statement. An exclusion is one to maxWhereValue
-// characters and at most maxWhereKeys of them; the source is one to maxWhereValue. A client's text is echoed nowhere.
+// pathAndSourceRefused names the excluded paths and the source past their bounds — the service's,
+// service.MaxFilterPrefixes and service.MaxFilterRunes — in the tool's own words: the schema names them and
+// the handlers ask again, so nothing past them reaches a statement. An exclusion is one to service.MaxFilterRunes
+// characters and at most service.MaxFilterPrefixes of them; the source is one to service.MaxFilterRunes. A client's
+// text is echoed nowhere.
 func pathAndSourceRefused(tool string, exclude []string, source *string) *gomcp.CallToolResult {
-	if len(exclude) > maxWhereKeys {
-		return invalid(tool, "exclude_path_prefixes: at most %d", maxWhereKeys)
+	if len(exclude) > service.MaxFilterPrefixes {
+		return invalid(tool, "exclude_path_prefixes: at most %d", service.MaxFilterPrefixes)
 	}
 	for _, prefix := range exclude {
-		if n := utf8.RuneCountInString(prefix); n == 0 || n > maxWhereValue {
-			return invalid(tool, "exclude_path_prefixes: each is 1 to %d characters", maxWhereValue)
+		if n := utf8.RuneCountInString(prefix); n == 0 || n > service.MaxFilterRunes {
+			return invalid(tool, "exclude_path_prefixes: each is 1 to %d characters", service.MaxFilterRunes)
 		}
 	}
-	if source != nil && (utf8.RuneCountInString(*source) == 0 || utf8.RuneCountInString(*source) > maxWhereValue) {
-		return invalid(tool, "source: 1 to %d characters", maxWhereValue)
+	if source != nil && (utf8.RuneCountInString(*source) == 0 || utf8.RuneCountInString(*source) > service.MaxFilterRunes) {
+		return invalid(tool, "source: 1 to %d characters", service.MaxFilterRunes)
 	}
 	return nil
 }

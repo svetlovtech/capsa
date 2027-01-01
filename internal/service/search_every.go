@@ -10,11 +10,14 @@ import (
 )
 
 // searchDatabases is the one filter both legs of a search read through, and the stores the search asks, one after
-// another. A token restricted to some bundles searches only those, whether or not the request names a bundle: the
-// restriction belongs to the filter — BundleIDs is the token's in every database asked —, never to a branch that
-// resolves a bundle name.
+// another. A filter past its bounds is refused here, before any read. A token restricted to some bundles searches
+// only those, whether or not the request names a bundle: the restriction belongs to the filter — BundleIDs is the
+// token's in every database asked —, never to a branch that resolves a bundle name.
 func (s *search) searchDatabases(ctx context.Context, tok *store.Token, q *Query) (store.Filter, everyBase, error) {
 	filter := filterOf(q, tok)
+	if err := q.filterRefused(); err != nil {
+		return filter, everyBase{}, err
+	}
 	if !q.Stale.Valid() {
 		return filter, everyBase{}, ErrInvalidStale
 	}
