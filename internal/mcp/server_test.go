@@ -401,6 +401,29 @@ func TestSchemas(t *testing.T) {
 	assert.Empty(t, feed["required"], "every argument is optional: the newest changes by default")
 }
 
+// TestEditFindNamesItsSection holds memory_edit's find to the section it edits:
+// the substitute replaces inside the section the schema's section property
+// names, and the description must say so — a reader who takes find as needing
+// no section makes the call the service refuses.
+func TestEditFindNamesItsSection(t *testing.T) {
+	var s struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(editTool.InputSchema.(json.RawMessage), &s), "memory_edit's schema parses")
+	find, ok := s.Properties["find"]
+	require.True(t, ok, "memory_edit's schema has find")
+	assert.Contains(t, find.Description, "named by section", "find's description names the section it replaces inside")
+	assert.NotContains(t, find.Description, "alone", "find's description leaves nothing that reads as no section needed")
+	// The section is a requirement, not a place: the words that make it one are there, and no wording that
+	// permits a section-less edit stands (a reader took «alone» as exactly that).
+	assert.Contains(t, find.Description, "and a section", "find's description takes the section with replace_with")
+	for _, optional := range []string{"if provided", "otherwise", "optional", "without a section"} {
+		assert.NotContains(t, find.Description, optional, "find's description permits no section-less edit")
+	}
+}
+
 const conceptFile = "---\ntype: Host\ntitle: contabo-main\n---\n# contabo-main\n\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n"
 
 // longFile is a concept whose body is n lines of prose, a few bytes each.

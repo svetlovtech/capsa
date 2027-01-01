@@ -130,6 +130,10 @@ func TestTheRoutesOfTheUsers(t *testing.T) {
 	assert.Equal(t, http.StatusOK, as(http.MethodPut, users+"/root/bundles", `{"bundles":["own:read"]}`).status)
 	assert.Equal(t, http.StatusOK, as(http.MethodPut, users+"/root/role", `{"role":"user"}`).status)
 	assert.Equal(t, http.StatusConflict, as(http.MethodPut, users+"/alice/role", `{"role":"user"}`).status, "the last admin is not demoted")
+	// Her door is not closed either: the last admin who can sign in stays able, and the answer's detail says why.
+	r = as(http.MethodPut, users+"/alice/disabled", `{"disabled":true}`)
+	assert.Equal(t, http.StatusConflict, r.status, "the last admin who can sign in is not disabled")
+	assert.Contains(t, r.obj()["detail"], "not demoted or disabled")
 
 	// The bases: the list replaces, answered as stored — in slug order, a bare slug at write; a live session sees
 	// the change at its next request. An unknown slug, a level outside the three and a user left with no base are

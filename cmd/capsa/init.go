@@ -27,6 +27,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
@@ -352,24 +353,16 @@ func initProject(home string) string {
 	}, base) + "-" + hex.EncodeToString(sum[:4])
 }
 
-// initMaskURL is a server's address as capsa shows it: the password of a
-// userinfo is ***, and a value that is not an http(s) or postgres URL with a
-// host is not echoed at all. The env file alone holds the address as it was
-// given.
+// initMaskURL is the database's address as capsa shows it: its user information — the user name with the
+// password — is ***, and a value that is not an http(s) or postgres URL with a host is not echoed at all. The
+// env file alone holds the address as it was given.
 func initMaskURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != httpScheme && u.Scheme != httpsScheme && u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return "(not a URL with a host)"
 	}
-	if _, ok := u.User.Password(); !ok {
-		return raw
-	}
-	if i := strings.Index(raw, u.User.String()); i >= 0 {
-		return raw[:i] + url.User(u.User.Username()).String() + ":***" + raw[i+len(u.User.String()):]
-	}
-	// A percent-encoded password: the masked form is written as a URL encodes it.
-	u.User = url.UserPassword(u.User.Username(), "***")
-	return strings.Replace(u.String(), "%2A%2A%2A", "***", 1)
+	shown, _ := httpx.MaskUserInfo(raw, "***")
+	return shown
 }
 
 // initRunner is how capsa init reaches Docker; a test records what was asked
