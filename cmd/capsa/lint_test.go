@@ -411,19 +411,24 @@ func TestAFailedFixWriteLeavesTheFileWhole(t *testing.T) {
 }
 
 // A fix that succeeds lands whole and with the file's mode: the fixed bytes are renamed over the
-// original, whose mode is set on the temporary file after the creation, which the umask cuts.
+// original, whose mode is set on the temporary file after the creation, which the umask cuts. The mode
+// compared is the one the filesystem gave the file, read back after the chmod: Windows keeps one bit of
+// a mode, whether the file is writable, and reports the rest as 0666.
 func TestAFixKeepsTheFilesMode(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
 	indexInfo, err := os.Stat(filepath.Join(root, "index.md"))
 	require.NoError(t, err)
-	require.NoError(t, os.Chmod(filepath.Join(root, "concepts", "a.md"), 0o640))
+	a := filepath.Join(root, "concepts", "a.md")
+	require.NoError(t, os.Chmod(a, 0o640))
+	aInfo, err := os.Stat(a)
+	require.NoError(t, err)
 
 	_, err = cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
 	require.NoError(t, err, "the fixed bundle lints without errors")
 
 	assert.Contains(t, readFixture(t, root, "concepts/a.md"), "title: A heading, to become the title\n")
-	for p, want := range map[string]fs.FileMode{"concepts/a.md": 0o640, "index.md": indexInfo.Mode().Perm()} {
+	for p, want := range map[string]fs.FileMode{"concepts/a.md": aInfo.Mode().Perm(), "index.md": indexInfo.Mode().Perm()} {
 		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(p)))
 		require.NoError(t, err)
 		assert.Equal(t, want, info.Mode().Perm(), "%s keeps its mode", p)
