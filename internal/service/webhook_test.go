@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/netip"
 	"strconv"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -98,6 +101,76 @@ func TestWebhookAddressRule(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, u)
 			assert.Equal(t, "https", u.Scheme)
+		})
+	}
+}
+
+// notPublicRow is one address the rule of a webhook's address is asked of.
+type notPublicRow struct {
+	name   string
+	ip     string
+	public bool // on the public Internet: admitted by every door
+}
+
+// notPublicRows is the table a webhook's address is asked of — the fetch's rule, which is the webhook's: one
+// address for every range the rule keeps in reserve, read from the rule itself (the second of each, since the
+// first two of two of them are the unspecified address and the loopback), so a range added to it is asked here
+// with no hand; the ways a range carries an address the rule refuses apart — of IPv4 through NAT64 and 6to4, the
+// shared address space in IPv6's dress —; the addresses both doors always refused; and public ones, which stay
+// admitted.
+func notPublicRows() []notPublicRow {
+	typed := []notPublicRow{
+		{name: "a tailnet's address", ip: "100.100.100.1"},
+		{name: "the loopback through NAT64", ip: "64:ff9b::7f00:1"},
+		{name: "the loopback through 6to4", ip: "2002:7f00:1::"},
+		{name: "a private address through NAT64", ip: "64:ff9b::c0a8:0101"},
+		{name: "a private address through 6to4", ip: "2002:c0a8:0101::"},
+		{name: "the shared address space in IPv6's dress", ip: "::ffff:100.64.0.1"},
+		{name: "the loopback", ip: "127.0.0.1"},
+		{name: "the v6 loopback", ip: "::1"},
+		{name: "a private range", ip: "10.0.0.5"},
+		{name: "link-local", ip: "169.254.169.254"},
+		{name: "unique-local", ip: "fc00::1"},
+		{name: "the unspecified address", ip: "0.0.0.0"},
+		{name: "multicast", ip: "224.0.0.1"},
+		{name: "a public address", ip: "93.184.216.34", public: true},
+		{name: "a public address in v6", ip: "2606:4700::1111", public: true},
+	}
+	ranges := httpx.ReservedRanges()
+	rows := make([]notPublicRow, 0, len(typed)+len(ranges))
+	rows = append(rows, typed...)
+	for _, p := range ranges {
+		rows = append(rows, notPublicRow{name: "the range " + p.String(), ip: p.Addr().Next().Next().String()})
+	}
+	return rows
+}
+
+// webhookLiteral is a webhook's address whose host is a literal address.
+func webhookLiteral(ip string) string {
+	if netip.MustParseAddr(ip).Is6() {
+		return "https://[" + ip + "]/hook"
+	}
+	return "https://" + ip + "/hook"
+}
+
+// The webhook refuses what the fetch refuses: every address of the table by the literal, by what a name resolves
+// to and at the dial, and a public one is admitted by all three. This is a unit test: the resolver is the seam.
+func TestAWebhookRefusesWhatAFetchRefuses(t *testing.T) {
+	for _, row := range notPublicRows() {
+		t.Run(row.name, func(t *testing.T) {
+			s := webhookService(t, stubResolver{addrs: map[string][]string{"hooks.example.test": {row.ip}}})
+			_, literal := s.validWebhook(t.Context(), webhookLiteral(row.ip))
+			_, resolved := s.validWebhook(t.Context(), "https://hooks.example.test/hook")
+			dial := webhookDialControl("tcp", net.JoinHostPort(row.ip, "443"), nil)
+			if row.public {
+				assert.NoError(t, literal, "a public address is admitted by the literal")
+				assert.NoError(t, resolved, "and by what the name resolves to")
+				assert.NoError(t, dial, "and at the dial")
+				return
+			}
+			assert.ErrorIs(t, literal, ErrInvalidWebhook, "refused by the literal")
+			assert.ErrorIs(t, resolved, ErrInvalidWebhook, "refused by what the name resolves to")
+			assert.ErrorIs(t, dial, errWebhookDialRefused, "refused at the dial")
 		})
 	}
 }

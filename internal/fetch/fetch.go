@@ -63,22 +63,6 @@ var (
 
 	// ErrNoName marks a URL whose path names no file.
 	errNoName = errors.New("capsa: the URL's path names no file")
-
-	// reserved are ranges that are neither private nor link-local and are not on the public Internet either:
-	// this network, the shared address space (a carrier's NAT, an overlay network's), benchmarking, the block
-	// kept in reserve, and IPv6's ways of carrying an address of IPv4 — compatible, NAT64 and 6to4.
-	reserved = []netip.Prefix{
-		netip.MustParsePrefix("0.0.0.0/8"),
-		netip.MustParsePrefix("100.64.0.0/10"),
-		netip.MustParsePrefix("192.0.0.0/24"),
-		netip.MustParsePrefix("198.18.0.0/15"),
-		netip.MustParsePrefix("240.0.0.0/4"),
-		netip.MustParsePrefix("::/96"),
-		netip.MustParsePrefix("64:ff9b::/96"),
-		netip.MustParsePrefix("64:ff9b:1::/48"),
-		netip.MustParsePrefix("2001::/32"),
-		netip.MustParsePrefix("2002::/16"),
-	}
 )
 
 // AddressError is a refused address: the host asked, the address it resolved to and why it is not on the public
@@ -385,46 +369,14 @@ func (d *dialer) resolve(ctx context.Context, host string) ([]netip.Addr, error)
 	return addrs, nil
 }
 
-// check refuses an address that is not on the public Internet unless the setting's list lifts the refusal for
-// it: the error names the host, why, and the setting, and keeps the address off its text.
+// check refuses an address that is not on the public Internet — by the rule every door reads, httpx.NotPublic —
+// unless the setting's list lifts the refusal for it: the error names the host, why, and the setting, and keeps
+// the address off its text.
 func check(host string, ip netip.Addr, allow httpx.TrustedProxies) error {
 	ip = ip.WithZone("").Unmap()
-	why := notPublic(ip)
+	why := httpx.NotPublic(ip)
 	if why == "" || allow.Trusted(ip.String()) {
 		return nil
 	}
 	return &addressError{Host: host, Addr: ip, Why: why}
-}
-
-// notPublic is why an address is not on the public Internet — loopback, a private range, link-local, the
-// unspecified address, multicast, a range in reserve —; empty for a public one. An address of IPv4 in IPv6's
-// dress is the address it carries.
-func notPublic(ip netip.Addr) string {
-	switch {
-	case ip.IsLoopback():
-		return "loopback"
-	case ip.IsPrivate():
-		return "in a private range"
-	case ip.IsLinkLocalUnicast():
-		return "link-local"
-	case ip.IsUnspecified():
-		return "the unspecified address"
-	case ip.IsMulticast(), ip.IsLinkLocalMulticast():
-		return "multicast"
-	case inReserved(ip):
-		return "in a range kept in reserve"
-	case !ip.IsGlobalUnicast():
-		return "not a public unicast address"
-	}
-	return ""
-}
-
-// inReserved tells whether an address stands in one of the ranges kept in reserve.
-func inReserved(ip netip.Addr) bool {
-	for _, p := range reserved {
-		if p.Contains(ip) {
-			return true
-		}
-	}
-	return false
 }
