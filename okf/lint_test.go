@@ -483,6 +483,112 @@ func TestLintRules(t *testing.T) {
 	}
 }
 
+// A shared title is reported on each concept that carries it, and the group is named once: the finding on the
+// first concept of the group in path order names the others, and every other finding of the group names the title
+// and the count of the other concepts alone. A finding that named the rest of its group would write the group
+// once a concept.
+func TestLintSharedTitleNamesTheGroupOnce(t *testing.T) {
+	const tail = ": a title shared is not distinctive in search and the console"
+	note := func(title string) string { return concept(titled(title), "# T\n") }
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  []string // "path:line:rule → message", in report order
+	}{
+		{name: "two concepts: the second's finding counts, it names nobody",
+			files: map[string]string{aName: note("Roll out the fleet"), bName: note("Roll out the fleet")},
+			want: []string{
+				`a.md:3:CAPSA-I017 → the title "Roll out the fleet" is also the title of "b.md"` + tail,
+				`b.md:3:CAPSA-I017 → the title "Roll out the fleet" is also the title of 1 other concept` + tail}},
+		{name: "three concepts: the first's finding names the other two, in path order",
+			files: map[string]string{bName: note("roll   OUT the Fleet"), dName: note("Roll out the fleet"), aName: note("Roll out the fleet")},
+			want: []string{
+				`a.md:3:CAPSA-I017 → the title "Roll out the fleet" is also the title of "b.md" and "d.md"` + tail,
+				`b.md:3:CAPSA-I017 → the title "roll   OUT the Fleet" is also the title of 2 other concepts` + tail,
+				`d.md:3:CAPSA-I017 → the title "Roll out the fleet" is also the title of 2 other concepts` + tail}},
+		{name: "two groups name their own alone",
+			files: map[string]string{aName: note("Fleet"), bName: note("Harbor"), cName: note("fleet"), dName: note("harbor")},
+			want: []string{
+				`a.md:3:CAPSA-I017 → the title "Fleet" is also the title of "c.md"` + tail,
+				`b.md:3:CAPSA-I017 → the title "Harbor" is also the title of "d.md"` + tail,
+				`c.md:3:CAPSA-I017 → the title "fleet" is also the title of 1 other concept` + tail,
+				`d.md:3:CAPSA-I017 → the title "harbor" is also the title of 1 other concept` + tail}},
+		// "a" sorts before "a-", its id's prefix; "a.md" sorts after "a-.md", a hyphen being under a dot. The group
+		// follows the paths the report sorts by, which is where its first concept is read.
+		{name: "a prefix and a hyphen: the group is in path order, not in id order",
+			files: map[string]string{aName: note("Roll out the fleet"), "a-.md": note("Roll out the fleet")},
+			want: []string{
+				`a-.md:3:CAPSA-I017 → the title "Roll out the fleet" is also the title of "a.md"` + tail,
+				`a.md:3:CAPSA-I017 → the title "Roll out the fleet" is also the title of 1 other concept` + tail}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, f := range lintFiles(t, tc.files, LintOptions{Now: lintNow}).Findings {
+				if f.Rule == ruleSharedTitle {
+					got = append(got, key(&f)+" → "+f.Message)
+				}
+			}
+			assert.Equal(t, tc.want, got, "the rule's findings, their path, line, rule and message")
+		})
+	}
+}
+
+// sharedTitlePath is the path of concept i of the bundle sharedTitleFindings lints.
+func sharedTitlePath(i int) string { return fmt.Sprintf("notes/n%04d.md", i) }
+
+// sharedTitleFindings lints a bundle built in memory — k current concepts under one title, no link — and gives
+// the findings of CAPSA-I017 alone, in report order.
+func sharedTitleFindings(t *testing.T, k int) []Finding {
+	t.Helper()
+	b := &Bundle{Version: KnownVersion}
+	for i := range k {
+		c, err := ParseConcept(strings.TrimSuffix(sharedTitlePath(i), ".md"), "notes", []byte(concept("type: Note\ntitle: Note\n", "# Note\n\nText.\n")))
+		require.NoError(t, err)
+		b.Concepts = append(b.Concepts, c)
+	}
+	rep, err := LintBundle(b, LintOptions{Now: lintNow})
+	require.NoError(t, err)
+	var out []Finding
+	for _, f := range rep.Findings {
+		if f.Rule == ruleSharedTitle {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// The messages of a group grow with the group, not with its square: each concept has its finding, the group is
+// named once, and the sum of the messages' lengths stands under a bound linear in the count of concepts. The
+// measure is bytes, never a timing.
+func TestLintSharedTitleMessagesAreLinear(t *testing.T) {
+	const (
+		shared = 1000
+		// perConcept is what a concept costs the rule's messages: its finding — a sentence with a title and a
+		// count — and its path, written once, in the finding that names the group.
+		perConcept = 256
+	)
+	findings := sharedTitleFindings(t, shared)
+	require.Len(t, findings, shared, "a finding on each concept of the group")
+	paths, sum := make([]string, len(findings)), 0
+	var named []int // the findings, by their place, that name a concept
+	for i, f := range findings {
+		paths[i] = f.Path
+		assert.Equal(t, 3, f.Line, "%s: the finding stands on the title's line", f.Path)
+		if strings.Contains(f.Message, `.md"`) {
+			named = append(named, i)
+		}
+		sum += len(f.Message)
+	}
+	want := make([]string, shared)
+	for i := range want {
+		want[i] = sharedTitlePath(i)
+	}
+	assert.Equal(t, want, paths, "each concept named by its own finding, in path order")
+	assert.Equal(t, []int{0}, named, "the group is named by its first finding alone")
+	assert.Equal(t, shared-1, strings.Count(findings[0].Message, `.md"`), "the first finding names every other concept once")
+	assert.LessOrEqual(t, sum, shared*perConcept, "the bytes of the rule's messages together")
+}
+
 // A chain into one current concept is walked once through: a walk ends on a concept already known to close
 // nothing. The count is of the successors followed, one a deprecated concept, and never a timing.
 func TestSupersessionWalkIsLinear(t *testing.T) {
