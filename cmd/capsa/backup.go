@@ -136,10 +136,14 @@ rows of every table are counted against the backup's manifest before anything is
 a table is refused with nothing written; so is an archive a byte of which changed. A backup of an older capsa
 loads as it stands, and the next start brings its schema to today's.`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		// The flag is answered before any configuration is read.
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			if cmd.Flags().Changed("sha256") && !digestPattern.MatchString(sha) {
 				return usagef("--sha256 is the 64 lower-case hex characters backup answered, got %q", sha)
 			}
+			return cmd.Parent().PersistentPreRunE(cmd, nil)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
 			return c.restore(cmd, args[0], sha)
 		},
 	}

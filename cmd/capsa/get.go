@@ -70,13 +70,17 @@ func newGetCmd(c *cli) *cobra.Command {
 			}
 			return nil
 		},
-		RunE: func(cmd *cobra.Command, args []string) error {
+		// The flags are answered before any configuration is read.
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			if opts.limitBytes < 0 {
 				return usagef("--limit-bytes is 0 (the whole file) or more, got %d", opts.limitBytes)
 			}
 			if opts.section != "" && strings.TrimSpace(opts.section) == "" {
 				return usagef("--section names a heading of the body; a blank is no section")
 			}
+			return cmd.Parent().PersistentPreRunE(cmd, nil)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
 			return c.get(cmd, args[0], args[1:], opts)
 		},
 	}

@@ -41,10 +41,14 @@ applied run print one line that says so, before their document.
 Without --yes nothing is written: the command answers what would move — a base, its rows by table, the database
 it would take — and exits 0. The command refuses while CAPSA_DATABASE_PER_BASE is off.`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		// The flags are answered before any configuration is read.
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			if yes && dryRun {
 				return usagef("--yes and --dry-run say opposite things: name one")
 			}
+			return cmd.Parent().PersistentPreRunE(cmd, nil)
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
 			if err != nil {
 				return err

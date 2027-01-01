@@ -53,7 +53,8 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 .obsidian/ is imported without the flag as it is read, and the document says so.`,
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// The prune rule and --from are answered before any configuration is read.
+			// The flags are answered before any configuration is read: the prune rule and --from, then the
+			// directory and the slug.
 			if err := importPruneUsage(exclude, prune, yes); err != nil {
 				return err
 			}
@@ -65,22 +66,25 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 			if dryRun && from != "" {
 				return usagef("--dry-run reads a directory as it stands: it does not convert a vault, so it goes with no --from")
 			}
-			// The door is read before the root's hook reads a file, as `capsa mcp` reads it.
-			var err error
-			plan, err = c.throughDoor(func() error { return cmd.Parent().PersistentPreRunE(cmd, nil) })
-			return err
-		},
-		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("import needs --dir and --slug")
 			}
+			// The environment's server makes the command the server's client, whatever a file names: --from
+			// obsidian is refused against it here, before any file is read.
+			if err := importFromUsage(from, strings.TrimSpace(os.Getenv(serverEnv))); err != nil {
+				return err
+			}
+			// The door is read before the root's hook reads a file, as `capsa mcp` reads it.
+			var err error
+			plan, err = c.throughDoor(func() error { return cmd.Parent().PersistentPreRunE(cmd, nil) })
+			if err != nil {
+				return err
+			}
+			// A file's server is the door too.
+			return importFromUsage(from, c.cfg.ServerURL)
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if c.cfg.ServerURL != "" {
-				// The conversion runs where the database is: against a server the flag is refused, never
-				// dropped — the directory would be stored as it is read.
-				if from != "" {
-					return usagef("--from obsidian needs the database: the conversion runs where the database is — "+
-						"run the import there (unset %s, name %s)", serverEnv, databaseEnv)
-				}
 				return importRemote(cmd, c, plan, dir, slug,
 					service.ImportOptions{Prune: prune, Wrap: wrap, Exclude: exclude, AllowSecrets: allowSecrets, Yes: yes})
 			}
@@ -233,6 +237,17 @@ func importPruneUsage(exclude []string, prune, yes bool) error {
 			"and prune would delete its concepts; without --yes a prune deletes at most a tenth of what an import gave")
 	}
 	return nil
+}
+
+// importFromUsage is the rule of --from against a server — server is the door's address, empty when the
+// door is a database: --from obsidian is refused, never dropped (the directory would be stored as it is
+// read), because the conversion runs where the database is.
+func importFromUsage(from, server string) error {
+	if from == "" || server == "" {
+		return nil
+	}
+	return usagef("--from obsidian needs the database: the conversion runs where the database is — "+
+		"run the import there (unset %s, name %s)", serverEnv, databaseEnv)
 }
 
 // prunePaths is what the refusal names after its line: the first paths, identifiers
@@ -419,6 +434,8 @@ func newExportCmd(c *cli) *cobra.Command {
 	var dir, slug, since string
 	var yes, vectors bool
 	var plan door
+	// from is the cursor --since names: the hook answers one that is not a cursor.
+	var from int64
 	cmd := &cobra.Command{
 		Use:   "export",
 		Short: "Write a bundle back as an OKF directory",
@@ -433,17 +450,12 @@ token from the same source; a database an env file names beside the environment'
 door. With no server named anywhere the export opens the database. --vectors is not carried against
 a server: it needs the database.`,
 		Args: cobra.NoArgs,
-		// The door is read before the root's hook reads a file, as `capsa mcp` reads it.
+		// The flags are answered before any configuration is read; the door is read before the root's hook
+		// reads a file, as `capsa mcp` reads it.
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			var err error
-			plan, err = c.throughDoor(func() error { return cmd.Parent().PersistentPreRunE(cmd, nil) })
-			return err
-		},
-		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("export needs --dir and --slug")
 			}
-			var from int64
 			if since != "" {
 				// A string flag on purpose: a value that is not a cursor is a usage error (exit 2).
 				n, err := strconv.ParseInt(since, 10, 64)
@@ -452,6 +464,11 @@ a server: it needs the database.`,
 				}
 				from = n
 			}
+			var err error
+			plan, err = c.throughDoor(func() error { return cmd.Parent().PersistentPreRunE(cmd, nil) })
+			return err
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if c.cfg.ServerURL != "" {
 				return exportRemote(cmd, c, plan, slug, dir, from, since != "", yes, vectors)
 			}
