@@ -554,3 +554,27 @@ func TestBridgeEndsAtStdinEnd(t *testing.T) {
 	assert.Contains(t, logs.String(), "is not a JSON-RPC message")
 	assert.NotContains(t, logs.String(), "this is not a message")
 }
+
+// A line over MaxRequestBytes is dropped up to its newline — never buffered whole to be carried and
+// refused by the server — and said on stderr in the bridge's own words. The bridge stays up: the
+// next well-formed line is carried, and nothing was sent for the one that was dropped.
+func TestALineOverTheBoundIsDroppedNotBuffered(t *testing.T) {
+	st := newStand(t, nil, 0)
+	var logs bytes.Buffer
+	s := startLogged(t, st.URL, testBearer, slog.New(slog.NewTextHandler(&logs, nil)))
+	// A call the server would refuse: a line of twice the bound, no newline before its end.
+	over := `{"jsonrpc":"2.0","id":"over","method":"tools/call","params":{"name":"memory_search","arguments":{"query":"` +
+		strings.Repeat("a", 2*MaxRequestBytes) + `"}}}`
+	carried := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"a query"}}}`
+	s.say(over, carried)
+	// The answer is awaited while stdin is open: its end cancels what is in flight.
+	got := s.out.await(t, 1)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], `"id":2`, "the answer written is the well-formed line's")
+	require.NoError(t, s.end())
+	assert.Contains(t, logs.String(), "over the bound", "the line over the bound is refused here, in the hub's words")
+	asked := st.await(t, 2)
+	require.Len(t, asked, 2, "the ping and the carried call alone")
+	assert.Equal(t, "ping", asked[0].method)
+	assert.Equal(t, "2", asked[1].id, "nothing was sent for the line over the bound")
+}

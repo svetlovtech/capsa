@@ -31,7 +31,7 @@ func (*Plugin) Routes(door *api.Handler) []api.Route {
 		api.OnConsole("POST", "/bundles/{slug}/tasks/move", store.ScopeWrite, door.TaskMove, &api.Doc{Refuses: tasksOffDoc, Summary: "A drag on the board: the transition its column means, under the lease and the version as an agent's — a refused move answers the reason beside the card as it is now", Kind: kindTasks,
 			Body: reflect.TypeFor[service.MoveInput](), Answer: reflect.TypeFor[api.TaskMoveView]()}),
 		api.OnConsole("GET", "/bundles/{slug}/tasks/edit", store.ScopeRead, door.TaskForm, &api.Doc{Refuses: tasksOffDoc, Summary: "The card's editor as it opens: the task's fields and the version they were read at", Kind: kindTasks, Answer: reflect.TypeFor[*service.TaskForm](),
-			Query: []api.Query{{Name: "path", Type: "string", Description: "the task's path"}}}),
+			Query: []api.Query{{Name: "path", Type: "string", Description: "the task's path", Required: true}}}),
 		api.OnConsole("POST", "/bundles/{slug}/tasks/edit", store.ScopeWrite, door.TaskEdit, &api.Doc{Refuses: tasksOffDoc, Summary: "The card's editor saved: the fields that change, a field absent staying as it is — the answer is the task as it stands", Kind: kindTasks,
 			Body: reflect.TypeFor[service.TaskEdit](), Answer: reflect.TypeFor[api.TaskEditView]()}),
 		api.OnBoth("POST", "/bundles/{slug}/tasks", store.ScopeWrite, door.CreateTask, &api.Doc{Refuses: tasksOffDoc, Summary: "A task created", Kind: kindTasks, Status: http.StatusCreated,
@@ -52,7 +52,7 @@ func (*Plugin) Routes(door *api.Handler) []api.Route {
 			Body: reflect.TypeFor[api.TaskReorderBody](), Answer: reflect.TypeFor[*service.ReorderResult]()}),
 		// The journal of a task: the path is in the query and in the body.
 		api.OnBoth("GET", "/bundles/{slug}/tasks/notes", store.ScopeRead, door.ListTaskNotes, &api.Doc{Refuses: tasksOffDoc, Summary: "A page of a task's journal, the newest note first", Kind: kindTasks, Answer: reflect.TypeFor[api.TaskNotesView](),
-			Query: []api.Query{{Name: "path", Type: "string", Description: "the task's path"}, {Name: "before", Type: "integer", Description: "the id of the note the page follows; 0 the head"}, {Name: "limit", Type: "integer", Description: "0: the default page"}}}),
+			Query: []api.Query{{Name: "path", Type: "string", Description: "the task's path", Required: true}, {Name: "before", Type: "integer", Description: "the id of the note the page follows; 0 the head"}, {Name: "limit", Type: "integer", Description: "0: the default page"}}}),
 		api.OnBoth("POST", "/bundles/{slug}/tasks/notes", store.ScopeWrite, door.AddTaskNote, &api.Doc{Refuses: tasksOffDoc, Summary: "A note appended to a task's journal", Kind: kindTasks, Status: http.StatusCreated,
 			Body: reflect.TypeFor[api.TaskRef](), Answer: reflect.TypeFor[api.TaskNoteView]()}),
 	}
