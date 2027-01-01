@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -144,7 +145,8 @@ func growCounters(ctx context.Context, tx *sql.Tx, rows []foldRow) error {
 			tools = append(tools, r.tool)
 		}
 		s.calls++
-		if r.mode == "vector" {
+		switch strings.TrimSuffix(r.mode, "+rerank") {
+		case "vector", "hybrid":
 			s.vector++
 		}
 		s.latency += r.latency
