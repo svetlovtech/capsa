@@ -78,6 +78,9 @@ type watchDoor struct {
 	// trashDown, by the number of an ask of the listing — the first is 1 — is what asks the door refuses
 	// with 503: the door is away, or stops before the listing's last page.
 	trashDown map[int]bool
+	// exportDown, by the number of an ask of the export — the first is 1 — is what asks the door refuses
+	// with 503, as a server away does; the feed answers as it always does.
+	exportDown map[int]bool
 }
 
 // doorFile is one request of the file's door as the stand read it.
@@ -292,11 +295,13 @@ func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.mu.Lock()
-	if strings.HasSuffix(r.URL.Path, "/export") {
+	export := strings.HasSuffix(r.URL.Path, "/export")
+	if export {
 		d.exports = append(d.exports, r.URL.Query().Get("since"))
 	} else {
 		d.feeds = append(d.feeds, r.URL.Query().Encode())
 	}
+	down := export && d.exportDown[len(d.exports)]
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	feed := since
 	if feed < d.moved {
@@ -331,6 +336,10 @@ func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(own)
 		_, _ = fmt.Fprintf(w, `{"detail":%q}`, "the store's side is not answered")
+		return
+	}
+	if down {
+		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/export") && r.URL.Query().Has("since") && since < moved {

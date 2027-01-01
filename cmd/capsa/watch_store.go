@@ -30,8 +30,9 @@ import (
 // The other direction of the watch: the store → the folder. Three doors stand and none is added. The
 // change feed says that the watched base changed since the state's cursor; one export since the cursor
 // brings what the base holds now, unpacked a file at a time — nothing is held but a file; and a file
-// whose bytes differ from the folder's is written as an editor saves. The cursor moves after a pass that
-// completed, with the hashes, as the state of the first direction does.
+// whose bytes differ from the folder's is written as an editor saves. The cursor moves when the export is
+// read whole and never before — a pass that fails after the feed is taken again over the same window — and
+// the state is written after a pass that completed, with the hashes, as the state of the first direction does.
 
 const (
 	// watchTrash is where a concept the store deleted takes its file under --prune: made when absent,
@@ -138,8 +139,8 @@ func (w *watch) pull(ctx context.Context, now *snapshot, synced map[string]strin
 		return c, answered(w.slug, err)
 	}
 	if !w.fresh {
-		w.state.Cursor = head // the rows of other bases are not read again
 		if len(rows) == 0 {
+			w.state.Cursor = head // the rows of other bases are not read again
 			return c, nil
 		}
 	} else {
