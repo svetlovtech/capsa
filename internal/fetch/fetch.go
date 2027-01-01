@@ -2,8 +2,9 @@
 // is not on the public Internet is refused unless CAPSA_FETCH_ALLOW lifts the refusal for it; at most three
 // redirects, every hop by the same rules; thirty seconds the whole; and the file's bound — a length declared
 // over it is refused before a byte is read, and a stream that declared none is counted as it flows and refused
-// at the bound. The connection is made to the address that was checked, never to the name again. No model is
-// called and nothing is summarised: the bytes are the caller's.
+// at the bound. The connection is made to the address that was checked, never to the name again. Client is the
+// same door for a caller that makes its own requests. No model is called and nothing is summarised: the bytes
+// are the caller's.
 package fetch
 
 import (
@@ -118,10 +119,8 @@ func Fetch(ctx context.Context, raw string, o Options) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &dialer{allow: o.Allow, lookup: o.Lookup, dial: &net.Dialer{Timeout: connectTimeout}}
-	tr := d.transport()
-	defer tr.CloseIdleConnections()
-	c := &http.Client{Transport: tr, CheckRedirect: hop, Timeout: o.timeout()}
+	c := Client(o)
+	defer c.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("fetch: the request: %w", err)
@@ -154,6 +153,18 @@ func Fetch(ctx context.Context, raw string, o Options) (*result, error) {
 		ContentType: resp.Header.Get("Content-Type"),
 		Declared:    resp.ContentLength,
 	}, nil
+}
+
+// Client is the door for a caller that makes its own requests — a linter asks a URL by HEAD —: the transport
+// that connects to the address it checked, the redirects by the door's rule, three at most and each new address
+// by the rules of the first, and the options' time bound. What a fetch adds to a client is Fetch's own: the one
+// request, the file's bound and the reading of the answer. A refused address is the error of the request, as
+// every http.Client answers one: a *url.Error with the door's refusal inside, quoting the address asked, its
+// query included — a caller keeps it out of what it prints, as Fetch words its own. The client keeps no
+// connection for a next request, and the caller closes what it reads.
+func Client(o Options) *http.Client {
+	d := &dialer{allow: o.Allow, lookup: o.Lookup, dial: &net.Dialer{Timeout: connectTimeout}}
+	return &http.Client{Transport: d.transport(), CheckRedirect: hop, Timeout: o.timeout()}
 }
 
 // parseURL reads the address a fetch is given: http and https alone, a host, and never a user and a password —
