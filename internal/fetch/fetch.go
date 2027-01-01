@@ -82,7 +82,9 @@ var (
 )
 
 // AddressError is a refused address: the host asked, the address it resolved to and why it is not on the public
-// Internet. The text names the setting whose list lifts the refusal for it.
+// Internet. The text names the host and the rule alone, never the address: an answer is read in the transcript,
+// where the text that named the host reads too, and the address maps the network behind the server for it. Addr
+// stays on the struct for an operator's line.
 type addressError struct {
 	Host string
 	Addr netip.Addr
@@ -90,7 +92,7 @@ type addressError struct {
 }
 
 func (e *addressError) Error() string {
-	return e.Host + " is " + e.Addr.String() + ", which is " + e.Why + " and refused; " + EnvAllow +
+	return e.Host + " resolves to an address that is " + e.Why + " and is refused; " + EnvAllow +
 		" names the ranges and addresses the refusal lifts for"
 }
 
@@ -384,7 +386,7 @@ func (d *dialer) resolve(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // check refuses an address that is not on the public Internet unless the setting's list lifts the refusal for
-// it: the error names the host, the address, why, and the setting.
+// it: the error names the host, why, and the setting, and keeps the address off its text.
 func check(host string, ip netip.Addr, allow httpx.TrustedProxies) error {
 	ip = ip.WithZone("").Unmap()
 	why := notPublic(ip)

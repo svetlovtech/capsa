@@ -199,11 +199,17 @@ func TestTaskListFitsTheCountsToTheBudget(t *testing.T) {
 		assert.NotContains(t, by, long+gone)
 	}
 	assert.NotEmpty(t, got["tasks"].([]any), "the rows keep their page: the counts are never what keeps a row out")
+	// The refusal is within the budget too (docs/mcp.md §4): under one this small — below the least the
+	// configuration permits — its own text is cut, and its head names the budget.
 	bare := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: 60})), token: f.plain[tokenWriter]}
-	assert.Contains(t, bare.fails(toolTaskList, `{"bundle":"wide","fields":["path"]}`), "cannot hold the scope's counts")
+	refused := bare.fails(toolTaskList, `{"bundle":"wide","fields":["path"]}`)
+	assert.Contains(t, refused, "the byte budget (", "an error naming the budget, not an unreadable page")
+	assert.Contains(t, refused, markerAt, "the refusal's text is within the budget")
 	// An empty page is its counts alone, and is refused the same way: answering an envelope over the budget
 	// would hand the caller a page its client cannot read.
-	assert.Contains(t, bare.fails(toolTaskList, `{"bundle":"wide","status":"done","fields":["path"]}`), "cannot hold the scope's counts")
+	refused = bare.fails(toolTaskList, `{"bundle":"wide","status":"done","fields":["path"]}`)
+	assert.Contains(t, refused, "the byte budget (", "an empty page is refused the same way")
+	assert.Contains(t, refused, markerAt, "the refusal's text is within the budget")
 }
 
 func rowPathValues(rows []any) []any {
