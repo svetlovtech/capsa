@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,9 +50,9 @@ type setting struct {
 	// value is the effective value, the default included; "" when there is none.
 	value func(c *capsa.Config) string
 	// secret is never shown as its value (set or empty). address is an address — the database's, a
-	// server's, a provider's — whose user information is treated like one, the user name with the
-	// password; dsnList is the table of named databases, name=address entries apart by commas, each
-	// address treated as address is.
+	// server's, a provider's — quoted by its scheme and its host alone: its user information, a path
+	// and a query are treated like a secret's, since a key travels in each; dsnList is the table of
+	// named databases, name=address entries apart by commas, each address treated as address is.
 	secret  bool
 	address bool
 	dsnList bool
@@ -271,7 +272,7 @@ func oneLine(v string) string {
 	return strings.NewReplacer("\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(v)
 }
 
-// shownValue: a secret as set or empty, an address with its user information masked.
+// shownValue: a secret as set or empty, an address by its scheme and its host.
 func shownValue(k setting, c *capsa.Config) string {
 	v := k.value(c)
 	switch {
@@ -325,7 +326,10 @@ const (
 // user information stood, the user name with the password: a key is written
 // as the user name as often as the password, and nothing in an address tells
 // the two apart. Its characters are ones no user information of a parsed URL
-// holds, so the load refuses the address until the real one is put back.
+// holds, so the load refuses the address until the real one is put back. An
+// address that carries a path, a query or a fragment is written as <set>
+// whole: a key travels in them as in the user information, so they are neither
+// shown nor carried, and what is cut another machine needs.
 const (
 	placeholderSet      = "<set>"
 	placeholderPassword = "<password>"
@@ -340,7 +344,7 @@ func placeholders(c *capsa.Config) []string {
 	var names []string
 	for _, k := range configSettings {
 		v := k.value(c)
-		if (k.secret && v == placeholderSet) || ((k.address || k.dsnList) && strings.Contains(v, placeholderPassword+"@")) {
+		if (k.secret && v == placeholderSet) || ((k.address || k.dsnList) && (strings.Contains(v, placeholderSet) || strings.Contains(v, placeholderPassword+"@"))) {
 			names = append(names, k.name)
 		}
 	}
@@ -399,7 +403,7 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&out, "out", "o", "", "the file to write (mode 0600; an existing one is refused unless --force)")
 	cmd.Flags().StringVarP(&format, "format", "f", exportEnv, "env (an env file) or json")
-	cmd.Flags().BoolVarP(&redact, "redact", "r", false, "write <set> instead of a secret that is set — one that is not set is not written; without --out the file goes to stdout")
+	cmd.Flags().BoolVarP(&redact, "redact", "r", false, "write <set> instead of a secret that is set and instead of an address with a path or a query — a secret that is not set is not written; without --out the file goes to stdout")
 	cmd.Flags().BoolVar(&force, "force", false, "replace an existing --out file")
 	return cmd
 }
@@ -430,7 +434,7 @@ func printRedacted(text string, sum *exportSummary) error {
 func renderExport(c *capsa.Config, format string, redact bool, madeAt time.Time) (string, exportSummary, error) {
 	note := "use it with ENV_FILE set to the file (or copy it as .env next to the binary), then run `capsa config check` the same way on the other machine; "
 	if redact {
-		note += "the placeholders stand for the secrets and for the user information of an address — put the real values back before use"
+		note += "the placeholders stand for the secrets, for the user information of an address and for an address with a path or a query — put the real values back before use"
 	} else {
 		note += "it holds secrets in clear — never commit it"
 	}
@@ -479,13 +483,33 @@ func exportValue(k setting, c *capsa.Config, redact bool) (value string, placeho
 		}
 		return placeholderSet, true, true
 	case redact && k.address:
-		out, changed := httpx.MaskUserInfo(v, placeholderPassword)
-		return out, changed, true
+		value, placeholder = redactedAddress(v)
+		return value, placeholder, true
 	case redact && k.dsnList:
-		out, changed := mapAddresses(v, masking(placeholderPassword))
+		out, changed := mapAddresses(v, redactedAddress)
 		return out, changed, true
 	}
 	return v, false, true
+}
+
+// redactedAddress is an address as a redacted export writes it, and whether
+// the setting is one to put back: <set> where the address carries a path, a
+// query or a fragment — a key travels in them as in the user information, and
+// what is cut another machine needs, so the whole address goes back — and
+// elsewhere its scheme and its host, the user information under the
+// placeholder. The load refuses both until the real value is put back.
+func redactedAddress(address string) (value string, placeholder bool) {
+	if hasRest(address) {
+		return placeholderSet, true
+	}
+	return httpx.MaskUserInfo(address, placeholderPassword)
+}
+
+// hasRest: an address carries a path, a query or a fragment after its host —
+// what httpx.MaskUserInfo cuts and never quotes.
+func hasRest(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && u.Host != "" && (u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "")
 }
 
 // renderEnv is the env file. A value that ends with a backslash is an error:
@@ -502,8 +526,9 @@ func renderEnv(rows []setting, values map[string]string, sum *exportSummary, mad
 		"Made by capsa " + buildVersion() + " on " + madeAt.Format(time.RFC3339) + ".",
 	}
 	if sum.Redacted {
-		header = append(header, "Redacted: "+placeholderSet+" stands for a secret that is set, and "+placeholderPassword+" for the user information of an address —",
-			"its user name and its password; put the real values back before use. A secret that was not set is not written.")
+		header = append(header, "Redacted: "+placeholderSet+" stands for a secret that is set, and for an address that carries a path, a query or a fragment,",
+			"where a key may travel: the whole address goes back. "+placeholderPassword+" stands for the user information of an address that carries none of them.",
+			"Put the real values back before use. A secret that was not set is not written.")
 	} else {
 		header = append(header, "It holds the database password and the API keys in clear:",
 			"never commit it; keep it readable by its owner alone (0600).")
@@ -551,7 +576,7 @@ type exportAbout struct {
 func renderJSONExport(rows []setting, values map[string]string, sum *exportSummary, madeAt time.Time) (string, exportSummary, error) {
 	warning := "holds the database password and the API keys in clear: never commit it"
 	if sum.Redacted {
-		warning = "redacted: the placeholders stand for the secrets and for the user information of an address — put the real values back before use"
+		warning = "redacted: the placeholders stand for the secrets, for the user information of an address and for an address with a path or a query — put the real values back before use"
 	}
 	doc := jsonExport{
 		Export: exportAbout{Version: buildVersion(), MadeAt: madeAt.Format(time.RFC3339), Redacted: sum.Redacted, LeftOut: sum.LeftOut,
@@ -653,14 +678,14 @@ type checkReport struct {
 	Error string `json:"error,omitempty"`
 }
 
-// checkDatabase is the database that was checked, its user information masked.
+// checkDatabase is the database that was checked: its address by its scheme and its host, the user information ***.
 type checkDatabase struct {
 	URL       string `json:"url"`
 	Reachable bool   `json:"reachable"`
 }
 
-// checkNamed is what one database of the table answered: its address with its user information masked, whether it
-// was reached and is ready, or why it could not.
+// checkNamed is what one database of the table answered: its address by its scheme and its host, the user information
+// ***, whether it was reached and is ready, or why it could not.
 type checkNamed struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
@@ -669,7 +694,8 @@ type checkNamed struct {
 	Error     string `json:"error,omitempty"`
 }
 
-// checkEmbeddings is what this machine would embed with: the address with its user information masked.
+// checkEmbeddings is what this machine would embed with: the address by its scheme and its host, the user
+// information ***.
 type checkEmbeddings struct {
 	BaseURL      string `json:"base_url"`
 	Model        string `json:"model"`

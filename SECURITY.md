@@ -694,11 +694,15 @@ versions and audit log, and its content. It is as sensitive as the database:
 `capsa backup` writes its file with mode `0600`, on Windows the folder's access list alone,
 and it is kept as the database's own disk is kept.
 The address of the database may carry a password, and a provider's address a
-key in its user information: the user information of an address — the user name
-and the password alike, since nothing in an address tells a key from a role —
-is masked wherever capsa quotes it, and a redacted `capsa config export`
-writes a placeholder in its place that the load refuses until the real values
-are put back. The two extensions are packages of PostgreSQL's own repositories;
+key in its user information or in its query: the user information of an
+address — the user name and the password alike, since nothing in an address
+tells a key from a role — is masked wherever capsa quotes it, and a redacted
+`capsa config export` writes a placeholder in its place that the load refuses
+until the real values are put back. An address is quoted by its scheme and its
+host alone — by a refusal, by `capsa config show` and by `capsa config
+check` — and never by its path or its query, where a key travels as it does in
+the user information; a redacted export writes such an address as `<set>`, the
+whole address one to put back. The two extensions are packages of PostgreSQL's own repositories;
 installing them on a server and `CREATE EXTENSION` are an administrator's,
 done once; capsa runs on an ordinary role after it and installs nothing
 itself. There is no key and no setting takes one.

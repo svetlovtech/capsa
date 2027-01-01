@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -141,13 +140,13 @@ func TestConfigShow(t *testing.T) {
 	assert.Regexp(t, `(?m)^CAPSA_ADMIN_LOGIN\s+ops-root$`, out.stdout, "the login is shown")
 	assert.Regexp(t, `(?m)^CAPSA_ADMIN_PASSWORD\s+set$`, out.stdout, "the password is masked")
 	assert.NotContains(t, out.stdout, "CAPSA_CONTENT_KEY", "the content key is no setting: it has no row")
-	assert.Regexp(t, `(?m)^CAPSA_DATABASE_URL\s+postgres://\*\*\*@127\.0\.0\.1:5440/db$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_DATABASE_URL\s+postgres://\*\*\*@127\.0\.0\.1:5440$`, out.stdout, "by its scheme and its host")
 	assert.Regexp(t, `(?m)^CAPSA_HTTP_ADDR\s+10\.9\.8\.7:9000$`, out.stdout, "a local setting is shown too")
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_MIN_SCORE\s+0\.85$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_USD_PER_MTOK\s+0\.02$`, out.stdout, "a price is shown as it was named")
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_USD_PER_MTOK\s+0$`, out.stdout, "zero is a price")
-	assert.Regexp(t, `(?m)^CAPSA_RERANK_BASE_URL\s+https://api\.voyageai\.com/v1$`, out.stdout)
-	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_BASE_URL\s+http://127\.0\.0\.1:11434/v1$`, out.stdout, "an address without user information is shown as written")
+	assert.Regexp(t, `(?m)^CAPSA_RERANK_BASE_URL\s+https://api\.voyageai\.com$`, out.stdout, "a path is not shown")
+	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_BASE_URL\s+http://127\.0\.0\.1:11434$`, out.stdout, "an address without user information is shown by its scheme and its host")
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_QUERY_INSTRUCTION\s+Instruct: "find" \\ \$HOME # à\\nQuery: $`, out.stdout,
 		"a line break inside a value is written, so the row stays a row; the trailing space is part of the value and is written")
 	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+1, "one line per setting, and the env file that was read")
@@ -162,7 +161,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Equal(t, "set", got[envRerankAPIKey])
 	assert.Equal(t, "set", got["CAPSA_ADMIN_PASSWORD"])
 	assert.Equal(t, "ops-root", got["CAPSA_ADMIN_LOGIN"])
-	assert.Equal(t, "postgres://***@127.0.0.1:5440/db", got[envDatabaseURL])
+	assert.Equal(t, "postgres://***@127.0.0.1:5440", got[envDatabaseURL])
 	assert.Equal(t, "memory,tasks", got[envTools])
 	assert.Equal(t, "tasks", got[envPlugins])
 	assert.Equal(t, "false", got["CAPSA_EMBEDDINGS_INPUT_TYPE"])
@@ -187,7 +186,7 @@ func TestConfigShow(t *testing.T) {
 	assert.Equal(t, "empty", got[envEmbeddingsAPIKey])
 	assert.Equal(t, "empty", got["CAPSA_ADMIN_PASSWORD"])
 	assert.Equal(t, "admin", got["CAPSA_ADMIN_LOGIN"], "the default login is shown")
-	assert.Equal(t, "postgres://127.0.0.1:5440/db", got[envDatabaseURL], "no user information: nothing masked")
+	assert.Equal(t, "postgres://127.0.0.1:5440", got[envDatabaseURL], "no user information: the scheme and the host")
 
 	// A configuration that does not load is an error, not a partial table.
 	t.Setenv(envDatabaseURL, "")
@@ -380,20 +379,23 @@ func assertSameShared(t *testing.T, before *capsa.Config, path string) {
 	assert.Equal(t, *before, after, "the export carries every shared setting")
 }
 
-// --redact writes placeholders and may go to stdout: no secret reaches it.
+// --redact writes placeholders and may go to stdout: no secret reaches it. An address with a path or a query is one
+// too: a key travels there as in the user information, and the whole address goes back.
 func TestConfigExportRedacted(t *testing.T) {
 	clearSettings(t)
 	m := configured(t)
 	code, out := runArgs(t, cmdConfig, cmdExport, "--redact")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Contains(t, out.stdout, "# Redacted: <set> stands for a secret that is set, and <password> for the user information of an address —")
+	assert.Contains(t, out.stdout, "# Redacted: <set> stands for a secret that is set, and for an address that carries a path, a query or a fragment,")
 	assert.NotContains(t, out.stdout, "CAPSA_CONTENT_KEY")
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_API_KEY=\"<set>\"\n")
-	assert.Contains(t, out.stdout, `CAPSA_DATABASE_URL="postgres://<password>@127.0.0.1:5440/db"`)
+	assert.Contains(t, out.stdout, `CAPSA_DATABASE_URL="<set>"`, "an address with a path: the whole address is one to put back")
+	assert.Contains(t, out.stdout, `CAPSA_EMBEDDINGS_BASE_URL="<set>"`)
+	assert.NotContains(t, out.stdout, "/v1", "a path is not written")
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_MODEL=\"bge-m3\"\n", "what is not a secret is written as it is")
 	assert.NotContains(t, out.stdout, "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "a secret nobody set is not written: <empty> read back as a key")
 	assert.NotContains(t, out.stdout, "<empty>")
-	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared))-1, 4))
+	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared))-1, 6))
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	path := filepath.Join(t.TempDir(), "shared.env")
@@ -401,7 +403,7 @@ func TestConfigExportRedacted(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["redacted"])
-	assert.Equal(t, []string{envDatabaseURL, envAdminPassword, envEmbeddingsAPIKey, envRerankAPIKey}, namesOf(t, got["redacted_keys"]))
+	assert.Equal(t, []string{envDatabaseURL, envAdminPassword, "CAPSA_EMBEDDINGS_BASE_URL", envEmbeddingsAPIKey, "CAPSA_RERANK_BASE_URL", envRerankAPIKey}, namesOf(t, got["redacted_keys"]))
 	assert.NotContains(t, namesOf(t, got["written"]), "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "written names what the file holds")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -424,30 +426,31 @@ func TestConfigExportRedacted(t *testing.T) {
 }
 
 // A redacted export is completed by hand: of an unset key nothing is written, and what was written loads — once
-// the user information of the database's address, a role here, is put back where its placeholder stands. As it
-// was written the file is refused at load, the setting named: a server never runs with a placeholder for a role.
-// A key that is set travels as <set>, and the check names it until it is put back.
+// the database's address, written as a placeholder, is put back. As it was written the file is refused at load,
+// the setting named: a server never runs with a placeholder for an address. A key that is set travels as <set>,
+// and the check names it until it is put back.
 func TestConfigExportRedactedLoads(t *testing.T) {
 	clearSettings(t)
-	dsn := scratch(t) // its address carries a role alone: a user information with no password
+	dsn := scratch(t) // its address carries a role alone, and its database: more than a scheme and a host
 	path := filepath.Join(t.TempDir(), "shared.env")
 	code, out := runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path)
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Equal(t, []string{envDatabaseURL}, namesOf(t, mustJSON(t, out)["redacted_keys"]), "nothing to put back but the address's user information")
+	assert.Equal(t, []string{envDatabaseURL}, namesOf(t, mustJSON(t, out)["redacted_keys"]), "nothing to put back but the database's address")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
+	assert.Contains(t, string(raw), envDatabaseURL+"=\""+placeholderSet+"\"")
 	assert.NotContains(t, string(raw), "CAPSA_EMBEDDINGS_FALLBACK_API_KEY")
 
-	// As it was written, the file is refused: the placeholder is no user information an address holds.
+	// As it was written, the file is refused: the placeholder is no address.
 	t.Setenv("ENV_FILE", path)
 	code, out = runArgs(t, cmdConfig, "check")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "CAPSA_DATABASE_URL")
 	assert.Empty(t, out.stdout)
 
-	// The role put back where the placeholder stands: the file loads to the configuration, and nothing is left to
-	// fill.
-	t.Setenv("ENV_FILE", roleBack(t, raw, dsn))
+	// The address put back where the placeholder stands: the file loads to the configuration, and nothing is left
+	// to fill.
+	t.Setenv("ENV_FILE", addressBack(t, raw, dsn))
 	code, out = runArgs(t, cmdConfig, "check")
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
@@ -456,20 +459,22 @@ func TestConfigExportRedactedLoads(t *testing.T) {
 	assert.Equal(t, map[string]any{keyURL: home, "reachable": true}, got["database"])
 	assert.NotContains(t, warningsOf(t, got), "placeholder", "nothing is left to fill")
 
-	// A key that is set travels as <set>: the check names it.
+	// A key that is set travels as <set>: the check names it. The endpoints are a scheme and a host alone, so the
+	// key is the one placeholder.
 	key := "MARKER-fallback-api-key"
 	t.Setenv("ENV_FILE", "")
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9997/v1")
-	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_URL", "http://127.0.0.1:9998/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9997")
+	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_URL", "http://127.0.0.1:9998")
 	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY", key)
 	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path, "--force")
 	require.Equal(t, exitOK, code, out.stderr)
 	raw, err = os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `CAPSA_EMBEDDINGS_FALLBACK_API_KEY="<set>"`)
+	assert.Contains(t, string(raw), `CAPSA_EMBEDDINGS_BASE_URL="http://127.0.0.1:9997"`, "an address that is a scheme and a host is written as it stands")
 	assert.NotContains(t, string(raw)+out.stdout+out.stderr, key, "the key itself never leaves the machine")
 
-	t.Setenv("ENV_FILE", roleBack(t, raw, dsn))
+	t.Setenv("ENV_FILE", addressBack(t, raw, dsn))
 	code, out = runArgs(t, cmdConfig, "check")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
@@ -477,19 +482,17 @@ func TestConfigExportRedactedLoads(t *testing.T) {
 	assert.NotContains(t, out.stdout+out.stderr, key)
 }
 
-// roleBack is the env file of a redacted export with the user information of the database's address put back where
-// its placeholder stands, the rest as it was written: the file as a person completes it.
-func roleBack(t *testing.T, raw []byte, dsn string) string {
+// addressBack is the env file of a redacted export with the database's address put back where its placeholder
+// stands, the rest as it was written: the file as a person completes it.
+func addressBack(t *testing.T, raw []byte, dsn string) string {
 	t.Helper()
-	u, err := url.Parse(dsn)
-	require.NoError(t, err)
-	require.NotNil(t, u.User)
 	filled := filepath.Join(t.TempDir(), "filled.env")
-	require.NoError(t, os.WriteFile(filled, []byte(strings.ReplaceAll(string(raw), placeholderPassword+"@", u.User.String()+"@")), 0o600))
+	require.NoError(t, os.WriteFile(filled, []byte(strings.Replace(string(raw), envDatabaseURL+"=\""+placeholderSet+"\"", envDatabaseURL+"="+envQuote(dsn), 1)), 0o600))
 	return filled
 }
 
-// envQuote is read back exactly, whatever the value holds; a password is masked or replaced, not the rest.
+// envQuote is read back exactly, whatever the value holds; of an address a door quotes the scheme and the host,
+// the user information under the mark.
 func TestEnvQuoteAndDSN(t *testing.T) {
 	tests := []struct {
 		name string
@@ -524,7 +527,7 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 	assert.Equal(t, "http://<password>@h:6969", redacted)
 	masked, changed = httpx.MaskUserInfo("http://u@h/db", "***")
 	assert.True(t, changed, "a user name alone is masked as a password is: it may be the key")
-	assert.Equal(t, "http://***@h/db", masked)
+	assert.Equal(t, "http://***@h", masked)
 	masked, _ = httpx.MaskUserInfo("host=h password=secret", "***")
 	assert.Equal(t, "(not a URL)", masked, "an address that is not a URL is not echoed: it may hold a password")
 	redacted, changed = httpx.MaskUserInfo("host=h password=secret", placeholderPassword)
@@ -532,23 +535,25 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 	assert.Equal(t, "(not a URL)", redacted)
 }
 
-// The bytes of a masked and of a redacted address are a script's: every answer here is a literal.
-func TestAddressMaskedAsWritten(t *testing.T) {
+// The bytes of an address under the two marks a door uses — *** in what is shown, <password> where a redacted
+// export writes an address that is a scheme, a user information and a host — are a script's: every answer here is a
+// literal, the scheme and the host as written. A path and a query are never among them.
+func TestAddressMaskedToSchemeAndHost(t *testing.T) {
 	tests := []struct {
 		name     string
 		address  string
 		masked   string
 		redacted string
-		// redactedChanged: a redacted export names the setting as one whose value is to be put back.
+		// redactedChanged: user information stood to put under the mark.
 		redactedChanged bool
 	}{
 		{"a password with a character the URL escapes", "http://u:sec%40ret@h:6969", "http://***@h:6969", "http://<password>@h:6969", true},
-		{"a user without a password", "http://u@h/db", "http://***@h/db", "http://<password>@h/db", true},
-		{"a user and an empty password", "http://u:@h/db", "http://***@h/db", "http://<password>@h/db", true},
+		{"a user without a password", "http://u@h/db", "http://***@h", "http://<password>@h", true},
+		{"a user and an empty password", "http://u:@h/db", "http://***@h", "http://<password>@h", true},
 		{"not a URL", "host=h password=secret", "(not a URL)", "(not a URL)", true},
 		{"empty", "", "", "", false},
-		{"a port, a path and a query", "postgres://u:p@h:5432/db?sslmode=disable", "postgres://***@h:5432/db?sslmode=disable", "postgres://<password>@h:5432/db?sslmode=disable", true},
-		{"an IPv6 host in brackets", "postgres://u:p@[::1]:5432/db", "postgres://***@[::1]:5432/db", "postgres://<password>@[::1]:5432/db", true},
+		{"a port, a path and a query", "postgres://u:p@h:5432/db?sslmode=disable", "postgres://***@h:5432", "postgres://<password>@h:5432", true},
+		{"an IPv6 host in brackets", "postgres://u:p@[::1]:5432/db", "postgres://***@[::1]:5432", "postgres://<password>@[::1]:5432", true},
 		{"a user with an escaped @", "http://u%40x:p@h", "http://***@h", "http://<password>@h", true},
 		{"a user with an escaped :", "http://u%3Ax:p@h", "http://***@h", "http://<password>@h", true},
 		{"a user with an escaped /", "http://u%2Fx:p@h", "http://***@h", "http://<password>@h", true},
@@ -557,7 +562,9 @@ func TestAddressMaskedAsWritten(t *testing.T) {
 		{"a password with an escaped @", "http://u:a%40b@h", "http://***@h", "http://<password>@h", true},
 		{"a password that holds ***", "http://u:a***b@h", "http://***@h", "http://<password>@h", true},
 		{"a password that is *** escaped", "http://u:%2A%2A%2A@h", "http://***@h", "http://<password>@h", true},
-		{"a query that holds *** escaped", "http://u:p@h/db?q=%2A%2A%2A", "http://***@h/db?q=%2A%2A%2A", "http://<password>@h/db?q=%2A%2A%2A", true},
+		{"a query that holds *** escaped", "http://u:p@h/db?q=%2A%2A%2A", "http://***@h", "http://<password>@h", true},
+		{"a path and no user information", "https://gateway.example/v1", "https://gateway.example", "https://gateway.example", false},
+		{"a key in the query", "https://gateway.example/v1?key=made-up-key", "https://gateway.example", "https://gateway.example", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -573,10 +580,10 @@ func TestAddressMaskedAsWritten(t *testing.T) {
 // An address with no scheme is masked as any other: its userinfo follows // alone.
 func TestAddressMaskedWithoutAScheme(t *testing.T) {
 	masked, _ := httpx.MaskUserInfo("//u:p@h/a://b", "***")
-	assert.Equal(t, "//***@h/a://b", masked)
+	assert.Equal(t, "//***@h", masked)
 	redacted, changed := httpx.MaskUserInfo("//u:p@h/a://b", placeholderPassword)
 	assert.True(t, changed)
-	assert.Equal(t, "//<password>@h/a://b", redacted)
+	assert.Equal(t, "//<password>@h", redacted)
 }
 
 // The mark is the caller's, whatever its length: the address is written with it as it is.
@@ -597,8 +604,10 @@ func TestAddressMaskedWithAnotherMark(t *testing.T) {
 	}
 }
 
-// A list of name=address entries is masked as written: every address as alone, an entry without = kept.
-func TestAddressListMaskedAsWritten(t *testing.T) {
+// A list of name=address entries is shown as `config show` shows one, every address as alone, and written by a
+// redacted export as it writes one: <set> where the address is more than a scheme, a user information and a host.
+// An entry without = stays as it is.
+func TestAnAddressListIsMaskedToSchemeAndHost(t *testing.T) {
 	tests := []struct {
 		name            string
 		list            string
@@ -606,9 +615,11 @@ func TestAddressListMaskedAsWritten(t *testing.T) {
 		redacted        string
 		redactedChanged bool
 	}{
-		{"one entry", "work=postgres://u:p@h:5432/work", "work=postgres://***@h:5432/work", "work=postgres://<password>@h:5432/work", true},
-		{"two entries, a role alone in the second", "work=postgres://u:p@h/w,notes=postgresql://n@n/notes", "work=postgres://***@h/w,notes=postgresql://***@n/notes", "work=postgres://<password>@h/w,notes=postgresql://<password>@n/notes", true},
-		{"no entry with user information", "a=postgresql://n.internal/a,b=postgresql://m.internal/b", "a=postgresql://n.internal/a,b=postgresql://m.internal/b", "a=postgresql://n.internal/a,b=postgresql://m.internal/b", false},
+		{"one entry", "work=postgres://u:p@h:5432/work", "work=postgres://***@h:5432", "work=<set>", true},
+		{"two entries, a role alone in the second", "work=postgres://u:p@h/w,notes=postgresql://n@n/notes", "work=postgres://***@h,notes=postgresql://***@n", "work=<set>,notes=<set>", true},
+		{"no entry with user information", "a=postgresql://n.internal/a,b=postgresql://m.internal/b", "a=postgresql://n.internal,b=postgresql://m.internal", "a=<set>,b=<set>", true},
+		{"a scheme and a host alone", "a=postgresql://n.internal:5432,b=postgresql://m.internal", "a=postgresql://n.internal:5432,b=postgresql://m.internal", "a=postgresql://n.internal:5432,b=postgresql://m.internal", false},
+		{"a user information and no path", "a=postgresql://n@n.internal", "a=postgresql://***@n.internal", "a=postgresql://<password>@n.internal", true},
 		{"empty", "", "", "", false},
 		{"an entry without =", "notes", "notes=", "notes=", false},
 		{"an entry whose address is not a URL", "notes=host=h password=secret", "notes=(not a URL)", "notes=(not a URL)", true},
@@ -618,7 +629,7 @@ func TestAddressListMaskedAsWritten(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			masked, _ := mapAddresses(tt.list, masking("***"))
 			assert.Equal(t, tt.masked, masked)
-			redacted, changed := mapAddresses(tt.list, masking(placeholderPassword))
+			redacted, changed := mapAddresses(tt.list, redactedAddress)
 			assert.Equal(t, tt.redacted, redacted)
 			assert.Equal(t, tt.redactedChanged, changed)
 		})
@@ -703,25 +714,33 @@ func rowOf(t *testing.T, name string) setting {
 	return setting{}
 }
 
-// Every setting whose value is an address is treated alike: its user information — a role with its password, or a
-// key as the user name — under *** in `config show`, under the placeholder by a redacted export, which names the
-// setting as one to put back, and carried as configured by an export that is not redacted. Without user
-// information it is shown and written as it stands. The server's address is among them on a configuration built by
-// hand: the loader refuses a user information in it.
+// Every setting whose value is an address is treated alike: shown by its scheme and its host, the user information —
+// a role with its password, or a key as the user name — under *** in `config show`; written by a redacted export as
+// <set> where it carries a path, and elsewhere with the placeholder where its user information stood, which names the
+// setting as one to put back; carried as configured by an export that is not redacted. The server's address is among
+// them on a configuration built by hand: the loader refuses a user information in it.
 func TestEveryAddressOfASettingIsMasked(t *testing.T) {
 	with, plain, held := addressConfig("u:"+addressPassword+"@"), addressConfig(""), addressConfig(placeholderPassword+"@")
+	set := addressConfig("")
+	set.DatabaseURL, set.ServerURL, set.EmbeddingsBaseURL, set.EmbeddingsFallbackURL, set.RerankBaseURL = placeholderSet, placeholderSet, placeholderSet, placeholderSet, placeholderSet
 	names := make([]string, 0, 5)
-	for _, tt := range []struct{ name, plain, masked, redacted string }{
-		{envDatabaseURL, "postgres://db.internal:5432/capsa", "postgres://***@db.internal:5432/capsa", "postgres://<password>@db.internal:5432/capsa"},
-		{"CAPSA_SERVER_URL", "https://capsa.internal", "https://***@capsa.internal", "https://<password>@capsa.internal"},
-		{"CAPSA_EMBEDDINGS_BASE_URL", "https://embed.internal/v1", "https://***@embed.internal/v1", "https://<password>@embed.internal/v1"},
-		{"CAPSA_EMBEDDINGS_FALLBACK_URL", "http://mirror.internal:8443/v1", "http://***@mirror.internal:8443/v1", "http://<password>@mirror.internal:8443/v1"},
-		{"CAPSA_RERANK_BASE_URL", "https://rerank.internal/v1", "https://***@rerank.internal/v1", "https://<password>@rerank.internal/v1"},
+	for _, tt := range []struct {
+		name, address, shown, redacted string
+		// plainShown is `config show` without the user information; plainRedacted what a redacted export writes then,
+		// and plainPutBack whether that is one to put back.
+		plainShown, plainRedacted string
+		plainPutBack              bool
+	}{
+		{envDatabaseURL, "postgres://db.internal:5432/capsa", "postgres://***@db.internal:5432", placeholderSet, "postgres://db.internal:5432", placeholderSet, true},
+		{"CAPSA_SERVER_URL", "https://capsa.internal", "https://***@capsa.internal", "https://<password>@capsa.internal", "https://capsa.internal", "https://capsa.internal", false},
+		{"CAPSA_EMBEDDINGS_BASE_URL", "https://embed.internal/v1", "https://***@embed.internal", placeholderSet, "https://embed.internal", placeholderSet, true},
+		{"CAPSA_EMBEDDINGS_FALLBACK_URL", "http://mirror.internal:8443/v1", "http://***@mirror.internal:8443", placeholderSet, "http://mirror.internal:8443", placeholderSet, true},
+		{"CAPSA_RERANK_BASE_URL", "https://rerank.internal/v1", "https://***@rerank.internal", placeholderSet, "https://rerank.internal", placeholderSet, true},
 	} {
 		names = append(names, tt.name)
 		t.Run(tt.name, func(t *testing.T) {
 			k := rowOf(t, tt.name)
-			assert.Equal(t, tt.masked, shownValue(k, &with), "the user information is not shown")
+			assert.Equal(t, tt.shown, shownValue(k, &with), "the user information is not shown, nor a path")
 			v, placeholder, written := exportValue(k, &with, true)
 			require.True(t, written)
 			assert.True(t, placeholder, "a redacted export names the setting as one to put back")
@@ -731,14 +750,15 @@ func TestEveryAddressOfASettingIsMasked(t *testing.T) {
 			assert.False(t, placeholder)
 			assert.Equal(t, k.value(&with), v, "an export that is not redacted carries the address as configured")
 
-			assert.Equal(t, tt.plain, shownValue(k, &plain), "no user information: shown as written")
+			assert.Equal(t, tt.plainShown, shownValue(k, &plain), "no user information: the scheme and the host")
 			v, placeholder, written = exportValue(k, &plain, true)
 			require.True(t, written)
-			assert.False(t, placeholder, "nothing to put back")
-			assert.Equal(t, tt.plain, v, "no user information: written as written")
+			assert.Equal(t, tt.plainPutBack, placeholder)
+			assert.Equal(t, tt.plainRedacted, v)
 		})
 	}
 	assert.ElementsMatch(t, names, placeholders(&held), "the check names each address that holds a placeholder")
+	assert.ElementsMatch(t, names, placeholders(&set))
 	assert.Empty(t, placeholders(&with))
 	assert.Empty(t, placeholders(&plain))
 }
@@ -755,10 +775,10 @@ func TestAnAddressWhoseKeyIsTheUserNameIsMasked(t *testing.T) {
 		shown    string
 		redacted string
 	}{
-		{"a key as the user name", "https://" + key + "@gateway.example/v1", "https://***@gateway.example/v1", "https://<password>@gateway.example/v1"},
-		{"a user name and a key as the password", "https://alice:" + key + "@gateway.example/v1", "https://***@gateway.example/v1", "https://<password>@gateway.example/v1"},
-		{"no user information", "https://gateway.example/v1", "https://gateway.example/v1", "https://gateway.example/v1"},
-		{"no scheme", "//" + key + "@gateway.example/v1", "//***@gateway.example/v1", "//<password>@gateway.example/v1"},
+		{"a key as the user name", "https://" + key + "@gateway.example", "https://***@gateway.example", "https://<password>@gateway.example"},
+		{"a user name and a key as the password", "https://alice:" + key + "@gateway.example", "https://***@gateway.example", "https://<password>@gateway.example"},
+		{"no user information", "https://gateway.example", "https://gateway.example", "https://gateway.example"},
+		{"no scheme", "//" + key + "@gateway.example", "//***@gateway.example", "//<password>@gateway.example"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := capsa.Config{EmbeddingsBaseURL: tt.address}
@@ -786,17 +806,17 @@ func TestAnAddressWhoseKeyIsTheUserNameIsMasked(t *testing.T) {
 	// Through the commands: the key reaches no answer and no file but the export that is not redacted.
 	clearSettings(t)
 	t.Setenv("CAPSA_SERVER_URL", "https://capsa.example.com")
-	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "https://"+key+"@gateway.example/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "https://"+key+"@gateway.example")
 	const line = "CAPSA_EMBEDDINGS_BASE_URL"
 	for _, args := range [][]string{{cmdConfig, "show"}, {cmdConfig, "show", "--json"}} {
 		code, out := runArgs(t, args...)
 		require.Equal(t, exitOK, code, out.stderr)
-		assert.Contains(t, out.stdout, "https://***@gateway.example/v1")
+		assert.Contains(t, out.stdout, "https://***@gateway.example")
 		assert.NotContains(t, out.stdout+out.stderr, key)
 	}
 	code, out := runArgs(t, cmdConfig, cmdExport, "--redact")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Equal(t, line+`="https://<password>@gateway.example/v1"`, lineOf(out.stdout, line), "a redacted export writes the placeholder")
+	assert.Equal(t, line+`="https://<password>@gateway.example"`, lineOf(out.stdout, line), "a redacted export writes the placeholder")
 	assert.Contains(t, out.stderr, "1 redacted")
 	assert.NotContains(t, out.stdout+out.stderr, key)
 	path := filepath.Join(t.TempDir(), "shared.env")
@@ -804,8 +824,62 @@ func TestAnAddressWhoseKeyIsTheUserNameIsMasked(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, line+`="https://`+key+`@gateway.example/v1"`, lineOf(string(raw), line), "an export that is not redacted carries the address as configured")
+	assert.Equal(t, line+`="https://`+key+`@gateway.example"`, lineOf(string(raw), line), "an export that is not redacted carries the address as configured")
 	assert.Empty(t, namesOf(t, mustJSON(t, out)["redacted_keys"]))
+}
+
+// A key travels in the query of an address as it does in its user information, and nothing in the address tells it
+// from a parameter: no door quotes a path or a query — the scheme and the host alone. Through the three doors that
+// show an address: `config show`, `config check` and a redacted `config export`, in both its formats. queryMarker
+// stands for the key in the fixture.
+const queryMarker = "MARKER-" + "what-the-query-carries"
+
+func TestAnAddressIsShownByItsSchemeAndHostAlone(t *testing.T) {
+	const (
+		line    = "CAPSA_EMBEDDINGS_BASE_URL"
+		address = "https://gateway.example/v1?key=" + queryMarker
+		shown   = "https://gateway.example"
+	)
+	clearSettings(t)
+	t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
+	t.Setenv(line, address)
+	for _, args := range [][]string{{cmdConfig, "show"}, {cmdConfig, "show", "--json"}} {
+		code, out := runArgs(t, args...)
+		require.Equal(t, exitOK, code, out.stderr)
+		assert.NotContains(t, out.stdout+out.stderr, queryMarker, "the key in the query is not shown")
+	}
+	code, out := runArgs(t, cmdConfig, "show", "--json")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, shown, mustJSON(t, out)[line], "by its scheme and its host")
+
+	// The check answers its document from a database it cannot reach too.
+	code, out = runArgs(t, cmdConfig, "check")
+	require.Equal(t, exitFail, code, out.stderr)
+	assert.Equal(t, shown, mustJSON(t, out)["embeddings"].(map[string]any)["base_url"])
+	assert.NotContains(t, out.stdout+out.stderr, queryMarker, "the key in the query is not shown")
+
+	// A redacted export writes the whole address as a placeholder: what it cuts the other machine needs, so the
+	// address is one to put back, and the load refuses the file until it is put back.
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, line+`="<set>"`, lineOf(out.stdout, line), "a redacted export writes a placeholder for the address")
+	assert.NotContains(t, out.stdout+out.stderr, queryMarker, "the key in the query is not written")
+
+	path := filepath.Join(t.TempDir(), "shared.env")
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, namesOf(t, mustJSON(t, out)["redacted_keys"]), line, "the summary names the setting as one to put back")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, line+`="<set>"`, lineOf(string(raw), line))
+	assert.NotContains(t, string(raw)+out.stdout+out.stderr, queryMarker, "the key in the query is not written")
+
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", flagFormat, "json", "--out", path, "--force")
+	require.Equal(t, exitOK, code, out.stderr)
+	raw, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"`+line+`": "<set>"`)
+	assert.NotContains(t, string(raw)+out.stdout+out.stderr, queryMarker, "the key in the query is not written")
 }
 
 // lineOf is the line an export's env file writes for a key, KEY="value"; "" when the key is not written.
@@ -818,41 +892,58 @@ func lineOf(text, key string) string {
 	return ""
 }
 
+// addressedAddresses are the four addresses the loader takes with a user information — the database's and the
+// three providers' — each a role with its password.
+func addressedAddresses() map[string]string {
+	return map[string]string{
+		envDatabaseURL:                  "postgres://u:" + addressPassword + "@127.0.0.1:1/capsa",
+		"CAPSA_EMBEDDINGS_BASE_URL":     "https://u:" + addressPassword + "@embed.internal/v1",
+		"CAPSA_EMBEDDINGS_FALLBACK_URL": "http://u:" + addressPassword + "@mirror.internal:8443/v1",
+		"CAPSA_RERANK_BASE_URL":         "https://u:" + addressPassword + "@rerank.internal/v1",
+	}
+}
+
 // addressed is `configured` with a userinfo in the four addresses the loader takes with one and no other secret:
 // the database's and the three providers'. It names the password.
 func addressed(t *testing.T) markers {
 	t.Helper()
 	m := configured(t)
 	for k, v := range map[string]string{
-		envDatabaseURL:                  "postgres://u:" + addressPassword + "@127.0.0.1:1/capsa",
-		envAdminPassword:                "",
-		envEmbeddingsAPIKey:             "",
-		envRerankAPIKey:                 "",
-		"CAPSA_EMBEDDINGS_BASE_URL":     "https://u:" + addressPassword + "@embed.internal/v1",
-		"CAPSA_EMBEDDINGS_FALLBACK_URL": "http://u:" + addressPassword + "@mirror.internal:8443/v1",
-		"CAPSA_RERANK_BASE_URL":         "https://u:" + addressPassword + "@rerank.internal/v1",
+		envAdminPassword:    "",
+		envEmbeddingsAPIKey: "",
+		envRerankAPIKey:     "",
 	} {
+		t.Setenv(k, v)
+	}
+	for k, v := range addressedAddresses() {
 		t.Setenv(k, v)
 	}
 	m.urlPassword = addressPassword
 	return m
 }
 
-// The commands on a configuration whose addresses carry a role and a password: `config show` prints the user
-// information under ***, `config check` names the embeddings' address masked, and a redacted export writes the
-// placeholder in its place and names each setting as one to put back — the file is refused at load until the user
-// information is back, and then loads to the same configuration.
+// addressesBack is the env file of a redacted export with each of the four addresses put back where its placeholder
+// stands, the rest as it was written: the file as a person completes it.
+func addressesBack(raw string) string {
+	for k, v := range addressedAddresses() {
+		raw = strings.Replace(raw, k+"=\""+placeholderSet+"\"", k+"="+envQuote(v), 1)
+	}
+	return raw
+}
+
+// The commands on a configuration whose addresses carry a role and a password: `config show` prints each by its
+// scheme and its host, the user information under ***, `config check` names the embeddings' address the same way,
+// and a redacted export writes the placeholder for each — with a path, the whole address is one to put back — and
+// names each setting so; the file is refused at load until the addresses are back, and then loads to the same
+// configuration.
 func TestConfigMasksAnAddressOfASetting(t *testing.T) {
 	clearSettings(t)
 	m := addressed(t)
 	const (
-		maskedDatabase     = "postgres://***@127.0.0.1:1/capsa"
-		maskedEmbeddings   = "https://***@embed.internal/v1"
-		maskedMirror       = "http://***@mirror.internal:8443/v1"
-		maskedRerank       = "https://***@rerank.internal/v1"
-		redactedEmbeddings = `CAPSA_EMBEDDINGS_BASE_URL="https://<password>@embed.internal/v1"` + "\n"
-		redactedMirror     = `CAPSA_EMBEDDINGS_FALLBACK_URL="http://<password>@mirror.internal:8443/v1"` + "\n"
-		redactedRerank     = `CAPSA_RERANK_BASE_URL="https://<password>@rerank.internal/v1"` + "\n"
+		maskedDatabase   = "postgres://***@127.0.0.1:1"
+		maskedEmbeddings = "https://***@embed.internal"
+		maskedMirror     = "http://***@mirror.internal:8443"
+		maskedRerank     = "https://***@rerank.internal"
 	)
 	redacted := []string{envDatabaseURL, "CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_RERANK_BASE_URL"}
 	code, out := runArgs(t, cmdConfig, "show")
@@ -876,7 +967,7 @@ func TestConfigMasksAnAddressOfASetting(t *testing.T) {
 	assert.Equal(t, maskedRerank, got["CAPSA_RERANK_BASE_URL"])
 	assertAbsent(t, m, out.stdout, out.stderr)
 
-	// A redacted export: the placeholder in each, and each named as one to put back.
+	// A redacted export: the placeholder in each — each carries a path — and each named as one to put back.
 	path := filepath.Join(t.TempDir(), "shared.env")
 	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path)
 	require.Equal(t, exitOK, code, out.stderr)
@@ -885,9 +976,8 @@ func TestConfigMasksAnAddressOfASetting(t *testing.T) {
 	written := len(namesOf(t, got["written"]))
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, envDatabaseURL+`="postgres://<password>@127.0.0.1:1/capsa"`, lineOf(string(raw), envDatabaseURL))
-	for _, line := range []string{redactedEmbeddings, redactedMirror, redactedRerank} {
-		assert.Contains(t, string(raw), line)
+	for _, name := range redacted {
+		assert.Equal(t, name+`="<set>"`, lineOf(string(raw), name), "an address with a path is written as a placeholder, whole")
 	}
 	assertAbsent(t, m, string(raw), out.stdout, out.stderr)
 	asJSON := filepath.Join(t.TempDir(), "redacted.json")
@@ -899,14 +989,13 @@ func TestConfigMasksAnAddressOfASetting(t *testing.T) {
 		Settings map[string]string `json:"settings"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &doc))
-	assert.Equal(t, "postgres://<password>@127.0.0.1:1/capsa", doc.Settings[envDatabaseURL])
-	assert.Equal(t, "https://<password>@embed.internal/v1", doc.Settings["CAPSA_EMBEDDINGS_BASE_URL"])
-	assert.Equal(t, "http://<password>@mirror.internal:8443/v1", doc.Settings["CAPSA_EMBEDDINGS_FALLBACK_URL"])
-	assert.Equal(t, "https://<password>@rerank.internal/v1", doc.Settings["CAPSA_RERANK_BASE_URL"])
+	for _, name := range redacted {
+		assert.Equal(t, placeholderSet, doc.Settings[name])
+	}
 	assertAbsent(t, m, string(raw), out.stdout, out.stderr)
 	code, out = runArgs(t, cmdConfig, cmdExport, "--redact")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Contains(t, out.stdout, redactedEmbeddings)
+	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_BASE_URL=\"<set>\"\n")
 	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", written, len(redacted)))
 	assertAbsent(t, m, out.stdout, out.stderr)
 
@@ -919,7 +1008,7 @@ func TestConfigMasksAnAddressOfASetting(t *testing.T) {
 	assert.Contains(t, string(raw), `CAPSA_EMBEDDINGS_BASE_URL="https://u:`+addressPassword+`@embed.internal/v1"`+"\n")
 	assert.Empty(t, namesOf(t, mustJSON(t, out)["redacted_keys"]))
 
-	// The check's document names the embeddings' address masked, and asks the database as configured.
+	// The check's document names the embeddings' address as the show does, and asks the database as configured.
 	code, out = runArgs(t, cmdConfig, "check")
 	assert.Equal(t, exitFail, code, "nothing answers at the database's address")
 	assert.Contains(t, out.stderr, "config check failed:")
@@ -929,8 +1018,8 @@ func TestConfigMasksAnAddressOfASetting(t *testing.T) {
 	assert.Equal(t, true, emb["vector_search"], "the address is set: the search it would serve is named")
 	assertAbsent(t, m, out.stdout, out.stderr)
 
-	// A file with a placeholder in an address is refused at load, the setting named: the user information goes back
-	// before anything is asked — the database's first, then each provider's.
+	// A file with a placeholder in an address is refused at load, the setting named: the database's address goes
+	// back before anything is asked, then each provider's.
 	t.Setenv("ENV_FILE", path)
 	code, out = runArgs(t, cmdConfig, "check")
 	assert.Equal(t, exitFail, code)
@@ -941,7 +1030,7 @@ func TestConfigMasksAnAddressOfASetting(t *testing.T) {
 	require.NoError(t, err)
 	homeBack := filepath.Join(t.TempDir(), "home-back.env")
 	require.NoError(t, os.WriteFile(homeBack, []byte(strings.Replace(string(raw),
-		envDatabaseURL+`="postgres://`+placeholderPassword+"@", envDatabaseURL+`="postgres://u:`+addressPassword+"@", 1)), 0o600))
+		envDatabaseURL+`="`+placeholderSet+`"`, envDatabaseURL+"="+envQuote(addressedAddresses()[envDatabaseURL]), 1)), 0o600))
 	t.Setenv("ENV_FILE", homeBack)
 	code, out = runArgs(t, cmdConfig, "check")
 	assert.Equal(t, exitFail, code)
@@ -949,13 +1038,13 @@ func TestConfigMasksAnAddressOfASetting(t *testing.T) {
 	assert.Empty(t, out.stdout)
 	assertAbsent(t, m, out.stdout, out.stderr)
 
-	// The user information put back where the placeholder stands: the file loads to the same configuration.
+	// The addresses put back where their placeholders stand: the file loads to the same configuration.
 	clearSettings(t)
 	addressed(t)
 	before, err := capsa.LoadConfig("")
 	require.NoError(t, err)
 	filled := filepath.Join(t.TempDir(), "filled.env")
-	require.NoError(t, os.WriteFile(filled, []byte(strings.ReplaceAll(string(raw), placeholderPassword+"@", "u:"+addressPassword+"@")), 0o600))
+	require.NoError(t, os.WriteFile(filled, []byte(addressesBack(string(raw))), 0o600))
 	assertSameShared(t, &before, filled)
 
 	// The server's address as the loader takes it: no user information, shown and exported as written.
@@ -1003,9 +1092,10 @@ func readyDatabase(t *testing.T) string {
 	return p.URL
 }
 
-// The table of named databases in `config show` and `config export`: each address masked; the export carries the
-// table as a shared setting — its passwords as placeholders under --redact — and loads back to the same
-// configuration. A database has no key of its own: its address carries its credentials.
+// The table of named databases in `config show` and `config export`: each address by its scheme and its host; the
+// export carries the table as a shared setting — under --redact each address as a placeholder, since each carries
+// a path — and loads back to the same configuration. A database has no key of its own: its address carries its
+// credentials.
 func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	table := "work=postgres://10.0.0.2:5432/work,notes=postgresql://u:" + dsnPassword + "@notes.internal:5432/notes?sslmode=verify-full"
 	// named sets the table beside the settings `configured` sets, and names the secret of the environment.
@@ -1021,7 +1111,7 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 
 	code, out := runArgs(t, cmdConfig, "show")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Regexp(t, `(?m)^CAPSA_DATABASES\s+work=postgres://10\.0\.0\.2:5432/work,notes=postgresql://\*\*\*@notes\.internal:5432/notes\?sslmode=verify-full$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_DATABASES\s+work=postgres://10\.0\.0\.2:5432,notes=postgresql://\*\*\*@notes\.internal:5432$`, out.stdout)
 	assert.NotContains(t, out.stdout, "CAPSA_HE"+"LIX_API_KEY_", "a database's key is no setting")
 	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+1, "one line per setting, and the env file that was read")
 	for _, secret := range secrets {
@@ -1056,13 +1146,13 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &doc))
 	assert.Equal(t, table, doc.Settings[envDatabases])
 
-	// Under --redact each password is a placeholder.
+	// Under --redact each address is a placeholder whole: each carries a path.
 	named()
 	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path, "--force")
 	require.Equal(t, exitOK, code, out.stderr)
 	raw, err = os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), envDatabases+"=\"work=postgres://10.0.0.2:5432/work,notes=postgresql://<password>@notes.internal:5432/notes?sslmode=verify-full\"")
+	assert.Contains(t, string(raw), envDatabases+"=\"work=<set>,notes=<set>\"")
 	got = mustJSON(t, out)
 	assert.Contains(t, namesOf(t, got["redacted_keys"]), envDatabases)
 	for _, secret := range secrets {

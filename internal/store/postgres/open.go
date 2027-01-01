@@ -26,12 +26,13 @@ const driver = "pgx"
 // hosts would need a verified transport — never the driver's error, which quotes the string.
 var ErrNotURL = errors.New("is not a connection string in the URL form (postgres://user:password@host:port/database)")
 
-// ErrPasswordInQuery: the connection string carries a password in its query. capsa hides the password of a
-// URL's userinfo and shows a query as it is, so a password goes into the userinfo alone.
-var ErrPasswordInQuery = errors.New("carries a password in its query: capsa hides the password of a URL's userinfo and shows its query as it is, so the password goes into the userinfo (postgres://user:password@host:port/database)")
+// ErrPasswordInQuery: the connection string carries a password in its query. A password has one place in a
+// connection string, the user information, as the keyword form is not read at all: one form is one thing to
+// check. capsa quotes an address by its scheme and its host alone, so neither place is ever shown.
+var ErrPasswordInQuery = errors.New("carries a password in its query: the password goes into the user information (postgres://user:password@host:port/database)")
 
 // passwordQueries are the query parameters the driver reads a password from: the role's, and the one of the
-// client key's. Both are secrets, and capsa shows a query as it is.
+// client key's. Both are secrets, and a password has one place: the user information.
 var passwordQueries = []string{"password", "sslpassword"}
 
 // CheckURL says whether a connection string is in the form capsa opens: the URL form, with no password in its

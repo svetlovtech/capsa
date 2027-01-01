@@ -1255,6 +1255,40 @@ func TestARefusedAddressIsQuotedMasked(t *testing.T) {
 	assert.NotContains(t, err.Error(), maskMarker)
 }
 
+// A refusal names the rule and the scheme and the host it saw, and nothing more of the address: a key travels in a
+// path and in a query as it does in the user information, and nothing in an address tells a key from a parameter.
+// The three providers' refusals through the loader, as a person meets them. queryMarker stands for the key in the
+// fixture.
+const queryMarker = "MARKER-" + "what-the-query-carries"
+
+func TestARefusedAddressIsQuotedByItsSchemeAndHost(t *testing.T) {
+	refused := "ftp://gateway.example/v1?key=" + queryMarker
+	for _, tt := range []struct {
+		name   string
+		set    map[string]string
+		refuse string
+	}{
+		{"the endpoint", map[string]string{envDatabaseURL: urlLocalDatabase, envEmbeddingsBaseURL: refused},
+			`CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got "ftp://gateway.example"`},
+		{"the fallback", map[string]string{envDatabaseURL: urlLocalDatabase, envEmbeddingsBaseURL: urlXV1, envEmbeddingsFallbackURL: refused},
+			`CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL, got "ftp://gateway.example"`},
+		{"the reranker", map[string]string{envDatabaseURL: urlLocalDatabase, envRerankBaseURL: refused},
+			`CAPSA_RERANK_BASE_URL: rerank base URL must be an http(s) URL, got "ftp://gateway.example"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearEnv(t)
+			for k, v := range tt.set {
+				t.Setenv(k, v)
+			}
+			_, err := LoadConfig("")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.refuse)
+			assert.NotContains(t, err.Error(), "/v1", "the path is not quoted")
+			assert.NotContains(t, err.Error(), queryMarker, "the key is not quoted")
+		})
+	}
+}
+
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1730,8 +1764,9 @@ func TestValidateRefusesATransportUnverified(t *testing.T) {
 	assert.NoError(t, (&Config{DatabaseURL: urlLocalDatabase + "?sslmode=disable"}).Validate())
 }
 
-// A database prints its name and its address masked under every form: the address carries a password, or a key as
-// its user name — the user information goes whole.
+// A database prints its name and its address by its scheme and its host, the user information under ***: the
+// address carries a password, or a key as its user name — the user information goes whole — and its path, here the
+// database's name, is not printed either.
 func TestDatabasePrintsNoPassword(t *testing.T) {
 	for _, tc := range []struct{ name, userinfo string }{
 		{"a user name and a password", "u:" + dsnPassword},
@@ -1745,25 +1780,27 @@ func TestDatabasePrintsNoPassword(t *testing.T) {
 					assert.NotContains(t, shown, dsnPassword, form)
 				}
 			}
-			assert.Equal(t, `work=postgres://***@10.0.0.2:5432/work`, db.String())
-			assert.Equal(t, `[]capsa.Database{work=postgres://***@10.0.0.2:5432/work}`, fmt.Sprintf("%#v", []Database{db}))
+			assert.Equal(t, `work=postgres://***@10.0.0.2:5432`, db.String())
+			assert.Equal(t, `[]capsa.Database{work=postgres://***@10.0.0.2:5432}`, fmt.Sprintf("%#v", []Database{db}))
 		})
 	}
 }
 
-// A URL is quoted with its whole user information under ***: a key is written as the user name as often as the
-// password, and nothing in an address tells the two apart. One without user information is quoted as it was
-// written, and a value that is not a URL with a host is not quoted at all.
+// A URL is quoted by its scheme and its host, its whole user information under *** — a key is written as the user
+// name as often as the password, and nothing in an address tells the two apart — and never its path or its query,
+// where a key travels as well. A value that is not a URL with a host is not quoted at all.
 func TestMaskURL(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		raw  string
 		want string
 	}{
-		{"a key as the user name", "https://" + dsnPassword + "@gateway.example/v1", "https://***@gateway.example/v1"},
-		{"a user name and a password", "postgres://u:" + dsnPassword + "@db.example:5432/capsa", "postgres://***@db.example:5432/capsa"},
-		{"no user information", "postgres://db.example:5432/capsa?sslmode=verify-full", "postgres://db.example:5432/capsa?sslmode=verify-full"},
-		{"no scheme", "//u:" + dsnPassword + "@h/a", "//***@h/a"},
+		{"a key as the user name", "https://" + dsnPassword + "@gateway.example/v1", "https://***@gateway.example"},
+		{"a user name and a password", "postgres://u:" + dsnPassword + "@db.example:5432/capsa", "postgres://***@db.example:5432"},
+		{"no user information", "postgres://db.example:5432/capsa?sslmode=verify-full", "postgres://db.example:5432"},
+		{"a key in the query", "https://gateway.example/v1?key=" + dsnPassword, "https://gateway.example"},
+		{"no scheme", "//u:" + dsnPassword + "@h/a", "//***@h"},
+		{"a scheme and a host alone", "https://gateway.example", "https://gateway.example"},
 		{"not a URL", "host=h password=" + dsnPassword, "(not a URL)"},
 		{"no host", "tei:8080", "(not a URL)"},
 		{"empty", "", ""},

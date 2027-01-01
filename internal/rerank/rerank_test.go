@@ -57,12 +57,18 @@ func TestNewAndAPIForHost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, none, "no endpoint: no reranker")
 
-	// A refused address is quoted masked: a key may sit in its user info — as the password, or as the user name.
-	for _, userinfo := range []string{"operator:" + marker, marker} {
-		_, err = New(&Config{BaseURL: "ftp://" + userinfo + "@example.invalid/v1"})
+	// A refused address is quoted by its scheme and its host: the user information under *** — a key may sit in it,
+	// as the password or as the user name — and never a path or a query, where a key travels too.
+	for _, tt := range []struct{ address, shown string }{
+		{"ftp://operator:" + marker + "@example.invalid/v1", "ftp://***@example.invalid"},
+		{"ftp://" + marker + "@example.invalid/v1", "ftp://***@example.invalid"},
+		{"ftp://example.invalid/v1?key=" + marker, "ftp://example.invalid"},
+	} {
+		_, err = New(&Config{BaseURL: tt.address})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "ftp://***@example.invalid/v1")
+		assert.Contains(t, err.Error(), `got "`+tt.shown+`"`)
 		assert.NotContains(t, err.Error(), marker)
+		assert.NotContains(t, err.Error(), "/v1", "the path is not quoted")
 	}
 
 	_, err = New(&Config{BaseURL: "tei:8080"})

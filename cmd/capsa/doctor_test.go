@@ -39,7 +39,7 @@ func TestDoctorCommand(t *testing.T) {
 			assert.Equal(t, false, got["ready"])
 			server := check(t, got, "server")
 			assert.Equal(t, "failed", server["status"])
-			assert.Regexp(t, `^postgres://\*\*\*@127\.0\.0\.1:1/capsa$`, got["url"], "the report's address is masked")
+			assert.Regexp(t, `^postgres://\*\*\*@127\.0\.0\.1:1$`, got["url"], "the report's address is by its scheme and its host, the user information masked")
 			assert.Contains(t, out.stderr, "error: the database is not ready for capsa", "the failure is said in words")
 			assert.Contains(t, out.stderr, "server:", "and every check that is not ok warns with its fix")
 			assert.NotContains(t, out.stdout+out.stderr, dsnPassword, "neither the password nor the key is echoed")
