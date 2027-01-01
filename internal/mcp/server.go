@@ -773,11 +773,15 @@ func orderTools(order []string) gomcp.Middleware {
 	}
 }
 
-// sdkLog is the logger the SDK gets: warnings and above, minus "server run cancelled" — the end
+// sdkLog is the logger the SDK gets: warnings and above, and none the handler under it refuses
+// (its Handle reads no level, so its Enabled is asked here: a server at CAPSA_LOG_LEVEL=error
+// writes no more of the SDK's warnings than of its own), minus "server run cancelled" — the end
 // of a transport's run, a clean stop and not an error.
 type sdkLog struct{ inner slog.Handler }
 
-func (l sdkLog) Enabled(_ context.Context, level slog.Level) bool { return level >= slog.LevelWarn }
+func (l sdkLog) Enabled(ctx context.Context, level slog.Level) bool {
+	return level >= slog.LevelWarn && l.inner.Enabled(ctx, level)
+}
 
 func (l sdkLog) Handle(ctx context.Context, r slog.Record) error { //nolint:gocritic // the slog.Handler signature
 	if r.Message == "server run cancelled" && cancelled(&r) {
