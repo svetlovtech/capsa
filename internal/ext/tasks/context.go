@@ -85,7 +85,7 @@ func (t *tools) claimContext(ctx context.Context, tok *store.Token, task *servic
 	}
 	// The passages come after the fit of the other keys: they are cut by their own rule, in the room the
 	// answer leaves beside the task's own fields and its journal — claimedMetaBytes, as claimed() carries them.
-	return t.withPassages(fitContext(contextView(c)), c.Related, claimedMetaBytes(task, noted(task.Notes)))
+	return t.withPassages(fitContext(contextView(c)), c.Related, claimedMetaBytes(task, noted(task.Notes, t.notesBound(task))))
 }
 
 // withPassages is the context carrying the passage of each of its concepts — the chunk the search matched,

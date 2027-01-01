@@ -272,8 +272,9 @@ type claimedTask struct {
 	ClaimedAt      time.Time `json:"claimed_at"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
 	// Notes is the head of the task's journal — where the holders before
-	// stopped — newest first, as many as fit in claimNotesBytes. Absent
-	// when the task has none, and on a renewal (no claim read it).
+	// stopped — newest first, as many as fit in the notes' bound of the
+	// budget (notesBound). Absent when the task has none, and on a
+	// renewal (no claim read it).
 	Notes []taskNoteView `json:"notes,omitempty"`
 }
 
@@ -287,14 +288,27 @@ type taskNoteView struct {
 	Truncated bool      `json:"truncated,omitempty"`
 }
 
-// claimNotesBytes is how much of the byte budget a claim's answer spends on the journal's notes:
-// the newest that fit in it, the last one cut with truncated.
+// claimNotesBytes is how much of the byte budget a claim's answer spends on the journal's notes at
+// most: the newest that fit in it — under the door's budget when that is smaller (notesBound) —, the
+// last one cut with truncated.
 const claimNotesBytes = 1500
 
+// notesKeyBytes is what the answer's encoding spends on the key that carries the notes — the comma
+// and the name with its colon — beside the array itself.
+const notesKeyBytes = len(`,"notes":`)
+
+// notesBound is the room a claim's answer gives its journal: the notes' allowance of claimNotesBytes,
+// never more than the door's budget leaves beside the task's own fields and the key that carries the
+// notes — the subtraction claimed() makes, its envelope measured as claimed() measures it, so the
+// notes spend nothing the answer does not have.
+func (t *tools) notesBound(task *service.ClaimedTask) int {
+	return min(claimNotesBytes, t.door.MaxResultBytes()-claimedMetaBytes(task, nil)-notesKeyBytes)
+}
+
 // noted is the journal's head for a claim's answer: the notes newest first, as many whole as fit in
-// claimNotesBytes; the one that does not is cut to the longest prefix of its text that fits — never
+// bound encoded bytes; the one that does not is cut to the longest prefix of its text that fits — never
 // splitting a character — and nothing older follows it. nil when there are none.
-func noted(notes []store.TaskNote) []taskNoteView {
+func noted(notes []store.TaskNote, bound int) []taskNoteView {
 	if len(notes) == 0 {
 		return nil
 	}
@@ -302,7 +316,7 @@ func noted(notes []store.TaskNote) []taskNoteView {
 	for i := range notes {
 		v := taskNoteView{ID: notes[i].ID, At: notes[i].At, Actor: notes[i].Actor, Text: notes[i].Text}
 		next := append(append([]taskNoteView{}, out...), v)
-		if sdk.JSONBytes(next) <= claimNotesBytes {
+		if sdk.JSONBytes(next) <= bound {
 			out = next
 			continue
 		}
@@ -316,7 +330,7 @@ func noted(notes []store.TaskNote) []taskNoteView {
 			t := v
 			t.Text = v.Text[:mid]
 			next[len(next)-1] = t
-			if sdk.JSONBytes(next) <= claimNotesBytes {
+			if sdk.JSONBytes(next) <= bound {
 				lo = mid
 			} else {
 				hi = mid - 1
@@ -665,7 +679,7 @@ func claimedMetaBytes(task *service.ClaimedTask, notes []taskNoteView) int {
 func (t *tools) claimed(task *service.ClaimedTask, block *taskContextView) *claimedTask {
 	// The journal's head came back in the claim's own request; its bytes are
 	// part of the answer, so the content's window leaves room for them.
-	notes := noted(task.Notes)
+	notes := noted(task.Notes, t.notesBound(task))
 	out := &claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
 		Holder: task.Holder, Session: task.Session, Harness: task.Harness, Machine: task.Machine, ClaimedAt: task.ClaimedAt,
 		LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes}
