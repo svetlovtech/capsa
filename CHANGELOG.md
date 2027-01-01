@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **store** — a blob written while a file store is set (`CAPSA_FILES_DIR`, `CAPSA_S3_BUCKET`) writes its audit row, as a blob in the column does: the row `blob.put` — the hash, the size and the type, never a byte — stood in the column's branch of the write alone, so a Document's source stored under a file store, and a source an import stores, left no row in the administrator's log (`GET /api/admin/audit`). The row is now the write's wherever its bytes went: in the write's own transaction, before the concept's own row when a file lands with its concept, and none for bytes that stand already.
+
 - **store** — the query statistics count the hybrid search and a reranked one as vector calls: `vector_calls` counted the rows whose mode was `vector` exactly, and the default search is logged `hybrid` while a reranked one is `vector+rerank`, so the console's «Vector calls» stayed at zero where every search asked the vectors. The counters a fold wrote before keep their sum — nothing is counted again.
 
 - **api** — an owner's member and token lines answer one refusal for an account they may not learn: on `PUT` and `DELETE /api/admin/bundles/{slug}/members/{login}` and on `POST /api/admin/tokens` with `for`, an unknown login and an administrator's account answer the same 403 with one text — «that account is not made a member», «no token is made for that account» — where the unknown login was a 404 and the administrator's case named the login: a three-way oracle on the installation's accounts and their roles, read by a session that the members' listing shows its own base's members alone. An administrator's session and a bearer of the admin scope keep today's answers — an unknown login 404, an administrator's account named.
