@@ -15,11 +15,12 @@ import (
 // value is the registry's — the digest of the index of
 // ghcr.io/svetlovtech/capsa-pg (PostgreSQL 17 with pgvector and
 // pg_textsearch, linux/amd64 and linux/arm64) as the registry answered the
-// day a line was pinned — and no test says what it is: this one holds four
+// day a line was pinned — and no test says what it is: this one holds six
 // lines together, and the two shapes of TestComposeDatabaseImagePinnedByDigest
 // stand beside it. The lines are the compose file's `capsa-db` service, the
-// smoke script's default, and the all-in-one's Dockerfile — its FROM and the
-// label that names its base. A digest moves in one commit: a commit that
+// smoke script's and the load script's defaults, the eval workflow's
+// EVAL_PG_IMAGE, and the all-in-one's Dockerfile — its FROM and the label
+// that names its base. A digest moves in one commit: a commit that
 // moves one of the lines alone is red here, and every file is named.
 func TestDatabaseDigestIsOneInEveryFile(t *testing.T) {
 	const hex = `[0-9a-f]{64}`
@@ -60,6 +61,8 @@ func TestDatabaseDigestIsOneInEveryFile(t *testing.T) {
 	places := []struct{ where, digest string }{
 		{"docker-compose.yml, the capsa-db service's image", service[1]},
 		{"scripts/smoke.sh, SMOKE_DATABASE_IMAGE's default", digestIn("scripts/smoke.sh", `SMOKE_DATABASE_IMAGE:-`+image, "DB_IMAGE")},
+		{"scripts/load.sh, LOAD_DATABASE_IMAGE's default", digestIn("scripts/load.sh", `LOAD_DATABASE_IMAGE:-`+image, "DB_IMAGE")},
+		{".github/workflows/eval.yml, EVAL_PG_IMAGE", digestIn(".github/workflows/eval.yml", `EVAL_PG_IMAGE: `+image, "EVAL_PG_IMAGE")},
 		{dockerfile + ", FROM", digestIn(dockerfile, from, "FROM")},
 		{dockerfile + ", ARG CAPSA_PG_DIGEST (the label's value)", digestIn(dockerfile, label, "ARG CAPSA_PG_DIGEST")},
 	}
