@@ -401,6 +401,23 @@ func TestSchemas(t *testing.T) {
 	assert.Empty(t, feed["required"], "every argument is optional: the newest changes by default")
 }
 
+// TestEditFindNamesItsSection holds memory_edit's find to the section it edits:
+// the substitute replaces inside the section the schema's section property
+// names, and the description must say so — a reader who takes find as needing
+// no section makes the call the service refuses.
+func TestEditFindNamesItsSection(t *testing.T) {
+	var s struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(editTool.InputSchema.(json.RawMessage), &s), "memory_edit's schema parses")
+	find, ok := s.Properties["find"]
+	require.True(t, ok, "memory_edit's schema has find")
+	assert.Contains(t, find.Description, "named by section", "find's description names the section it replaces inside")
+	assert.NotContains(t, find.Description, "alone", "find's description leaves nothing that reads as no section needed")
+}
+
 const conceptFile = "---\ntype: Host\ntitle: contabo-main\n---\n# contabo-main\n\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n"
 
 // longFile is a concept whose body is n lines of prose, a few bytes each.
