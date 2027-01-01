@@ -987,6 +987,38 @@ func TestLinksTruncatedSaysTheBudgetCut(t *testing.T) {
 	assert.Positive(t, len(page["links"].([]any)))
 	assert.True(t, page["truncated"].(bool), "the budget left rows out")
 	assert.True(t, page["has_more"].(bool))
+
+// With the test server: open beside queries is refused before any search is made — a group's answer
+// carries hits and no documents, so an open asked there can be nothing but dropped. open 0 is the
+// default — none — and stands beside queries as beside query.
+func TestSearchRefusesOpenBesideQueries(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/registry", "---\ntype: Note\ntitle: registry\n---\n# Реестр порта\n\nРеестр порта и его карты.\n")
+	f.put(t, opsBundle, "notes/deploy", "---\ntype: Note\ntitle: deploy\n---\n# Деплой\n\nРелиз идёт через ansible.\n")
+	for _, tc := range []struct{ name, open string }{
+		{"the first hit", `"open":1`},
+		{"the first hits, to their bytes", `"open":2,"open_bytes":600`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, text := e.call(toolMemorySearch, `{"queries":["деплой","реестр"],"bundle":"ops",`+tc.open+`}`)
+			require.True(t, env.Result.IsError, "open beside queries is refused; answered: %s", text)
+			assert.Contains(t, text, "Error: memory_search: open stands with query alone, never with queries", text)
+			assert.Contains(t, text, "memory_get", "the refusal names the way on")
+		})
+	}
+	// The refusal reads nothing: no query is logged, and the first read of a document counts its own
+	// opening alone.
+	rows, err := f.repo.RecentQueries(t.Context(), 20)
+	require.NoError(t, err)
+	assert.Empty(t, rows, "a refused call is searched by no query")
+	one := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/deploy"}`)
+	reads, ok := one["reads"].(map[string]any)
+	require.True(t, ok, "memory_get answers the counts of use: %v", one)
+	assert.EqualValues(t, 1, reads["opened"], "a refused call opens no document")
+	// open 0 is none, beside queries as beside query: the answer is the one queries alone answers.
+	plain := e.must(toolMemorySearch, `{"queries":["деплой","реестр"],"bundle":"ops"}`)
+	assert.Equal(t, plain, e.must(toolMemorySearch, `{"queries":["деплой","реестр"],"bundle":"ops","open":0}`))
 }
 
 func TestLintTool(t *testing.T) {
