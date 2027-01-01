@@ -436,6 +436,21 @@ func TestAFixKeepsTheFilesMode(t *testing.T) {
 	}
 }
 
+// A temporary file's name is this write's alone: a file of the bundle's own that ends as one is not
+// taken for a leftover and removed when the file beside it is fixed.
+func TestAFixLeavesAFileNamedLikeItsTemporaryAlone(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	const own = "the person's own file, named as a leftover\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "concepts", "a.md"+lintTempSuffix), []byte(own), 0o644))
+
+	_, err := cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.NoError(t, err, "the fixed bundle lints without errors")
+
+	assert.Contains(t, readFixture(t, root, "concepts/a.md"), "title: A heading, to become the title\n")
+	assert.Equal(t, own, readFixture(t, root, "concepts/a.md"+lintTempSuffix), "the file is the person's still")
+}
+
 func readFixture(t *testing.T, root, p string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))

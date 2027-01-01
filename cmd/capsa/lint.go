@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -220,7 +222,8 @@ func fixDirectory(ctx context.Context, dir string, exclude []string, report *ser
 	return after, applied, nil
 }
 
-// lintTempSuffix names the temporary file a fix's bytes go into before the rename moves them over the original.
+// lintTempSuffix ends the name of the temporary file a fix's bytes go into before the rename moves them
+// over the original.
 const lintTempSuffix = ".capsa-tmp"
 
 // writeFixed is the one write a fix makes; a test's double fails it after the first bytes.
@@ -237,20 +240,16 @@ func writeChanged(rt *os.Root, changed map[string][]byte) error {
 	return nil
 }
 
-// writeWhole writes content over name under the root: the bytes go to a temporary file beside it,
-// fsync puts them on the disk, and the rename moves the file over the name. The original's mode is
-// set on the temporary file after the creation, whose mode the umask cuts. A failure removes the
-// temporary file and leaves the original untouched.
+// writeWhole writes content over name under the root: the bytes go to a temporary file beside it, fsync
+// puts them on the disk, and the rename moves the file over the name. The original's mode is set on the
+// temporary file after the creation, whose mode the umask cuts. A failure removes the temporary file and
+// leaves the original untouched.
 func writeWhole(rt *os.Root, name string, content []byte) error {
 	info, err := rt.Stat(name)
 	if err != nil {
 		return fmt.Errorf("lint: %w", err)
 	}
-	tmp := name + lintTempSuffix
-	if err := rt.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("lint: %w", err) // one left by a run cut while it wrote is removed, not failed on
-	}
-	f, err := rt.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	tmp, f, err := createTempBeside(rt, name, info.Mode().Perm())
 	if err != nil {
 		return fmt.Errorf("lint: %w", err)
 	}
@@ -270,6 +269,31 @@ func writeWhole(rt *os.Root, name string, content []byte) error {
 		return fmt.Errorf("lint: write %s: %w", name, err)
 	}
 	return nil
+}
+
+// createTempBeside creates a new file beside name, under the root: a dot-prefixed sibling with a random part,
+// which the scanner passes over. The pathname is this write's alone — it is had with O_EXCL and never by
+// removing a file for its name — so a file of the bundle's own that ends as a temporary file is left alone,
+// and two runs over one directory never write through one pathname. A leftover of a run cut while it wrote
+// stays where it is: it is over nothing, and the next write draws another name.
+func createTempBeside(rt *os.Root, name string, perm fs.FileMode) (string, *os.File, error) {
+	dir, base := path.Split(name)
+	for range 10000 {
+		var b [4]byte // eight hex characters of a random part
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", nil, fmt.Errorf("random suffix: %w", err)
+		}
+		tmp := dir + "." + base + "-" + hex.EncodeToString(b[:]) + lintTempSuffix
+		f, err := rt.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if errors.Is(err, fs.ErrExist) {
+			continue // the name is taken: another is drawn
+		}
+		if err != nil {
+			return "", nil, fmt.Errorf("create %s: %w", tmp, err)
+		}
+		return tmp, f, nil
+	}
+	return "", nil, fmt.Errorf("no free name beside %s", name)
 }
 
 // lintStored lints through the service; the CLI holds no token, so every bundle is visible.
