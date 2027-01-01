@@ -283,7 +283,11 @@ the missing targets.
 The content is read through the store and written through `PutConcept`, under
 the lease rule of [tasks.md](tasks.md): a fix that touches a claimed task is
 refused until the task is free — `okf_lint` with `fix: apply`, the admin
-route and the CLI alike. The lint never blocks an import: `ImportStats.Lint`
+route and the CLI alike. Each fix is written under the version the run read
+its concept at, so a write that landed on the concept since the run listed
+the bundle is not written over: the store refuses that fix, the run stops
+there naming the concept, the fixes before it stand, and the next run fixes
+the concept as it stands. The lint never blocks an import: `ImportStats.Lint`
 carries `Errors`, `Warnings` and `top_rules`, the five rules with the most
 findings.
 

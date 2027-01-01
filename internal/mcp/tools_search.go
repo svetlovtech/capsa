@@ -56,7 +56,8 @@ const minOpenBytes = 256
 type searchInput struct {
 	Query string `json:"query"`
 	// Queries is several searches in one call, one to five: the choosing arguments apply to each, and the
-	// answer groups the hits by query. query and queries together is refused.
+	// answer groups the hits by query. query and queries together is refused, and open beside queries:
+	// a group answers hits, never documents.
 	Queries []string `json:"queries"`
 	Bundle  string   `json:"bundle"`
 	Type    string   `json:"type"`
@@ -115,6 +116,10 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if len(in.Queries) > 0 {
 		if in.Query != "" {
 			return invalid("memory_search", "query and queries: one of them, never both"), out, nil
+		}
+		// A group answers hits and no documents: open would be dropped here, not answered.
+		if in.Open > 0 {
+			return invalid("memory_search", "open stands with query alone, never with queries: a group answers hits and no documents — ask one query with open, or read the groups' paths with memory_get"), out, nil
 		}
 		res = s.searchGroups(ctx, tok, &in, &out)
 		if res != nil {
