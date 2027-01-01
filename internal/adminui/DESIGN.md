@@ -1013,6 +1013,9 @@ bundle by title, slug or description and clears without a request.
 
 ### The narrow screen
 
+The audit of every screen at 390 px is [NARROW.md](NARROW.md); a fix of a finding
+grows this section with its figure and its day.
+
 Under 760px: the rail is the one control of «The navigation»; the Board shows one
 lane at a time behind a segmented control that carries the counts, Waiting folded
 under Ready; a card is the row's full width and its line of state wraps, never
