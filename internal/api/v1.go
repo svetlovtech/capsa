@@ -440,11 +440,11 @@ func (h *Handler) routes() []route {
 			status: http.StatusCreated, body: reflect.TypeFor[userCreateBody](), answer: reflect.TypeFor[userView]()}),
 		adminOnly("PUT", "/users/{login}/password", h.userPassword).documented(&opDoc{summary: "A password replaced and the account's sessions ended — never the password", kind: "users",
 			body: reflect.TypeFor[userPasswordBody](), answer: reflect.TypeFor[userPasswordView]()}),
-		adminOnly("PUT", "/users/{login}/role", h.userRole).documented(&opDoc{summary: "An account's role set; the last administrator is never demoted", kind: "users",
+		adminOnly("PUT", "/users/{login}/role", h.userRole).documented(&opDoc{summary: "An account's role set; the last administrator who can sign in is never demoted", kind: "users",
 			body: reflect.TypeFor[userRoleBody](), answer: reflect.TypeFor[userRoleView]()}),
 		adminOnly("PUT", "/users/{login}/bundles", h.userBundles).documented(&opDoc{summary: "The bases an account is given replaced — the list as stored, in slug order", kind: "users",
 			body: reflect.TypeFor[userBundlesBody](), answer: reflect.TypeFor[userBundlesView]()}),
-		adminOnly("PUT", "/users/{login}/disabled", h.userDisabled).documented(&opDoc{summary: "An account's door closed — their sessions go in the same call — or opened again", kind: "users",
+		adminOnly("PUT", "/users/{login}/disabled", h.userDisabled).documented(&opDoc{summary: "An account's door closed — their sessions go in the same call — or opened again; the door of the last administrator who can sign in is never closed", kind: "users",
 			body: reflect.TypeFor[userDisabledBody](), answer: reflect.TypeFor[userDoorView]()}),
 		// The plugins: what is on, and turning one — of the whole installation (plugins.go).
 		adminOnly("GET", "/plugins", h.listPlugins).documented(&opDoc{summary: "The plugins: each on or off, its default and its tool group", kind: "plugins",

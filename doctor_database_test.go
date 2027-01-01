@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
@@ -42,7 +43,8 @@ func TestDoctorDatabaseBringsTheLedgerAsAtEveryStart(t *testing.T) {
 
 	report := mustDoctorDatabase(t, p.URL)
 	assert.True(t, report.Ready, "%+v", report.Checks)
-	assert.Equal(t, p.URL, report.URL, "an address without a password is shown as it is")
+	masked, _ := httpx.MaskUserInfo(p.URL, "***")
+	assert.Equal(t, masked, report.URL, "the address is masked: the role the tests' server is reached under as a password")
 	for name, status := range map[string]Status{
 		"server": StatusOK, "extensions": StatusOK, "library": StatusOK, "ledger": StatusOK,
 		"role": StatusOK, "transport": StatusOK,
@@ -232,7 +234,9 @@ func TestDoctorDatabaseNamesTheIndexARoleMayNotBuild(t *testing.T) {
 	assert.Contains(t, index.Detail, "could not be built at 8 dimensions")
 	assert.Contains(t, index.Detail, "may not make the schema's tables")
 	assert.Equal(t, "", vectorIndexDefinition(t, db), "nothing was built")
-	assert.Contains(t, report.URL, role, "an address without a password is shown as it is")
+	masked, _ := httpx.MaskUserInfo(u.String(), "***")
+	assert.Equal(t, masked, report.URL, "a role alone is user information: masked as a password is")
+	assert.NotContains(t, report.URL, role)
 }
 
 // The three things an administrator does once are verified and never done: each missing one is a failed check
@@ -299,7 +303,7 @@ func TestDoctorDatabaseSaysADatabaseThatDoesNotAnswer(t *testing.T) {
 	assert.Equal(t, StatusFailed, server.Status)
 	assert.Contains(t, server.Detail, "did not answer")
 	assert.Contains(t, server.Fix, envDatabaseURL)
-	assert.Contains(t, report.URL, ":***")
+	assert.Equal(t, "postgres://***@127.0.0.1:1/capsa", report.URL, "the user information, the role with the password, is masked")
 	assert.NotContains(t, report.URL, "door-password")
 	for _, check := range report.Checks {
 		assert.NotContains(t, check.Detail+check.Fix, "door-password")
