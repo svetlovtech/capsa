@@ -51,7 +51,7 @@ illustrative and does not report server performance.
 The open rings in the mark, particle paths on the landing page and fine lines
 in the console all trace the same shape. On the page, warm orange highlights
 actions against a near-black background. Source Sans 3 sets the text, with
-serif type for excerpts and monospace for commands. Fonts ship locally.
+monospace for commands. Fonts ship locally.
 
 ## Runtime and checks
 
