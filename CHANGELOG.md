@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **docs** — the `capsa watch` line stands inside its command block in the README again: it landed after the block's closing fence, and the stray fence that followed swallowed the «How many bundles» section into one code block on github.com, its anchor dead for the three pages that link it (`docs/glossary.md`, `docs/design.md`, the setup skill). A test holds every fenced block of the README to close before the next fence opens, and every `README.md#anchor` link of the repository's markdown to a heading that stands outside a fence.
+
 - **mcp** — a line of stdin the bridge and the hub read is bounded — 4 MiB, the number a request body is bounded by at the server's door: a line over it is dropped up to its newline and counted with the lines that are not messages, and the next line is carried. Before, `ReadBytes` collected a line of any length whole: a byte stream with no newline was buffered whole before anything refused it.
 
 - **mcp** — `memory_attach` by a URL refused for a private address answers the host and the rule alone. The refusal carried the address the server's resolver had answered — `db.internal is 10.2.3.4, which is in a private range and refused` — so any token with `write` mapped the network behind the server name by name, one call a name, in the transcript where the text that suggested the names reads too. The resolved address stays off the text now; the struct keeps it for an operator's log, and the refusal names `CAPSA_FETCH_ALLOW` as before.

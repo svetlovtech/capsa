@@ -248,7 +248,6 @@ capsa lint --dir ~/notes/kb                      # 64 rules against OKF v0.3; an
 capsa import --dir ~/notes/kb --slug kb          # every .md with a type under the directory
 capsa export --slug kb --dir /tmp/kb             # the same files back, plus a generated index.md
 capsa export --slug kb --dir /tmp/kb -v -y       # the same, and the bundle's vectors beside the files
-```
 capsa watch --dir ~/notes/kb --slug kb           # the folder's Markdown into the store as the folder changes
 ```
 
