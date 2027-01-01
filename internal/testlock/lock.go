@@ -3,10 +3,11 @@
 package testlock
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 )
@@ -50,13 +51,16 @@ func Hold(tb testing.TB, url string) {
 	})
 }
 
-// Path is the lock file of the server at url, in the user's cache directory.
+// Path is the lock file of the server at url, in the user's cache directory. The name is the digest of the
+// address, never the address: an adopted server's address may carry a password, and a file's name is read by
+// a listing. The lock needs only a stable, distinct name for one server.
 func path(url string) (string, error) {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		dir = "."
 	}
-	name := strings.NewReplacer("://", "-", ":", "-", "/", "_", "?", "_", "&", "_", "#", "_").Replace(url)
+	sum := sha256.Sum256([]byte(url))
+	name := hex.EncodeToString(sum[:16])
 	if err := os.MkdirAll(filepath.Join(dir, "capsa"), 0o750); err != nil {
 		return "", fmt.Errorf("the cache directory: %w", err)
 	}
