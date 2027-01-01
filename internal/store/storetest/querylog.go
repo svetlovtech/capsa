@@ -58,8 +58,8 @@ func QueryLog(t *testing.T, newStore factory) {
 		require.NoError(t, err)
 		require.Len(t, stats, 2)
 		assert.Equal(t, toolAdminSearch, stats[0].Tool, "by tool")
-		assert.Equal(t, store.QueryStats{Tool: toolAdminSearch, Calls: 1, VectorCalls: 0, AvgLatencyMs: 5, AvgResults: 1, LastUsedAt: stats[0].LastUsedAt}, stats[0],
-			"vector+rerank is not the vector mode")
+		assert.Equal(t, store.QueryStats{Tool: toolAdminSearch, Calls: 1, VectorCalls: 1, AvgLatencyMs: 5, AvgResults: 1, LastUsedAt: stats[0].LastUsedAt}, stats[0],
+			"a reranked vector search asked the vectors")
 		require.NotNil(t, stats[0].LastUsedAt)
 		assert.Equal(t, store.QueryStats{Tool: toolMemorySearch, Calls: 2, VectorCalls: 1, AvgLatencyMs: 85, AvgResults: 1.5, LastUsedAt: stats[1].LastUsedAt}, stats[1])
 
@@ -68,6 +68,27 @@ func QueryLog(t *testing.T, newStore factory) {
 		queries, err = r.RecentQueries(ctx, 10)
 		require.NoError(t, err)
 		assert.Len(t, queries, 4)
+	})
+	t.Run("the vector calls count the hybrid and the reranked vector search", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		for _, mode := range []string{modeHybrid, modeVector, modeVectorRerank, modeFTS} {
+			require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "деплой", "", mode, time.Millisecond, 1, nil, nil, nil))
+		}
+
+		stats, err := r.QueryStats(ctx)
+		require.NoError(t, err)
+		require.Len(t, stats, 1)
+		assert.Equal(t, int64(4), stats[0].Calls)
+		assert.Equal(t, int64(3), stats[0].VectorCalls, "the hybrid, the vector and the reranked vector search asked the vectors")
+
+		later := time.Now().Add(2 * time.Minute)
+		_, err = r.FoldQueryLog(ctx, 1000, later)
+		require.NoError(t, err)
+		folded := summedUp(t, r)
+		require.Len(t, folded, 1)
+		assert.Equal(t, int64(4), folded[0].Calls)
+		assert.Equal(t, int64(3), folded[0].VectorCalls, "the counters keep the count the tail had")
 	})
 	t.Run("the row keeps the hits of a search", func(t *testing.T) {
 		r := newStore(t)
