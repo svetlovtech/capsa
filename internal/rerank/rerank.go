@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
@@ -120,27 +121,10 @@ func New(cfg *Config) (Provider, error) {
 func endpointOf(baseURL string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("rerank base URL must be an http(s) URL, got %q", maskAddress(baseURL))
+		shown, _ := httpx.MaskUserInfo(strings.TrimSpace(baseURL), "***")
+		return nil, fmt.Errorf("rerank base URL must be an http(s) URL, got %q", shown)
 	}
 	return u, nil
-}
-
-// maskAddress is an address with its password replaced by ***: the error that quotes a refused one reaches an
-// operator, and a key may sit in its user info. The rest is quoted as it was given. One that does not parse is not
-// quoted at all.
-func maskAddress(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return "(not a URL)"
-	}
-	if _, set := u.User.Password(); !set {
-		return raw
-	}
-	if i := strings.Index(raw, u.User.String()); i >= 0 {
-		return raw[:i] + url.User(u.User.Username()).String() + ":***" + raw[i+len(u.User.String()):]
-	}
-	u.User = url.UserPassword(u.User.Username(), "***")
-	return u.String()
 }
 
 // shapeOf is the request shape, the configured one or the one guessed from the host; a named shape needs a model.
