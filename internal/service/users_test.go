@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/printer"
@@ -13,8 +14,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -385,6 +388,128 @@ func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	// Newest first: two logins, one refusal by the throttle, four failures.
 	require.Equal(t, []string{"", "", "throttled", fixturePassword, fixturePassword, fixturePassword, fixturePassword}, reasonsOf(t, rows)[:7])
 	assertNoPassword(t, rows, append(tokens, testPassword, "wrong password")...)
+}
+
+// holdingUsers is the users' family of the store behind a gate, for a burst: every read of a user by its
+// login stands at the gate until the test opens it, and the reads that went through are counted. A login
+// refused by the throttle never comes to it: it is refused before the store is asked.
+type holdingUsers struct {
+	store.Users
+	once  sync.Once
+	gate  chan struct{}
+	burst int // the reads that open the gate by themselves: the whole burst, standing in the read
+	mu    sync.Mutex
+	held  int // the reads that came to the gate
+	reads int // the reads that went through it
+}
+
+func newHoldingUsers(users store.Users, burst int) *holdingUsers {
+	return &holdingUsers{Users: users, gate: make(chan struct{}), burst: burst}
+}
+
+// GetUserByLogin stands at the gate before the store is asked: the burst is held in one place until the
+// test opens the gate — or until the whole of it stands there, which opens the gate by itself.
+func (h *holdingUsers) GetUserByLogin(ctx context.Context, login string) (*store.User, error) {
+	h.mu.Lock()
+	h.held++
+	whole := h.held == h.burst
+	h.mu.Unlock()
+	if whole {
+		h.open()
+	}
+	<-h.gate
+	h.mu.Lock()
+	h.reads++
+	h.mu.Unlock()
+	return h.Users.GetUserByLogin(ctx, login)
+}
+
+// open lets the reads at the gate go through; open again, it is open still.
+func (h *holdingUsers) open() { h.once.Do(func() { close(h.gate) }) }
+
+// through is how many reads went through the gate to the store.
+func (h *holdingUsers) through() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.reads
+}
+
+// A burst is bounded by the rule. The count of an attempt is taken when the attempt starts, not when its
+// refusal is decided: twenty logins begun together put no more than the rule's number of verifications of a
+// password in flight — under one name, or from one peer — and the rest of the burst is refused by the
+// throttle before the store is asked for the user and the password is hashed. The gate holds every read of
+// the store until the burst stands whole in it, so what reached the hash is not the scheduler's.
+func TestTheThrottleBoundsTheVerificationsInFlight(t *testing.T) {
+	const attempts, peer = 20, "10.0.0.1"
+	nobody := make([]string, attempts)
+	for i := range nobody {
+		nobody[i] = "nobody-" + strconv.Itoa(i+1)
+	}
+	for _, tc := range []struct {
+		name   string
+		logins []string
+	}{
+		{"one name, from one peer", slices.Repeat([]string{fixtureAlice}, attempts)},
+		{"names the installation has not, from one peer", nobody},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newService(t, nil)
+			addUser(t, svc, fixtureAlice)
+			clock := throttled(t, svc)
+			ctx := t.Context()
+			users := newHoldingUsers(svc.console.repo, len(tc.logins))
+			svc.console.repo = users
+
+			// The burst: every attempt begun together, behind one start.
+			errs := make(chan error, attempts)
+			start := make(chan struct{})
+			for _, login := range tc.logins {
+				go func() {
+					<-start
+					_, _, err := svc.console.Login(ctx, login, "wrong password", peer)
+					errs <- err
+				}()
+			}
+			close(start)
+			var refused, failed int
+			for range attempts {
+				var err error
+				select {
+				case err = <-errs:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the burst did not answer: a read of the store stands at the gate")
+				}
+				switch {
+				case errors.Is(err, ErrLoginThrottled):
+					refused++
+					// A refusal by the throttle asks no store and answers first: once the rest of the burst is
+					// refused, the gate opens for the rule's number that stand in the read.
+					if refused == attempts-loginFailures {
+						users.open()
+					}
+				case errors.Is(err, ErrBadLogin):
+					failed++
+				default:
+					t.Fatalf("the answer of an attempt of the burst is neither a refusal nor a throttling: %v", err)
+				}
+			}
+			require.Equal(t, loginFailures, users.through(), "the reads of the store: the rule's number, not the burst's")
+			require.Equal(t, loginFailures, failed, "the failures: the rule's number")
+			require.Equal(t, attempts-loginFailures, refused, "the rest of the burst is refused by the throttle")
+
+			// What the burst spent holds the window: the right password is refused while the window lives and
+			// signs in when the clock has left it; and inside the rule it signs in, one failure old.
+			_, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, peer)
+			require.ErrorIs(t, err, ErrLoginThrottled, "the window holds what the burst spent")
+			clock.at = clock.at.Add(loginWindow)
+			_, _, err = svc.console.Login(ctx, fixtureAlice, testPassword, peer)
+			require.NoError(t, err, "the clock's injection releases the window, as before")
+			_, _, err = svc.console.Login(ctx, fixtureAlice, "wrong password", peer)
+			require.ErrorIs(t, err, ErrBadLogin)
+			_, _, err = svc.console.Login(ctx, fixtureAlice, testPassword, peer)
+			require.NoError(t, err, "a correct login inside the rule signs in, as before")
+		})
+	}
 }
 
 // A login refused by the throttle writes one audit row a window: the first refusal of a key's window,
