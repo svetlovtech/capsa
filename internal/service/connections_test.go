@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +174,55 @@ func TestConnectionPassRefusedPageAnswersBackoffAndWritesNothingPastIt(t *testin
 	for n, want := range map[int]time.Duration{0: time.Minute, 1: time.Minute, 2: 2 * time.Minute, 5: 16 * time.Minute, 6: 32 * time.Minute,
 		7: time.Hour, 40: time.Hour} {
 		assert.Equal(t, want, connectionDelay(n), "the failure %d", n)
+	}
+}
+
+// TestConnectionPassNamesTheClassOfAPageThatDidNotCome pins the line of a failed page by what happened: the
+// connection stopped mid-request, a route that holds the request until the client gives up, and a 403 — three
+// lines, three classes, and the word «refused» on the first two nowhere: an outage read as the provider's
+// refusal sent the operator to the credential.
+func TestConnectionPassNamesTheClassOfAPageThatDidNotCome(t *testing.T) {
+	f := newConnectionFixture(t)
+	var logs bytes.Buffer
+	f.svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	c := f.connect(t)
+	for _, tc := range []struct {
+		name   string
+		set    func()
+		class  string
+		text   string
+		refuse bool
+	}{
+		{"stopped mid-request", func() { f.fake.Manner(gdrivetest.Drops) }, "unreachable", "capsa: the source did not answer", false},
+		{"timing out", func() { f.fake.Manner(gdrivetest.Stalls) }, "timeout", "capsa: the source did not answer in time", false},
+		{"answering 403", func() { f.fake.Manner(gdrivetest.Answers); f.fake.Refuse(0, http.StatusForbidden) }, "refused",
+			"the provider answered 403", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			tc.set()
+			row, err := f.repo.GetConnection(t.Context(), c.ID)
+			require.NoError(t, err)
+			f.now = row.NextPassAt.Add(time.Second)
+			_, err = f.svc.ConnectionPass(t.Context())
+			require.NoError(t, err, "a page that did not come is counted, never the pass's error")
+			var line string
+			for l := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+				if strings.Contains(l, "backoff") {
+					require.Empty(t, line, "one line of the failed page: %s", logs.String())
+					line = l
+				}
+			}
+			require.NotEmpty(t, line, "the pass wrote its line of the failed page: %s", logs.String())
+			assert.Contains(t, line, "connection="+strconv.FormatInt(c.ID, 10))
+			assert.Contains(t, line, "provider="+gdrive.Name, "the connection's provider is named")
+			assert.Contains(t, line, "class="+tc.class, "the line names the class of the failure")
+			assert.Contains(t, line, tc.text, "the error names what happened")
+			if !tc.refuse {
+				assert.NotContains(t, line, "refused", "an outage or a timeout is not the provider's refusal")
+			}
+			assert.NotContains(t, logs.String(), f.fake.URL, "no address in the log")
+		})
 	}
 }
 

@@ -5,6 +5,7 @@
 package gdrivetest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // File is a file as the provider's File resource says it; Size is the resource's string.
@@ -78,6 +80,9 @@ type Fake struct {
 	tokenN  int
 	calls   []string
 	badAuth int
+
+	// manner is how the API's routes answer once the bearer was checked; Answers unless a test set another.
+	manner Manner
 }
 
 // New starts a fake with an empty change log: the start page token is start.
@@ -124,6 +129,34 @@ func (f *Fake) Refuse(token, api int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.tokenStatus, f.status = token, api
+}
+
+// Manner is how every route of the API answers once the bearer was checked: its own answer or the refusal Refuse
+// set, no answer at all — the connection closed on the request, or the request held until the client gives up.
+// The token endpoint answers as it does.
+type Manner int
+
+const (
+	Answers Manner = iota
+	Drops
+	Stalls
+)
+
+// stallWait is how long the fake's client waits for the headers of a route that stalls: a source's client waits
+// thirty seconds for its provider's, and a test waits a fraction of that.
+const stallWait = 300 * time.Millisecond
+
+// Manner sets how the API's routes answer; Answers is the fake's own.
+func (f *Fake) Manner(m Manner) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.manner = m
+}
+
+func (f *Fake) mannerOf() Manner {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.manner
 }
 
 // SetToken makes the provider answer another access token: the one a source keeps in memory is the old one.
@@ -184,8 +217,8 @@ func (f *Fake) tokenExchange(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, `{"access_token":"`+tok+`","expires_in":3600,"token_type":"Bearer","scope":"drive.readonly"}`)
 }
 
-// api is what every route of the API asks first: the bearer of the access token, and a refusal the test set.
-// It answers false with the answer written.
+// api is what every route of the API asks first: the bearer of the access token, a refusal the test set and the
+// manner the test set. It answers false with the answer written — or with none, where the manner is to give none.
 func (f *Fake) api(w http.ResponseWriter, r *http.Request) bool {
 	f.log(r.Method + " " + r.URL.RequestURI())
 	if r.Header.Get("Authorization") != "Bearer "+f.tokenOf() {
@@ -193,6 +226,19 @@ func (f *Fake) api(w http.ResponseWriter, r *http.Request) bool {
 		f.badAuth++
 		f.mu.Unlock()
 		write(w, http.StatusUnauthorized, `{"error":{"code":401,"errors":[{"reason":"authError"}]}}`)
+		return false
+	}
+	if m := f.mannerOf(); m != Answers {
+		if m == Drops {
+			if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = c.Close()
+			}
+		} else {
+			// The request ends by the client's going away, which the server sees only while it reads: the body
+			// is drained first. The fake's client bounds a stalling route (transport).
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}
 		return false
 	}
 	if st := f.statusOf(); st != 0 {
@@ -337,7 +383,8 @@ func jsonOf(f *File) string {
 var ErrForeignHost = errors.New("gdrivetest: a host that is not the provider's")
 
 // Client answers the client a test hands a source: the provider's two hosts go to the fake's server, and any
-// other host is refused before the network.
+// other host is refused before the network. A route that stalls ends as one does for a source's client — by the
+// client's giving up, here after stallWait — never by the handler's answering.
 func Client(f *Fake) *http.Client {
 	return &http.Client{Transport: &transport{f}}
 }
@@ -355,6 +402,11 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	out := r.Clone(r.Context())
 	out.URL = &u
 	out.Host = u.Host
+	if t.f.mannerOf() == Stalls {
+		ctx, cancel := context.WithTimeout(r.Context(), stallWait)
+		defer cancel()
+		out = out.Clone(ctx)
+	}
 	res, err := http.DefaultTransport.RoundTrip(out)
 	if err != nil {
 		return nil, fmt.Errorf("gdrivetest: to the fake: %w", err)

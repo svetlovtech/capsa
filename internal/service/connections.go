@@ -523,15 +523,16 @@ func (s *Service) sourceOf(ctx context.Context, repo store.Connections, c *store
 }
 
 // connectionFailed records a page the provider did not answer: the failures grow and the next pass moves by the
-// doubled delay. The error's text is the status alone — a source's error carries never more.
+// doubled delay. The line names the class of the failure — a timeout, a host not reached, a refusal — and the
+// status where the provider answered one: never the client's own error, which carries an address whole.
 func (s *Service) connectionFailed(ctx context.Context, repo store.Connections, c *store.Connection, err error) {
 	delay := connectionDelay(c.Backoff + 1)
 	if ferr := repo.ConnectionFailed(ctx, c.ID, delay); ferr != nil {
 		s.logger.Error("capsa: a connection's failure was not recorded", "connection", c.ID, "error", oneLine(shortErr(ferr)))
 		return
 	}
-	s.logger.Warn("capsa: a connection's page was refused; the next pass moves by the backoff", "connection", c.ID,
-		"delay", delay.String(), "error", oneLine(shortErr(err)))
+	s.logger.Warn("capsa: a connection's page was not answered; the next pass moves by the backoff", "connection", c.ID,
+		"provider", c.Provider, "class", source.ClassOf(err), "delay", delay.String(), "error", oneLine(shortErr(err)))
 }
 
 // connectionDelay is the delay after the n-th failure in a row: a minute, doubled, an hour at most.

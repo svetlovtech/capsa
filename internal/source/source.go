@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -51,8 +52,9 @@ type Facts struct {
 // The stream is the caller's to close and to count.
 type Source interface {
 	// Changes answers at most n changes after the cursor and the cursor to keep. An empty cursor is a
-	// connection's first pass: the provider says what it answers there. A page that refused is ErrRefused; a
-	// credential the provider refused is ErrCredential — and the error says never more than the status.
+	// connection's first pass: the provider says what it answers there. A page that did not come is ErrRefused; a
+	// credential the provider refused is ErrCredential — and an error's text says a status or a class, never
+	// more.
 	// A page of a listing — the first pass's, or the one an invalidated cursor starts again, inside the same
 	// call — answers its cursor in the envelope (WrapListing), its first page marked so; the other pages answer
 	// the source's own.
@@ -73,11 +75,13 @@ type Inbox interface {
 	Accounts(body []byte) ([]string, bool)
 }
 
-// The refusals a source answers, told apart by the caller's pass: the error carries a status alone — never a
-// body, a credential or a file's name.
+// The refusals a source answers, told apart by the caller's pass. An error's text says a status or a class alone —
+// never a body, a credential or a file's name — and an exchange that did not complete keeps the client's error
+// under its own (TransportError) for errors.Is and errors.As: nothing prints it, for it carries the address whole.
 var (
-	// ErrRefused is a page or a file the provider did not answer now: a 429, a 5xx, a timeout. The pass ends
-	// and the connection's backoff grows.
+	// ErrRefused is a page or a file the provider did not answer now: a 429, a 5xx — and an exchange that did
+	// not complete, a TransportError, which says whether it ran out of its time. The pass ends and the
+	// connection's backoff grows.
 	ErrRefused = errors.New("capsa: the source refused the request")
 	// ErrCredential is a credential the provider refused — a token that ran out and cannot be renewed. The
 	// connection is marked refused until a hand changes its secret.
@@ -95,6 +99,100 @@ var (
 	// fetch's answer.
 	ErrTooLarge = errors.New("capsa: the file is over the connection's bound")
 )
+
+// TransportError is an exchange that did not complete: the host was not reached, the connection dropped before
+// an answer, or the request ran out of its time. It is ErrRefused for the caller — the pass ends and the
+// connection's backoff grows — and it keeps the cause: Unwrap answers the sentinel and the client's own error,
+// so errors.Is and errors.As read both. The client's error is never the text — it carries the address whole, a
+// file's path or a page's cursor in its query — the text is the class alone.
+type TransportError struct {
+	// Err is the client's own error.
+	Err error
+}
+
+func (e *TransportError) Error() string {
+	if e.outOfTime() {
+		return "capsa: the source did not answer in time"
+	}
+	return "capsa: the source did not answer"
+}
+
+// Unwrap answers ErrRefused and the cause.
+func (e *TransportError) Unwrap() []error { return []error{ErrRefused, e.Err} }
+
+// outOfTime says the exchange ran out of its time: the client's own bound or a deadline in the chain.
+func (e *TransportError) outOfTime() bool { return timedOut(e.Err) }
+
+// timedOut says whether an exchange ran out of its time — the client's bound on the headers, a dial out of its
+// time, a deadline in the chain — as the embeddings client reads it of its own.
+func timedOut(err error) bool {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded)
+}
+
+// The classes of a source's failure, in the words the embeddings client names its own (embed.Classify): never a
+// value — a log line carries a class where the client's error, an address whole, may not.
+const (
+	// ClassUnauthorized: the provider refused the credential (401).
+	ClassUnauthorized Class = "unauthorized"
+	// ClassTimeout: the exchange ran out of its time, or the endpoint's own word that it did (408, 504).
+	ClassTimeout Class = "timeout"
+	// ClassUnreachable: the exchange did not complete and no time ran out — the host not reached, a connection
+	// refused or dropped.
+	ClassUnreachable Class = "unreachable"
+	// ClassRefused: the provider answered a 4xx that is neither the credential's nor the time's.
+	ClassRefused Class = "refused"
+	// ClassOther: the rest — a 5xx, an answer in no known shape, a caller that went away, a setting refused
+	// before any request.
+	ClassOther Class = "other"
+)
+
+// A Class names why a source did not answer.
+type Class string
+
+// Answered is an error that is the status a provider answered where an answer was looked for, and nothing of
+// the body: what every provider's status error is.
+type Answered interface {
+	error
+	Status() int
+}
+
+// ClassOf names the class of an error a source answered — "" for none — by the kind of the error and never by
+// its text. A cancellation is the caller's, not the provider's: ClassOther, as is an error ClassOf does not know.
+func ClassOf(err error) Class {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.Canceled):
+		return ClassOther
+	}
+	if cut, ok := errors.AsType[*TransportError](err); ok {
+		if cut.outOfTime() {
+			return ClassTimeout
+		}
+		return ClassUnreachable
+	}
+	if answered, ok := errors.AsType[Answered](err); ok {
+		switch {
+		case answered.Status() == http.StatusUnauthorized:
+			return ClassUnauthorized
+		case answered.Status() == http.StatusRequestTimeout || answered.Status() == http.StatusGatewayTimeout:
+			return ClassTimeout
+		case answered.Status() >= 400 && answered.Status() < 500:
+			return ClassRefused
+		}
+		return ClassOther
+	}
+	switch {
+	case errors.Is(err, ErrCredential):
+		return ClassUnauthorized
+	case errors.Is(err, ErrRefused):
+		return ClassRefused
+	}
+	return ClassOther
+}
 
 // Options are a connection's settings as a provider takes them: the root folder as the provider names it, the
 // size bound of a file in bytes and the media types the connection takes — empty, every type.

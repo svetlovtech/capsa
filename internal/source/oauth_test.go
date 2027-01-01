@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -115,7 +116,7 @@ func TestRefreshGrantTellsTheEndpointsRefusalsApart(t *testing.T) {
 	}
 }
 
-func TestRefreshGrantATransportThatDidNotAnswerIsARefusal(t *testing.T) {
+func TestRefreshGrantATransportThatDidNotAnswerKeepsTheCause(t *testing.T) {
 	// A listener closed before the request: the transport refuses the connection.
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -124,9 +125,29 @@ func TestRefreshGrantATransportThatDidNotAnswerIsARefusal(t *testing.T) {
 	addr := l.Addr().String()
 	_ = l.Close()
 	g := NewRefreshGrant(grantClient, "http://"+addr+"/token", Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
-	_, err = g.Token(context.Background())
+	_, err = g.Token(t.Context())
 	assert.ErrorIs(t, err, ErrRefused)
-	assert.Equal(t, ErrRefused, err, "the transport's error — an address in it — is not carried")
+	assert.NotErrorIs(t, err, ErrCredential, "a transport that did not answer is not the grant's refusal")
+	assert.ErrorIs(t, err, syscall.ECONNREFUSED, "the transport's error is kept for errors.Is")
+	assert.Equal(t, "capsa: the source did not answer: the token endpoint", err.Error(),
+		"the transport's error — an address in it — is not the text")
+	assert.Equal(t, ClassUnreachable, ClassOf(err))
+
+	// An endpoint that holds the request until the caller's time runs out: the cause is the deadline's. The
+	// body is drained first — a server sees a client's going away only while it reads.
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	slow, endSlow := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer endSlow()
+	g = NewRefreshGrant(grantClient, srv.URL, Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
+	_, err = g.Token(slow)
+	assert.ErrorIs(t, err, ErrRefused)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "the cause travels: errors.Is reads it")
+	assert.Equal(t, "capsa: the source did not answer in time: the token endpoint", err.Error())
+	assert.Equal(t, ClassTimeout, ClassOf(err))
 }
 
 // TestRefreshGrantKeepsTheTokenForTheLifetimeTheEndpointSaid pins a short one: ten seconds are ten — the

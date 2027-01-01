@@ -418,7 +418,10 @@ hash, a mark above the row's, a row claimed. A provider that refuses (a 429, a 5
 a timeout) ends the pass with nothing written past the last change that stood:
 the connection's `backoff` grows and its `next_pass_at` moves by the doubled
 delay, a minute to an hour; a token that ran out marks the connection `refused`
-and its state is on the console's page. Two replicas never run one
+and its state is on the console's page. The line of the pass names the class of
+the failure — `timeout`, `unreachable`, `refused` with the status — and the
+provider's name; the client's own error, where there is one, is kept under the
+source's for `errors.Is` and reaches no line. Two replicas never run one
 connection's pass at once: the cursor is written under the cursor the pass
 read — one guarded request, as a task's claim is (`ClaimTaskRowBy`) — so a
 second replica's write of the same page is refused and its pass ends. A

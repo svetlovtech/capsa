@@ -72,7 +72,8 @@ func (*RefreshGrant) String() string { return "source.RefreshGrant" }
 
 // Token answers the access token. One exchange at a time. The endpoint's refusal of the grant is
 // ErrCredential — the refresh token was revoked or invalidated, and only a hand changes the secret; its 429,
-// its 5xx and a transport that did not answer are ErrRefused. The error says the status alone.
+// its 5xx and a transport that did not answer are ErrRefused — the last by a TransportError, which says the
+// class and keeps the cause. The error's text says the status or the class alone.
 func (g *RefreshGrant) Token(ctx context.Context) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -86,7 +87,7 @@ func (g *RefreshGrant) Token(ctx context.Context) (string, error) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := g.client.Do(req)
 	if err != nil {
-		return "", ErrRefused
+		return "", fmt.Errorf("%w: the token endpoint", &TransportError{Err: err})
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode < 200 || res.StatusCode > 299 {

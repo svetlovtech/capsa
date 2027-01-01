@@ -717,6 +717,10 @@ the key of the one concept a call reads, outcome and wall time — and nothing
 else a call carried.
 A webhook's delivery logs counts, statuses and the token's name — never a
 body, never the secret, and never the address beyond its host.
+A source's failure is logged by its class — a timeout, a host not reached, a
+refusal with the status the provider answered — and never by the client's
+error: that one is kept under capsa's own for `errors.Is`, carries the address
+whole, and reaches no line.
 
 ## Scope of this policy
 

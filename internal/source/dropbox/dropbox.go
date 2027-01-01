@@ -432,6 +432,9 @@ type statusError struct {
 
 func (e *statusError) Error() string { return "the provider answered " + strconv.Itoa(e.Code) }
 
+// Status is the code the provider answered, for source.ClassOf.
+func (e *statusError) Status() int { return e.Code }
+
 func (e *statusError) Unwrap() error {
 	switch {
 	case e.notFound:
@@ -500,7 +503,7 @@ func (s *src) send(ctx context.Context, u string, body []byte, arg string) (*htt
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
-		return nil, source.ErrRefused
+		return nil, &source.TransportError{Err: err}
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		b, _ := io.ReadAll(io.LimitReader(res.Body, errBound))

@@ -3,6 +3,7 @@ package dropbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -246,6 +247,68 @@ func TestFetchRefused(t *testing.T) {
 	f.Refuse(0, http.StatusServiceUnavailable)
 	_, _, err := s.Fetch(context.Background(), source.Ref{ExternalID: "/notes/a.txt"})
 	assert.ErrorIs(t, err, source.ErrRefused)
+}
+
+// failingTransport is the fake's client under a cause: once one is set, every request fails with it before
+// the network — as it does where the provider's host is not reached.
+type failingTransport struct {
+	base  http.RoundTripper
+	cause error
+}
+
+func (f *failingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if f.cause != nil {
+		return nil, f.cause
+	}
+	return f.base.RoundTrip(r)
+}
+
+// TestAFailedExchangeKeepsItsCauseAndNamesItsClass: the provider's own request fails at the transport, the
+// token in memory. The error is the pass's refusal, keeps the cause for errors.Is and says the class — never
+// the cause's text, where a client's error carries the address whole.
+func TestAFailedExchangeKeepsItsCauseAndNamesItsClass(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		class source.Class
+		text  string
+	}{
+		{"not reached", errors.New("a test's transport: dial tcp 203.0.113.9:443: connect: connection refused"),
+			source.ClassUnreachable, "capsa: the source did not answer"},
+		{"out of time", fmt.Errorf("a test's transport: %w", context.DeadlineExceeded), source.ClassTimeout,
+			"capsa: the source did not answer in time"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := dropboxtest.New()
+			defer f.Close()
+			f.SetList("/notes", dropboxtest.Page{Cursor: "cur-1"})
+			tr := &failingTransport{base: dropboxtest.Client(f).Transport}
+			s := newSource(t, f, source.Options{Client: &http.Client{Transport: tr}})
+			if _, _, err := s.Changes(t.Context(), "", 50); err != nil {
+				t.Fatalf("the token's exchange: %v", err)
+			}
+			tr.cause = tc.cause
+			_, _, err := s.Changes(t.Context(), "", 50)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, source.ErrRefused, "a page that did not come is the pass's refusal: the backoff")
+			assert.NotErrorIs(t, err, source.ErrCredential)
+			assert.ErrorIs(t, err, tc.cause, "the cause travels: errors.Is reads it")
+			assert.Equal(t, tc.class, source.ClassOf(err))
+			assert.Equal(t, tc.text, err.Error(), "the text names the class")
+			assert.NotContains(t, err.Error(), "203.0.113.9", "the cause's text — an address in it — is not the error's")
+		})
+	}
+	// A status is classed by its code.
+	f := dropboxtest.New()
+	defer f.Close()
+	f.SetList("/notes", dropboxtest.Page{Cursor: "cur-1"})
+	s := newSource(t, f, source.Options{})
+	for status, class := range map[int]source.Class{http.StatusForbidden: source.ClassRefused,
+		http.StatusTooManyRequests: source.ClassRefused, http.StatusServiceUnavailable: source.ClassOther} {
+		f.Refuse(0, status)
+		_, _, err := s.Changes(t.Context(), "", 50)
+		assert.Equal(t, class, source.ClassOf(err), "the status %d", status)
+	}
 }
 
 // A path outside the folder is refused before anything is read of it: the folder's prefix is asked first. The

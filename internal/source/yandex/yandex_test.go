@@ -1,9 +1,12 @@
 package yandex_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -451,6 +454,91 @@ func TestTheRefusalsAreToldApart(t *testing.T) {
 	_, _, err = src.Changes(t.Context(), "", 10)
 	assert.ErrorIs(t, err, source.ErrRefused)
 	f.RefuseToken(0)
+}
+
+// failingTransport is the fake's client under a cause: a request of the door it fails — the API's host for a
+// page, any other for a download — fails with the cause before the network, as it does where the host is not
+// reached; the rest go on to the fake.
+type failingTransport struct {
+	base  http.RoundTripper
+	cause error
+	api   bool
+}
+
+func (f *failingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if (r.URL.Host == "cloud-api.yandex.net") == f.api {
+		return nil, f.cause
+	}
+	return f.base.RoundTrip(r)
+}
+
+// TestAFailedExchangeKeepsItsCauseAndNamesItsClass: a page's request and a download's fail at the transport.
+// Each is the pass's refusal, keeps the cause for errors.Is and says the class — never the cause's text, where
+// a client's error carries the address whole and, in its query, a file's path.
+func TestAFailedExchangeKeepsItsCauseAndNamesItsClass(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		class source.Class
+		text  string
+	}{
+		{"not reached", errors.New("a test's transport: dial tcp 203.0.113.9:443: connect: connection refused"),
+			source.ClassUnreachable, "capsa: the source did not answer"},
+		{"out of time", fmt.Errorf("a test's transport: %w", context.DeadlineExceeded), source.ClassTimeout,
+			"capsa: the source did not answer in time"},
+	} {
+		t.Run("a page "+tc.name, func(t *testing.T) {
+			f := yandextest.New()
+			defer f.Close()
+			f.SetRoot("disk:/notes", listing()...)
+			tr := &failingTransport{base: yandextest.Client(f).Transport, cause: tc.cause, api: true}
+			src, err := yandex.Build(source.Options{Root: "/notes", MaxBytes: 1 << 20, Client: &http.Client{Transport: tr}},
+				json.RawMessage(fixed))
+			require.NoError(t, err)
+			_, _, err = src.Changes(t.Context(), "", 10)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, source.ErrRefused, "a page that did not come is the pass's refusal: the backoff")
+			assert.NotErrorIs(t, err, source.ErrCredential)
+			assert.ErrorIs(t, err, tc.cause, "the cause travels: errors.Is reads it")
+			assert.Equal(t, tc.class, source.ClassOf(err))
+			assert.Equal(t, tc.text, err.Error(), "the text names the class")
+			assert.NotContains(t, err.Error(), "203.0.113.9", "the cause's text — an address in it — is not the error's")
+		})
+		t.Run("a download "+tc.name, func(t *testing.T) {
+			f := yandextest.New()
+			defer f.Close()
+			f.SetToken("at-1")
+			f.SetRoot("disk:/notes", listing()...)
+			f.SetFiles(map[string][]byte{"disk:/notes/a.txt": []byte("hello-disks")})
+			f.RedirectDownloads()
+			tr := &failingTransport{base: yandextest.Client(f).Transport, cause: tc.cause}
+			src, err := yandex.Build(source.Options{Root: "/notes", MaxBytes: 1 << 20, Client: &http.Client{Transport: tr}},
+				json.RawMessage(fixed))
+			require.NoError(t, err)
+			rc, _, err := src.Fetch(t.Context(), source.Ref{ExternalID: "disk:/notes/a.txt"})
+			require.Error(t, err)
+			assert.Nil(t, rc, "nothing flows")
+			assert.ErrorIs(t, err, source.ErrRefused)
+			assert.NotErrorIs(t, err, source.ErrCredential, "a storage host that did not answer is not the credential's refusal")
+			assert.ErrorIs(t, err, tc.cause, "the cause travels: errors.Is reads it")
+			assert.Equal(t, tc.class, source.ClassOf(err))
+			assert.Equal(t, tc.text, err.Error(), "the text names the class")
+			assert.NotContains(t, err.Error(), "203.0.113.9", "the cause's text — an address in it — is not the error's")
+		})
+	}
+	// A status is classed by its code: the credential's, a refusal, a server's error.
+	f := yandextest.New()
+	defer f.Close()
+	f.SetRoot("disk:/notes", listing()...)
+	src := build(t, f, fixed, "/notes")
+	for status, class := range map[int]source.Class{http.StatusForbidden: source.ClassRefused,
+		http.StatusTooManyRequests: source.ClassRefused, http.StatusServiceUnavailable: source.ClassOther,
+		http.StatusUnauthorized: source.ClassUnauthorized} {
+		f.RefuseAPI(status)
+		_, _, err := src.Changes(t.Context(), "", 10)
+		assert.Equal(t, class, source.ClassOf(err), "the status %d", status)
+	}
+	f.RefuseAPI(0)
 }
 
 // The download link is followed once, to the storage host the reference names and without the token; a link
