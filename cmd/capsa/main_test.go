@@ -1,18 +1,25 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/ext/tasks"
 	"github.com/svetlovtech/capsa/internal/plugin"
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // Without this TestMain nothing stops the binary's server when its tests end: a container is left running after every run.
@@ -45,6 +52,9 @@ const (
 	cmdMCP      = "mcp"
 	cmdUser     = "user"
 )
+
+// testCall is one call to a provider, as a client reports it.
+var testCall = usage.Call{Role: usage.RoleEmbeddings, Kind: usage.KindQuery, Model: "test-model", Host: "provider.invalid"}
 
 // A wrong invocation is exit 2, a failing command 1, help and version 0.
 func TestRunExitCodes(t *testing.T) {
@@ -90,6 +100,90 @@ func TestRunExitCodes(t *testing.T) {
 				assert.Contains(t, out.stderr, "run `capsa --help` for usage", "a usage error points at the help")
 				assert.Empty(t, out.stdout, "nothing is printed as a result")
 			}
+		})
+	}
+}
+
+// recordingSink keeps the batches the meter sent it: the flushes of a run.
+type recordingSink struct {
+	mu      sync.Mutex
+	batches [][]usage.Delta
+}
+
+func (s *recordingSink) Grow(_ context.Context, deltas []usage.Delta) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.batches = append(s.batches, deltas)
+	return nil
+}
+
+func (s *recordingSink) sent() [][]usage.Delta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.batches)
+}
+
+// recordingStore counts its closes: the rest of a store is nobody's in a test that opens none.
+type recordingStore struct {
+	store.Store
+	closes atomic.Int64
+}
+
+func (s *recordingStore) Close() error {
+	s.closes.Add(1)
+	return nil
+}
+
+// A command's end closes the root's cli on every way out of run, a failing command's too: what the meter holds is
+// sent, and the store is closed. Cobra runs a PersistentPostRun after a run that succeeded alone, so the close is
+// run's own — a failing command's provider calls reach the usage.
+func TestRunClosesTheCLIOnEveryWayOut(t *testing.T) {
+	tests := []struct {
+		name     string
+		err      error // what the command's run answers
+		wantCode int
+		wantErr  string
+	}{
+		{name: "a command that fails", err: errors.New("the command failed"), wantCode: exitFail, wantErr: "error: the command failed"},
+		{name: "a command that succeeds", wantCode: exitOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearSettings(t)
+			t.Setenv(envDatabaseURL, "postgres://u:p@db:5432/capsa") // the configuration is read; no database is opened
+			sink := &recordingSink{}
+			st := &recordingStore{}
+			var meter *usage.Meter
+			// The command of the test takes a store and reports one call to the meter, as a command that used a
+			// provider does, then answers what the case says.
+			newRoot = func() (*cobra.Command, *cli) {
+				root, c := newRootCmd()
+				root.AddCommand(&cobra.Command{
+					Use: "probing",
+					RunE: func(*cobra.Command, []string) error {
+						c.st, meter = st, c.cfg.Meter
+						meter.Bind(sink)
+						meter.Report(testCall)
+						return tt.err
+					},
+				})
+				return root, c
+			}
+			t.Cleanup(func() { newRoot = newRootCmd })
+
+			code, out := runArgs(t, "probing")
+			assert.Equal(t, tt.wantCode, code)
+			assert.Contains(t, out.stderr, tt.wantErr)
+			assert.Equal(t, int64(1), st.closes.Load(), "the store is closed at the command's end")
+			sent := sink.sent()
+			require.Len(t, sent, 1, "the meter's last flush is sent at the command's end")
+			require.Len(t, sent[0], 1)
+			assert.Equal(t, int64(1), sent[0][0].Calls, "the call the command reported")
+
+			meter.Report(testCall)
+			rows, calls := meter.Held()
+			assert.Zero(t, rows, "the meter is closed: a call reported after the command's end is nobody's")
+			assert.Zero(t, calls)
 		})
 	}
 }

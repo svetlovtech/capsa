@@ -555,7 +555,7 @@ const editProperties = `
     "append": {"type": "boolean", "description": "A new section with this heading at the end of the body; the heading must not exist"},
     "delete": {"type": "boolean", "description": "Remove the section with everything under it"},
     "rename": {"type": "string", "description": "A new heading text; the section's text stays"},
-    "find": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "A literal text to replace in the section: bytes, case-sensitive, across lines; never the heading or the frontmatter. Takes replace_with alone"},
+    "find": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "A literal text to replace in the section named by section: bytes, case-sensitive, across lines; never the heading or frontmatter. Takes replace_with and a section"},
     "replace_with": {"type": "string", "maxLength": 4194304, "description": "What find becomes; \"\" removes it. find must stand once in the section, else name all"},
     "all": {"type": "boolean", "description": "Every occurrence of find; without it find must stand exactly once"},
     "set": {"type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": {"type": "string", "maxLength": 4194304}, "description": "Set one frontmatter key, a plain name — one key of at most 256 characters: {key: value}; the value is one line as you write it, and capsa quotes nothing. An existing key's line is replaced, a new one added last. Alone: no section operation"},
