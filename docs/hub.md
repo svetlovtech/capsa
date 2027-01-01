@@ -77,7 +77,10 @@ Every call of a tool carries `server`: the name of one server of the file.
 
 What passes is the bridge's ([docs/mcp.md](mcp.md) §7): the request is posted to its server's `/mcp` as the
 revision in force says, and the answer is written to stdout as it came — `structuredContent`, `isError` and the
-byte budget are the server's. Requests are carried as they come, not one behind another; stdout has one
+byte budget are the server's. A line of stdin is read under a bound, `MaxRequestBytes` — 4 MiB, the number a
+request body is bounded by at the server's door: a line over it is dropped up to its newline, counted with the
+lines that are not messages, and the next line is carried. Requests are carried as they come, not one behind
+another; stdout has one
 writer; `notifications/cancelled` closes that call's stream and its answer is not written — a call asked of several
 servers alike: its workers leave their places at once, and an answer of a server that comes after is written never;
 `CAPSA_SESSION`,
