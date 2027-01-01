@@ -166,9 +166,8 @@ type LinkInput struct {
 
 // WriteOptions is what a concept write is made conditional on, and what it
 // records with itself. The zero value is an unconditional write that records
-// nothing here (the import's way): every condition is judged inside the one
-// request of the write, so two writers that read the same version cannot
-// both pass.
+// nothing here: every condition is judged inside the one request of the
+// write, so two writers that read the same version cannot both pass.
 // ConceptWrite is one concept of a list stored in one transaction (UpsertConceptsIn): the concept and the
 // options of its own write, as it would carry alone.
 type ConceptWrite struct {
