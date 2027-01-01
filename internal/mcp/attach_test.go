@@ -286,13 +286,19 @@ func TestAttachRefusalsAreCarried(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
 	src := fileServer(t, "harbour.txt", attachBytes)
-	url := src.URL + "/harbour.txt"
 
 	t.Run("loopback", func(t *testing.T) {
 		srv, _ := f.attachServer(t, "")
 		e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenWriter]}
-		text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","url":"`+url+`"}`)
-		assert.Contains(t, text, "Error: "+toolAttach+": the file by its URL: "+hostOf(src)+" is 127.0.0.1, which is loopback and refused; "+fetch.EnvAllow)
+		// `localhost` stands for the fixture's loopback address, so the refusal's text is asked to name the host
+		// and the rule alone: the address the server's resolver answered never reaches the answer — it is read
+		// in the transcript, where the text that named the host reads too.
+		_, port, err := net.SplitHostPort(src.URL[len("http://"):])
+		require.NoError(t, err)
+		text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","url":"http://localhost:`+port+`/harbour.txt"}`)
+		assert.Contains(t, text, "Error: "+toolAttach+": the file by its URL: localhost resolves to an address that is loopback and is refused; "+fetch.EnvAllow)
+		assert.NotContains(t, text, "127.0.0.1", "the resolved address is not in the answer")
+		assert.NotContains(t, text, "::1", "the resolved address is not in the answer")
 	})
 	t.Run("no reader", func(t *testing.T) {
 		odd := fileServer(t, "odd.rar", []byte("Rar!\x1a\x07\x00 rest"))
