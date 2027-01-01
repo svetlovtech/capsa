@@ -35,6 +35,7 @@
 
 ### Fixed
 
+- **mcp** — a line of stdin the bridge and the hub read is bounded — 4 MiB, the number a request body is bounded by at the server's door: a line over it is dropped up to its newline and counted with the lines that are not messages, and the next line is carried. Before, `ReadBytes` collected a line of any length whole: a byte stream with no newline was buffered whole before anything refused it.
 - **store** — two processes that open one database at once build a search index once. The open's read of the catalogue and its build — the vector index's, a word index's at a named pair of BM25's parameters, the normalised words' at the turn of the setting — run under one advisory lock, the transaction's: the second process waits for the first's build and reads the index built, and an open cut off while it waits leaves no lock behind. Before, each read «not built» on its own and the second's build met the first's row in the catalogue: the second start failed with `SQLSTATE 23505 at pg_class_relname_nsp_index`, and for the normalised words' index the failure was kept for the process's life, its word search answering it until a restart.
 - **store** — the query statistics count the hybrid search and a reranked one as vector calls: `vector_calls` counted the rows whose mode was `vector` exactly, and the default search is logged `hybrid` while a reranked one is `vector+rerank`, so the console's «Vector calls» stayed at zero where every search asked the vectors. The counters a fold wrote before keep their sum — nothing is counted again.
 

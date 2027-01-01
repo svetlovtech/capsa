@@ -70,8 +70,9 @@ const (
 	cacheTTL = 60 * 1000
 	// cacheScopePrivate: the result depends on the token that asked.
 	cacheScopePrivate = "private"
-	// maxRequestBytes bounds a request body, as the admin API does.
-	maxRequestBytes = 4 << 20
+	// maxRequestBytes bounds a request body, as the admin API does: the hub declares the number,
+	// which the bridge's line of stdin reads under too.
+	maxRequestBytes = hub.MaxRequestBytes
 )
 
 // maxInstructionsChars bounds the agreement: it enters every client's context.
