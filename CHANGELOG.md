@@ -35,6 +35,7 @@
 
 ### Fixed
 
+- **testdb** — the tests' lock file of a server adopted by `DATABASE_URL` is named by a digest of the address, never the address: the address may carry a password, and the name stood in `~/.cache/capsa`, where a listing (`ls`, a backup, a dotfile sync) reads it. Lock files of runs before keep the old names; they are safe to remove.
 - **service** — a token's webhook refuses the addresses `memory_attach` refuses. The rule of a webhook's address was written apart from the fetch's and left out the ranges that are neither private nor public — the shared address space of an overlay network (`100.64.0.0/10`, where a tailnet's addresses are) and IPv6's ways of carrying an address of IPv4 among them (`[64:ff9b::c0a8:0101]` names `192.168.1.1`) — so any console account could name one at a token's mint, and the worker posted the change feed's rows into the server's own network. Both read one rule now, at the mint, at the set and at the dial; what was refused before is refused still, and no setting lifts it for a webhook.
 - **service, mcp** — `memory_changes` with a `path` that names no concept — `/`, `.md`, a space, `//`, every one inside the schema — is refused as an invalid path instead of answering the bundle's whole feed: narrowed to a path, the feed reads one concept's rows or an empty page where the bundle does not hold it, and a path that is no concept's is neither. The same from `since_time`.
 
