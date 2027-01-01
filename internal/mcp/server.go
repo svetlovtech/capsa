@@ -70,8 +70,9 @@ const (
 	cacheTTL = 60 * 1000
 	// cacheScopePrivate: the result depends on the token that asked.
 	cacheScopePrivate = "private"
-	// maxRequestBytes bounds a request body, as the admin API does.
-	maxRequestBytes = 4 << 20
+	// maxRequestBytes bounds a request body, as the admin API does: the hub declares the number,
+	// which the bridge's line of stdin reads under too.
+	maxRequestBytes = hub.MaxRequestBytes
 )
 
 // maxInstructionsChars bounds the agreement: it enters every client's context.
@@ -307,7 +308,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 	if len(skipped) > 0 {
 		sdk.AddReceivingMiddleware(refuseUnlisted(skipped))
 	}
-	sdk.AddReceivingMiddleware(refuseOverBound(bounds))
+	sdk.AddReceivingMiddleware(s.refuseOverBound(bounds))
 	// The journal's recorder is added last, so it stands outside every gate: the SDK wraps the chain at each
 	// add, and a middleware added last is the outermost. A call a gate refuses is a row.
 	sdk.AddReceivingMiddleware(s.journal(order, skipped, bounds))
@@ -561,8 +562,9 @@ func refuseUnlisted(skipped map[string]string) gomcp.Middleware {
 	}
 }
 
-// argumentBounds is, per tool, the maxLength of each string property of its input schema — and, under
-// the property's name and valuesSuffix, of each value of a property that is an object of strings (where).
+// argumentBounds is, per tool, the maxLength of each string property of its input schema — of each
+// element of a property that is an array of strings — and, under the property's name and valuesSuffix,
+// of each value of a property that is an object of strings (where).
 // bundle names the tools whose schema defines a string `bundle`: their calls alone name a bundle in the
 // journal. The maps are made once, before the first tool is read.
 type argumentBounds struct {
@@ -574,11 +576,16 @@ func newArgumentBounds() argumentBounds {
 	return argumentBounds{of: map[string]map[string]int{}, bundle: map[string]bool{}}
 }
 
-// valuesSuffix closes the name under which the values of an object of strings are bounded.
-const valuesSuffix = ".*"
+// valuesSuffix closes the name under which the values of an object of strings are bounded, and
+// elementSuffix the name under which the elements of an array of strings are.
+const (
+	valuesSuffix  = ".*"
+	elementSuffix = "[]"
+)
 
-// read notes the maxLength of each string property of a tool's input schema, and the one each value of
-// an object of strings carries (additionalProperties): the SDK's refusal would quote such a value whole.
+// read notes the maxLength of each string property of a tool's input schema, of each element of a
+// property that is an array of strings (items), and the one each value of an object of strings carries
+// (additionalProperties): the SDK's refusal would quote such a value whole.
 func (b argumentBounds) read(t *gomcp.Tool) {
 	raw, err := json.Marshal(t.InputSchema)
 	if err != nil {
@@ -589,6 +596,9 @@ func (b argumentBounds) read(t *gomcp.Tool) {
 			Type                 string          `json:"type"`
 			MaxLength            *int            `json:"maxLength"`
 			AdditionalProperties json.RawMessage `json:"additionalProperties"`
+			Items                *struct {
+				MaxLength *int `json:"maxLength"`
+			} `json:"items"`
 		} `json:"properties"`
 	}
 	if json.Unmarshal(raw, &schema) != nil { //nolint:errchkjson // a schema that does not parse is the SDK's to refuse
@@ -603,7 +613,7 @@ func (b argumentBounds) read(t *gomcp.Tool) {
 			MaxLength *int `json:"maxLength"`
 		}
 		ofStrings := len(prop.AdditionalProperties) > 0 && json.Unmarshal(prop.AdditionalProperties, &values) == nil && values.MaxLength != nil //nolint:errchkjson // a boolean is not a schema of strings
-		if prop.MaxLength == nil && !ofStrings {
+		if prop.MaxLength == nil && prop.Items == nil && !ofStrings {
 			continue
 		}
 		if b.of[t.Name] == nil {
@@ -611,6 +621,9 @@ func (b argumentBounds) read(t *gomcp.Tool) {
 		}
 		if prop.MaxLength != nil {
 			b.of[t.Name][name] = *prop.MaxLength
+		}
+		if prop.Items != nil && prop.Items.MaxLength != nil {
+			b.of[t.Name][name+elementSuffix] = *prop.Items.MaxLength
 		}
 		if ofStrings {
 			b.of[t.Name][name+valuesSuffix] = *values.MaxLength
@@ -620,8 +633,12 @@ func (b argumentBounds) read(t *gomcp.Tool) {
 
 // refuseOverBound answers a call whose string argument is over its schema's
 // maxLength before the SDK reads the arguments. The SDK would refuse it too,
-// quoting the value whole, which is as long as the request.
-func refuseOverBound(bounds argumentBounds) gomcp.Middleware {
+// quoting the value whole, which is as long as the request. What no bound
+// refuses first — an argument the schema bounds nowhere, a wrong type, a
+// property the schema does not know — the SDK and the tool answer in their own
+// words, quoting the client's text: that answer is fitted to the byte budget
+// on its way back.
+func (s *Server) refuseOverBound(bounds argumentBounds) gomcp.Middleware {
 	return func(next gomcp.MethodHandler) gomcp.MethodHandler {
 		return func(ctx context.Context, method string, req gomcp.Request) (gomcp.Result, error) {
 			call, ok := req.(*gomcp.CallToolRequest)
@@ -630,9 +647,33 @@ func refuseOverBound(bounds argumentBounds) gomcp.Middleware {
 					return res, nil
 				}
 			}
-			return next(ctx, method, req)
+			res, err := next(ctx, method, req)
+			if result, is := res.(*gomcp.CallToolResult); err == nil && is {
+				s.fitError(result)
+			}
+			return res, err
 		}
 	}
+}
+
+// fitError cuts the text of an error answer to the byte budget when it is over it: the house's cut, a
+// prefix never through a character, ending with the marker that says how many bytes were left out. The
+// head stays — the tool and the cause, or the SDK's own words. A refusal is a few hundred bytes unless
+// it quotes what a client sent, and a request may carry four mebibytes of that. An answer that is not
+// in error, that is not one text, or that fits already stands as it is.
+func (s *Server) fitError(res *gomcp.CallToolResult) {
+	if !res.IsError || len(res.Content) != 1 {
+		return
+	}
+	text, ok := res.Content[0].(*gomcp.TextContent)
+	if !ok || s.fits(text.Text) {
+		return
+	}
+	// The marker stands after the part, so its room is left out of the cut's: the widest marker is the
+	// one that counts the whole text as left out.
+	room := s.opts.MaxResultBytes - jsonBytes(cutMarker(len(text.Text)))
+	c := s.cut(text.Text, 0, 0, room)
+	text.Text = c.part + cutMarker(len(text.Text)-len(c.part))
 }
 
 // over is the answer to the first of a call's string arguments that is over
@@ -650,6 +691,24 @@ func (b argumentBounds) over(tool string, args json.RawMessage) *gomcp.CallToolR
 	}
 	for _, name := range slices.Sorted(maps.Keys(props)) {
 		if strings.HasSuffix(name, valuesSuffix) {
+			continue
+		}
+		// An element of an array of strings is checked by its place, which is a number and never the
+		// client's text: the first one over the bound is the answer.
+		if prop, is := strings.CutSuffix(name, elementSuffix); is {
+			raw, given := object[prop]
+			if !given {
+				continue
+			}
+			var list []string
+			if json.Unmarshal(raw, &list) != nil { //nolint:errchkjson // not an array of strings: the SDK refuses it
+				continue
+			}
+			for i, value := range list {
+				if n := utf8.RuneCountInString(value); n > props[name] {
+					return fail(tool, overBoundError(fmt.Sprintf("%s[%d]", prop, i), n, props[name]))
+				}
+			}
 			continue
 		}
 		raw, is := object[name]
