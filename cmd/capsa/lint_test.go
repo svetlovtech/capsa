@@ -390,14 +390,12 @@ func TestLintFixDirectory(t *testing.T) {
 
 // A fix is written whole or not at all: the bytes go to a temporary file beside the original and a
 // rename moves them over, so a write that fails midway leaves the person's file byte for byte as
-// it was, and no temporary file is left beside it.
+// it was, and no temporary file is left beside it — whichever file the failed write was.
 func TestAFailedFixWriteLeavesTheFileWhole(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
-	before := map[string]string{}
-	for _, p := range []string{"index.md", "concepts/a.md", "concepts/b.md"} {
-		before[p] = readFixture(t, root, p)
-	}
+	before := treeOf(t, root)
+	require.Len(t, before, 3)
 
 	orig := writeFixed
 	writeFixed = func(f *os.File, content []byte) (int, error) {
@@ -409,11 +407,7 @@ func TestAFailedFixWriteLeavesTheFileWhole(t *testing.T) {
 	_, err := cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
 	require.Error(t, err, "the failed write is answered")
 	assert.Contains(t, err.Error(), "lint: write")
-	for p, want := range before {
-		assert.Equal(t, want, readFixture(t, root, p), "%s is byte for byte what it was", p)
-	}
-	_, err = os.Stat(filepath.Join(root, "concepts", "a.md") + ".capsa-tmp")
-	assert.True(t, errors.Is(err, fs.ErrNotExist), "no temporary file is left beside the file")
+	assert.Equal(t, before, treeOf(t, root), "the bundle holds what it held: every file byte for byte, no temporary file")
 }
 
 // A fix that succeeds lands whole and with the file's mode: the fixed bytes are renamed over the
