@@ -307,7 +307,8 @@ func (t *tools) notesBound(task *service.ClaimedTask) int {
 
 // noted is the journal's head for a claim's answer: the notes newest first, as many whole as fit in
 // bound encoded bytes; the one that does not is cut to the longest prefix of its text that fits — never
-// splitting a character — and nothing older follows it. nil when there are none.
+// splitting a character — and nothing older follows it; a note whose record alone stands over the
+// bound is answered without, the notes before it standing. nil when there are none.
 func noted(notes []store.TaskNote, bound int) []taskNoteView {
 	if len(notes) == 0 {
 		return nil
@@ -319,6 +320,19 @@ func noted(notes []store.TaskNote, bound int) []taskNoteView {
 		if sdk.JSONBytes(next) <= bound {
 			out = next
 			continue
+		}
+		// The record's own keys come before any of its text: a bound that does not hold the record
+		// with no text holds no note at all, and the ones selected already are the head — a record
+		// past the bound would push the answer over the budget the bound reserves.
+		empty := v
+		empty.Truncated = true
+		empty.Text = ""
+		next[len(next)-1] = empty
+		if sdk.JSONBytes(next) > bound {
+			if len(out) == 0 {
+				return nil
+			}
+			return out
 		}
 		// The longest prefix that fits (the encoded length only grows with it), found by bisection;
 		// truncated is part of what the answer carries, so it is measured too.

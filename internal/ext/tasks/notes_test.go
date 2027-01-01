@@ -59,4 +59,17 @@ func TestAClaimsNotesFitTheDoorsBudget(t *testing.T) {
 	assert.Less(t, size, tl.door.MaxResultBytes(), "the answer encodes %d bytes, over the door's budget", size)
 	assert.NotEmpty(t, out.Notes, "the journal's head is answered, cut as it must")
 	assert.LessOrEqual(t, sdk.JSONBytes(out.Notes), claimNotesBytes, "the notes stay within their own allowance")
+
+	// A bound that does not hold one record's own keys — the id, the stamps and the truncated
+	// marker, whatever its text — holds no note at all: the head is answered without the journal,
+	// never with a record that alone pushes the answer over the budget.
+	task = &service.ClaimedTask{ConceptView: &service.ConceptView{Bundle: "ops", Path: "tasks/one",
+		Title: strings.Repeat("t", 664), Status: "in_progress", Version: 3, Content: strings.Repeat("work", 2000)},
+		Holder: "holder", Session: "s-1", ClaimedAt: at, LeaseExpiresAt: at.Add(time.Hour),
+		Notes: []store.TaskNote{{ID: 1, At: at, Actor: "worker", Text: "x"}}}
+	out = tl.claimed(task, nil)
+	require.NotNil(t, out)
+	size = sdk.JSONBytes(taskClaimOutput{Task: out})
+	assert.Less(t, size, tl.door.MaxResultBytes(), "the answer encodes %d bytes, over the door's budget", size)
+	assert.Empty(t, out.Notes, "a record its own keys alone push over the bound is not answered")
 }
