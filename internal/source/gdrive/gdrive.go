@@ -363,6 +363,9 @@ type statusError struct{ Code int }
 
 func (e *statusError) Error() string { return "the provider answered " + strconv.Itoa(e.Code) }
 
+// Status is the code the provider answered, for source.ClassOf.
+func (e *statusError) Status() int { return e.Code }
+
 func (e *statusError) Unwrap() error {
 	if e.Code == http.StatusUnauthorized {
 		return source.ErrCredential
@@ -416,7 +419,7 @@ func (s *src) send(ctx context.Context, p string, v url.Values) (*http.Response,
 	req.Header.Set("Authorization", "Bearer "+at)
 	res, err := s.client.Do(req)
 	if err != nil {
-		return nil, source.ErrRefused
+		return nil, &source.TransportError{Err: err}
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))

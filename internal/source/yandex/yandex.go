@@ -455,6 +455,9 @@ type statusError struct{ Code int }
 
 func (e *statusError) Error() string { return "the provider answered " + strconv.Itoa(e.Code) }
 
+// Status is the code the provider answered, for source.ClassOf.
+func (e *statusError) Status() int { return e.Code }
+
 func (e *statusError) Unwrap() error {
 	switch e.Code {
 	case http.StatusUnauthorized:
@@ -481,7 +484,8 @@ func (s *src) json(ctx context.Context, u string, q url.Values, out any) error {
 
 // download follows the download link once: by a copy of the client whose redirect is one hop — to the
 // storage host the reference names, which needs no token, and no further. The link itself is never kept
-// past this call and never written: an error says a status or the refusal alone, never the address.
+// past this call and never written: an error's text says a status or the class alone, never the address; an
+// exchange that did not complete keeps the client's error under its own.
 func (s *src) download(ctx context.Context, href string) (*http.Response, error) {
 	c := *s.client
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -504,7 +508,7 @@ func (s *src) download(ctx context.Context, href string) (*http.Response, error)
 			case errors.Is(err, source.ErrCredential):
 				return nil, source.ErrCredential
 			}
-			return nil, source.ErrRefused
+			return nil, &source.TransportError{Err: err}
 		}
 		// A 401 drops the token and the link is asked for again, once; the second refusal is the credential's.
 		if res.StatusCode != http.StatusUnauthorized {
@@ -563,7 +567,7 @@ func (s *src) send(ctx context.Context, u string) (*http.Response, error) {
 	}
 	res, err := s.client.Do(req)
 	if err != nil {
-		return nil, source.ErrRefused
+		return nil, &source.TransportError{Err: err}
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, errBound))

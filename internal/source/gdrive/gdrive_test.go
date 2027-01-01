@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -301,11 +302,69 @@ func TestFetchTakesTheConnectionsTypes(t *testing.T) {
 	assert.ErrorIs(t, err, source.ErrUnknownFile)
 }
 
-func TestARequestToAProviderThatIsDownIsARefusal(t *testing.T) {
+// TestAFailedExchangeKeepsItsCauseAndNamesItsClass pins the three ways a page does not come, over the fake's
+// server: the connection stopped mid-request, a route that holds the request until the client gives up, and
+// a 403. Each is the pass's refusal — source.ErrRefused, the backoff — and each keeps its own cause for
+// errors.Is; the text names what happened and carries no address: the client's error, where it is kept, has
+// the address whole.
+func TestAFailedExchangeKeepsItsCauseAndNamesItsClass(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		set   func(f *gdrivetest.Fake)
+		cause error
+		class source.Class
+		text  string
+	}{
+		{"stopped mid-request", func(f *gdrivetest.Fake) { f.Manner(gdrivetest.Drops) }, io.EOF,
+			source.ClassUnreachable, "capsa: the source did not answer"},
+		{"timing out", func(f *gdrivetest.Fake) { f.Manner(gdrivetest.Stalls) }, context.DeadlineExceeded,
+			source.ClassTimeout, "capsa: the source did not answer in time"},
+		{"answering 403", func(f *gdrivetest.Fake) { f.Refuse(0, http.StatusForbidden) }, source.ErrRefused,
+			source.ClassRefused, "the provider answered 403"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := gdrivetest.New("start-1")
+			defer f.Close()
+			f.SetList(map[string]gdrivetest.ListPage{"": {}})
+			s := newSource(t, f, source.Options{})
+			tc.set(f)
+			_, _, err := s.Changes(t.Context(), "", 10)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, source.ErrRefused, "a page that did not come is the pass's refusal: the backoff")
+			assert.NotErrorIs(t, err, source.ErrCredential, "and never the credential's refusal")
+			assert.ErrorIs(t, err, tc.cause, "the cause travels: errors.Is reads it")
+			assert.Equal(t, tc.class, source.ClassOf(err), "three failures, three classes")
+			assert.Equal(t, tc.text, err.Error(), "the text names what happened")
+			assert.NotContains(t, err.Error(), f.URL, "the transport's error — an address in it — is not the text")
+			assert.NotContains(t, err.Error(), "?", "no query of an address in the text")
+		})
+	}
+	// A status is classed by its code: the credential's, a refusal, a server's error.
+	f := gdrivetest.New("start-1")
+	defer f.Close()
+	f.SetList(map[string]gdrivetest.ListPage{"": {}})
+	s := newSource(t, f, source.Options{})
+	for status, class := range map[int]source.Class{http.StatusForbidden: source.ClassRefused,
+		http.StatusTooManyRequests: source.ClassRefused, http.StatusServiceUnavailable: source.ClassOther,
+		http.StatusUnauthorized: source.ClassUnauthorized} {
+		f.Refuse(0, status)
+		_, _, err := s.Changes(t.Context(), encode(cursor{K: kChg, P: "p1"}), 10)
+		assert.Equal(t, class, source.ClassOf(err), "the status %d", status)
+	}
+}
+
+// TestARequestToAProviderThatIsDownKeepsTheCause: the fake's server is gone before the request, and the
+// transport refuses the connection. The error is the pass's refusal, keeps the transport's error for errors.Is,
+// and says the class and the door asked — the token endpoint; the transport's own text, an address in it, is
+// not the error's.
+func TestARequestToAProviderThatIsDownKeepsTheCause(t *testing.T) {
 	f := gdrivetest.New("start-1")
 	s := newSource(t, f, source.Options{})
 	f.Close()
-	_, _, err := s.Changes(context.Background(), encode(cursor{K: kChg, P: "p1"}), 10)
+	_, _, err := s.Changes(t.Context(), encode(cursor{K: kChg, P: "p1"}), 10)
 	assert.ErrorIs(t, err, source.ErrRefused)
-	assert.Equal(t, source.ErrRefused, err, "the transport's error — an address in it — is not carried")
+	assert.ErrorIs(t, err, syscall.ECONNREFUSED, "the transport's error is kept for errors.Is")
+	assert.Equal(t, "capsa: the source did not answer: the token endpoint", err.Error(),
+		"the transport's error — an address in it — is not the text")
+	assert.Equal(t, source.ClassUnreachable, source.ClassOf(err))
 }
