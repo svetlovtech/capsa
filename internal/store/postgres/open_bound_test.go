@@ -16,7 +16,8 @@ import (
 // is asked for the connections; the deadline is on what must not happen, so no machine is too slow for it.
 func TestAPoolOpensAtMostItsBound(t *testing.T) {
 	p := testdb.NewPG(t)
-	for name, open := range map[string]func(string) (*sql.DB, error){"Open": Open, "OpenWithNotices": OpenWithNotices} {
+	for name, open := range map[string]func(string) (*sql.DB, error){"Open": Open,
+		"OpenWithNotices": func(dsn string) (*sql.DB, error) { return OpenWithNotices(dsn, nil) }} {
 		t.Run(name, func(t *testing.T) {
 			db, err := open(p.URL)
 			require.NoError(t, err)

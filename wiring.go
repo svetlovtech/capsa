@@ -73,7 +73,8 @@ func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, Rea
 // NewStore opens, and the template a base is made from and a base's own. named is how an error names the database
 // — the setting's name for the home, a database's name for another — and never the address.
 func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Store, postgres.Facts, ReadLedger, error) {
-	db, err := postgres.OpenWithNotices(dsn)
+	// The pool's reader of the server's notices logs to the configured logger, as the process does.
+	db, err := postgres.OpenWithNotices(dsn, c.NewLogger())
 	if err != nil {
 		return nil, postgres.Facts{}, nil, fmt.Errorf("%s %w", named, err)
 	}

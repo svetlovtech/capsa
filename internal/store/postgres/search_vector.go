@@ -155,19 +155,24 @@ func (s *Store) createVectorIndex(ctx context.Context, tx *sql.Tx) error {
 // the count of the tuples follows it.
 const noFitPrefix = "hnsw graph no longer fits into maintenance_work_mem after "
 
-// logBuildNotice is the pool's reader of the server's notices: the one of a build whose graph no longer fits is one
-// line — the count of its tuples, the engine's own message and hint, and the setting to raise. Every other notice is
-// dropped here: a server's text reaches a log line in this one notice alone, and it carries no content of the
-// database.
-func logBuildNotice(_ *pgconn.PgConn, notice *pgconn.Notice) {
-	if !strings.HasPrefix(notice.Message, noFitPrefix) {
-		return
+// logBuildNotice is the pool's reader of the server's notices, over logger — none given, slog's default: the one
+// of a build whose graph no longer fits is one line — the count of its tuples, the engine's own message and hint,
+// and the setting to raise. Every other notice is dropped here: a server's text reaches a log line in this one
+// notice alone, and it carries no content of the database.
+func logBuildNotice(logger *slog.Logger) pgconn.NoticeHandler {
+	if logger == nil {
+		logger = slog.Default()
 	}
-	attrs := []any{"setting", settingIndexBuildMem, "notice", notice.Message, "hint", notice.Hint}
-	if count, ok := strings.CutSuffix(strings.TrimPrefix(notice.Message, noFitPrefix), " tuples"); ok {
-		attrs = append(attrs, "tuples", count)
+	return func(_ *pgconn.PgConn, notice *pgconn.Notice) {
+		if !strings.HasPrefix(notice.Message, noFitPrefix) {
+			return
+		}
+		attrs := []any{"setting", settingIndexBuildMem, "notice", notice.Message, "hint", notice.Hint}
+		if count, ok := strings.CutSuffix(strings.TrimPrefix(notice.Message, noFitPrefix), " tuples"); ok {
+			attrs = append(attrs, "tuples", count)
+		}
+		logger.Warn("the index of the vector search: its graph no longer fits the memory of the build; raise the setting", attrs...)
 	}
-	slog.Warn("the index of the vector search: its graph no longer fits the memory of the build; raise the setting", attrs...)
 }
 
 // indexedAt says whether the index stands at the store's width and form.

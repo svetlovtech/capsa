@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
@@ -34,8 +33,8 @@ func (h *Handler) registerLogin(mux *http.ServeMux) {
 	// each refusal is the server's to log.
 	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, h.wrapped(httpx.NoStore(fromConsoleOrigin(h.login))), h.onRefusal)
 	// The console's own two routes are behind no scope for a session: any live one, whatever the user's role.
-	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, h.wrapped(httpx.NoStore(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.logout)))), h.onRefusal)
-	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(httpx.NoStore(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.me)))), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, h.wrapped(httpx.NoStore(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.logout), h.log()))), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(httpx.NoStore(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.me), h.log()))), h.onRefusal)
 }
 
 // Trusting names the proxies whose X-Forwarded-For names the client to the login's throttle
@@ -99,7 +98,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if err == nil && cookie.Value != "" {
 		if err := h.svc.Console().Logout(r.Context(), cookie.Value); err != nil {
 			if !errors.Is(err, service.ErrNotFound) {
-				slog.Warn("capsa: ending a session", "error", err)
+				h.log().Warn("capsa: ending a session", "error", err)
 				httpx.WriteError(w, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
 				return
 			}
@@ -137,7 +136,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		bearer.ClearSessionCookie(w, r)
 		httpx.WriteError(w, http.StatusUnauthorized, "no session, or the session ran out")
 	default:
-		slog.Warn("capsa: reading a session", "error", err)
+		h.log().Warn("capsa: reading a session", "error", err)
 		httpx.WriteError(w, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
 	}
 	if err != nil {
