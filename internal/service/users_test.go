@@ -642,6 +642,7 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 	svc, _ := newService(t, nil)
 	ctx := context.Background()
 	addUser(t, svc, fixtureAlice)
+	addUser(t, svc, "bob") // a second admin: the last one who can sign in is never disabled
 	// An unknown login, a wrong password and a disabled user answer the one error: which one is wrong is not told.
 	_, _, err := svc.console.Login(ctx, "nobody", testPassword, "10.0.0.9")
 	require.ErrorIs(t, err, ErrBadLogin)
@@ -936,6 +937,73 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 		auditUserAdd, auditUserAdd,
 	}, actions)
 	assertNoPassword(t, rows, testPassword, "another long password", bobToken)
+}
+
+// A user's disabling refuses the last admin who can sign in: the store's refusal reaches the door as
+// store.ErrLastAdmin, writes no row and leaves the sessions standing — the count is the store's, not the
+// service's. A disabled admin does not count: with one enabled and one disabled, the enabled one is refused; with
+// two enabled, the first may go and her sessions go with her.
+func TestAUsersDisablingRefusesTheLastAdminWhoCanSignIn(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		enabled []string // the admins whose door is open
+		closed  []string // the admins whose door is closed already
+		login   string   // the door the call asks to close
+		refused bool
+		able    []string // the admins who can sign in at the end, in login order
+	}{
+		{
+			name: "the only admin is not disabled", enabled: []string{fixtureAlice}, login: fixtureAlice,
+			refused: true, able: []string{fixtureAlice},
+		},
+		{
+			name: "a disabled admin does not count: the enabled one is not disabled", enabled: []string{fixtureAlice}, closed: []string{"bob"},
+			login: fixtureAlice, refused: true, able: []string{fixtureAlice},
+		},
+		{
+			name: "two enabled: the first may go", enabled: []string{fixtureAlice, "bob"}, login: fixtureAlice,
+			able: []string{"bob"},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			svc, _ := newService(t, nil)
+			ctx := context.Background()
+			for _, login := range c.enabled {
+				addUser(t, svc, login)
+			}
+			for _, login := range c.closed {
+				addUser(t, svc, login)
+				_, err := svc.console.SetUserDisabled(ctx, "cli:user", login, true)
+				require.NoError(t, err)
+			}
+			token, _, err := svc.console.Login(ctx, c.login, testPassword, "10.0.0.1")
+			require.NoError(t, err)
+			before := len(recentRows(t, svc.repo, 50))
+
+			n, refused := svc.console.SetUserDisabled(ctx, "cli:user", c.login, true)
+			_, admitted := svc.console.SessionToken(ctx, token)
+			users, err := svc.console.ListUsers(ctx)
+			require.NoError(t, err)
+			able := []string{}
+			for _, u := range users {
+				if u.Role == store.RoleAdmin && u.DisabledAt == nil {
+					able = append(able, u.Login)
+				}
+			}
+			assert.Equal(t, c.able, able, "the admins who can sign in at the end")
+
+			if !c.refused {
+				require.NoError(t, refused)
+				assert.Equal(t, 1, n, "her one session went")
+				assert.ErrorIs(t, admitted, store.ErrNotFound, "the session ended")
+				return
+			}
+			assert.ErrorIs(t, refused, store.ErrLastAdmin)
+			assert.Zero(t, n, "no session went")
+			assert.NoError(t, admitted, "a refused disabling ends no session")
+			assert.Equal(t, before, len(recentRows(t, svc.repo, 50)), "a refused write writes no row")
+		})
+	}
 }
 
 // A password changed ends every session of the user — two of theirs, and the session of another user

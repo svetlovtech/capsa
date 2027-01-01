@@ -11280,7 +11280,7 @@ paths:
     put:
       operationId: admin-put-users-login-role
       summary: >-
-        An account's role set; the last administrator is never demoted
+        An account's role set; the last administrator who can sign in is never demoted
       tags:
         - users
       security:
@@ -11307,7 +11307,7 @@ paths:
       responses:
         "200":
           description: >-
-            An account's role set; the last administrator is never demoted
+            An account's role set; the last administrator who can sign in is never demoted
           content:
             application/json:
               schema:
@@ -11388,7 +11388,7 @@ paths:
     put:
       operationId: admin-put-users-login-disabled
       summary: >-
-        An account's door closed — their sessions go in the same call — or opened again
+        An account's door closed — their sessions go in the same call — or opened again; the door of the last administrator who can sign in is never closed
       tags:
         - users
       security:
@@ -11415,7 +11415,7 @@ paths:
       responses:
         "200":
           description: >-
-            An account's door closed — their sessions go in the same call — or opened again
+            An account's door closed — their sessions go in the same call — or opened again; the door of the last administrator who can sign in is never closed
           content:
             application/json:
               schema:

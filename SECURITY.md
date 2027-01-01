@@ -399,12 +399,14 @@ it comes).
   base; one door holds a caller's groups — a token's own or a grant's — to every
   route of the admin API and of `/api/v1`: a route of a group they do not hold is
   403, `memory` is never refused, and an admin's session has every group.
-  A user is given at least one base, and the last admin is never
-  demoted: one statement guards it, so two admins demoting themselves at once
-  leave one. A user made before the role was recorded is an admin. A user whose
-  last base is deleted is closed out: the next request of a live session of
-  theirs is 401, and the login is 403 naming the cause — the password was
-  right, so the throttle counts nothing.
+  A user is given at least one base, and the last admin who can sign in — an
+  enabled one — is neither demoted nor disabled: a disabled admin does not
+  count. One statement counts the enabled admins under the lock of their rows,
+  so two admins demoting themselves at once leave one, and a demotion and a
+  disabling at once leave one. A user made before the role was recorded is an
+  admin. A user whose last base is deleted is closed out: the next request of a
+  live session of theirs is 401, and the login is 403 naming the cause — the
+  password was right, so the throttle counts nothing.
 - **A page of another site can spend neither a password nor a session.** The
   login from another origin is 403 with nothing read, hashed or written; with
   the cookie, a write on the admin API from another origin is 403 before the
