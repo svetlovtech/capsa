@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **mcp** — `memory_search` refuses `open` beside `queries`: the call answered the `groups` as if `open` were absent — a group carries hits and no documents — so an argument a client sent was silently ignored. The refusal comes before any search is made and names the way on: one query with `open`, or the groups' paths through `memory_get`. `open: 0` stays what it is beside `query` — none ([docs/mcp.md](docs/mcp.md) §6).
+
 - **mcp** — `memory_links` says `truncated: true` where the byte budget left links of the page out, and only there: a whole page that is not the last said it too — the flag was set on every page but the last — so a client could not tell a page cut by the budget from a whole one. `has_more` and `next_cursor` say a page follows, as they did.
 
 - **store** — a blob written while a file store is set (`CAPSA_FILES_DIR`, `CAPSA_S3_BUCKET`) writes its audit row, as a blob in the column does: the row `blob.put` — the hash, the size and the type, never a byte — stood in the column's branch of the write alone, so a Document's source stored under a file store, and a source an import stores, left no row in the administrator's log (`GET /api/admin/audit`). The row is now the write's wherever its bytes went: in the write's own transaction, before the concept's own row when a file lands with its concept, and none for bytes that stand already.
