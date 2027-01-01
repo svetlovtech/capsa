@@ -46,7 +46,7 @@ const searchSchema = `{
     "query": {"type": "string", "minLength": 1, "description": "Any language; longer than 8192 characters is searched as its first 8192. One query, or queries for several in one call"},
     "queries": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 5, "description": "Several queries in one call, 1 to 5: the other arguments apply to each, and groups answers one a query, in their order, within one byte budget — the last hits of the last groups go first. Never with query"},
     "facets": {"type": "boolean", "description": "Also answer facets: the candidates counted by type and by the first folder of the path, over the first 200 of the order after the filters — where the answer lives before a second call"},
-    "bundle": {"type": "string", "description": "` + descBundleOptional + `"},
+    "bundle": {"type": "string", "maxLength": 100, "description": "` + descBundleOptional + `"},
     "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
     "tags_match": {"type": "string", "enum": ["any", "all"], "description": "all: a concept carries every tag; any, the default: one is enough"},
@@ -176,19 +176,19 @@ var packProperties = map[string]json.RawMessage{
 const getSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
+    "bundle": {"type": "string", "maxLength": 100, "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
     "path": {"type": "string"},
     "near": {"type": "boolean", "description": "Also answer the concept's three nearest by their vectors"},
     "offset": {"type": "integer", "minimum": 0, "description": "` + descOffset + `"},
     "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes"},
-    "section": {"type": "string", "minLength": 1, "description": "` + descSection + `; offset and limit are the section's"},
+    "section": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "` + descSection + `; offset and limit are the section's"},
     "version": {"type": "integer", "minimum": 1, "description": "The file as this version wrote it, under the concept's fields as they stand; adds latest_version and current"},
     "inspect": {"type": "boolean", "description": "` + descInspect + `"},
     "force": {"type": "boolean", "description": "Answer the whole file although this token read this version within CAPSA_MCP_UNCHANGED_MIN: never the unchanged marker; path alone"},
     "outline": {"type": "boolean", "description": "The headings in their order and no content; with section, those under it alone. Takes neither offset nor limit"},
     "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Paths in place of path: under documents, one entry per path as path alone answers, one that cannot be read with error. Takes neither offset nor limit, nor sections"},
     "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Headings in place of section: under documents, one entry per heading as path with section answers"},
-    "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "section": {"type": "string", "minLength": 1, "description": "` + descSection + `"}, "offset": {"type": "integer", "minimum": 0, "description": "` + descOffset + `"}, "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes of this item"}}, "required": ["path"], "additionalProperties": false}, "description": "In place of path, a mixed batch, e.g. [{path: runbooks/restore, section: Rollback}, {path: runbooks/rollback, limit: 800}]: under documents, one entry per item as path with its section, offset and limit answers it, one that cannot be read with error; those the byte budget left whole out come back under next_items. Takes neither path, paths, sections nor offset and limit of its own"},
+    "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "section": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "` + descSection + `"}, "offset": {"type": "integer", "minimum": 0, "description": "` + descOffset + `"}, "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes of this item"}}, "required": ["path"], "additionalProperties": false}, "description": "In place of path, a mixed batch, e.g. [{path: runbooks/restore, section: Rollback}, {path: runbooks/rollback, limit: 800}]: under documents, one entry per item as path with its section, offset and limit answers it, one that cannot be read with error; those the byte budget left whole out come back under next_items. Takes neither path, paths, sections nor offset and limit of its own"},
     "frontmatter": {"type": "boolean", "description": "false: the body alone, the frontmatter block left out, under path, title, status and version"},
     "keys": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "stale_after", "superseded_by", "version", "tags", "neighbors", "reads", "near"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of the answer that stay, as fields names a search hit's; path, status and version always stay"},
     "prefix": {"type": "string", "minLength": 1, "description": "In place of path: the whole files under a path prefix, in path order, under documents — as many as the byte budget holds; has_more says the folder goes on and next_cursor is the next call's cursor. A task is answered as any concept. Takes neither section, near, outline, version, offset nor limit"},
@@ -204,7 +204,7 @@ const getSchema = `{
 const linksSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "path": {"type": "string"},
     "direction": {"type": "string", "enum": ["out", "in", "both"], "description": "out: links the concept makes; in: links reaching it; both, the default"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Links, 1 to 100; default 20"},
@@ -217,7 +217,7 @@ const linksSchema = `{
 const listSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "prefix": {"type": "string", "description": "A path prefix, e.g. services/"},
     "include_deprecated": {"type": "boolean"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Rows, 1 to 500; default 100"},
@@ -239,11 +239,11 @@ const listSchema = `{
 const readSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
+    "bundle": {"type": "string", "maxLength": 100, "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
     "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "The documents to read, 1 to 20; each is answered in this order, a wrong one with its error"},
     "query": {"type": "string", "minLength": 1, "maxLength": 8192, "description": "The question each document is read by"},
     "passage_bytes": {"type": "integer", "minimum": 0, "maximum": 4000, "description": "Bytes of each passage; default 800, 0 none"},
-    "section": {"type": "string", "description": "A heading, as it is written or as the last of its breadcrumb: only the chunks under it are read"},
+    "section": {"type": "string", "maxLength": 4096, "description": "A heading, as it is written or as the last of its breadcrumb: only the chunks under it are read"},
     "inspect": {"type": "boolean", "description": "` + descInspect + `"}
   },
   "required": ["bundle", "paths", "query"],
@@ -261,7 +261,7 @@ const contentProperty = `{"type": "string", "minLength": 1, "description": "The 
 const putSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "path": {"type": "string"},
     "content": ` + contentProperty + expectedVersion + `,
     "items": {"type": "array", "minItems": 1, "maxItems": 16, "items": {
@@ -288,7 +288,7 @@ const putSchema = `{
 const fileSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "path": {"type": "string", "minLength": 1},
     "offset": {"type": "integer", "minimum": 0, "description": "` + descOffset + `"},
     "limit": {"type": "integer", "minimum": 1, "description": "Max bytes of text in this answer"}
@@ -303,7 +303,7 @@ const fileSchema = `{
 const attachSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "url": {"type": "string", "minLength": 1, "description": "The file's address, http or https, on the public Internet: at most CAPSA_FILE_MAX_MB; private addresses are refused unless CAPSA_FETCH_ALLOW names them"},
     "path": {"type": "string", "minLength": 1, "description": "Without content_base64: the file's absolute path under a root of CAPSA_FILE_ROOTS. With it: required, the file's name under the bundle; the concept's path is it with .md for its extension"},
     "content_base64": {"type": "string", "minLength": 1, "description": "The file's bytes as base64: stored as an asset, its text a concept of type Asset. Takes no url"},
@@ -333,7 +333,7 @@ func deprecateSchemaOf() string {
 		panic("memory_search's input schema: " + err.Error()) // a constant of this package
 	}
 	properties := map[string]json.RawMessage{
-		"bundle":           json.RawMessage(`{"type":"string"}`),
+		"bundle":           json.RawMessage(`{"type":"string","maxLength":100}`),
 		"path":             json.RawMessage(`{"type":"string"}`),
 		"superseded_by":    json.RawMessage(`{"type":"string","description":"The replacing concept, if any: one concept's form alone"}`),
 		"expected_version": json.RawMessage(`{"type":"integer","minimum":1,"description":"` + descExpectedVersion + `. One concept's form alone: by a filter the version is read as each concept stands"}`),
@@ -359,7 +359,7 @@ func deprecateSchemaOf() string {
 const restoreSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "path": {"type": "string"}
   },
   "required": ["bundle", "path"],
@@ -372,7 +372,7 @@ const restoreSchema = `{
 const moveSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "path": {"type": "string"},
     "to": {"type": "string"},
     "expected_version": {"type": "integer", "minimum": 1, "description": "` + descExpectedVersion + `"}
@@ -387,7 +387,7 @@ const moveSchema = `{
 const mergeSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
     "keep": {"type": "string"},
     "drop": {"type": "string"},
     "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the kept path's stored version; absent: no check"},
@@ -423,7 +423,7 @@ const digestSchema = `{
     "cursor": {"type": "string", "maxLength": 8192, "description": "next_cursor when a text: a feed over several logs. Not with since or since_time"},
     "since_time": {"type": "string", "description": "Instead of since, RFC 3339 with an offset: from the first change at or after it; none: the baseline's page. Not with since"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Changes, 1 to 100; default 100"},
-    "bundle": {"type": "string", "description": "` + descBundleOptional + `"}
+    "bundle": {"type": "string", "maxLength": 100, "description": "` + descBundleOptional + `"}
   },
   "additionalProperties": false
 }`
@@ -433,7 +433,7 @@ const digestSchema = `{
 const diffSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
+    "bundle": {"type": "string", "maxLength": 100, "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
     "path": {"type": "string", "maxLength": 4096, "description": "Required: the concept's path"},
     "from": {"type": "integer", "minimum": 0, "description": "The older version; 0: the one before to — nothing, for a first version"},
     "to": {"type": "integer", "minimum": 0, "description": "The newer version; 0: the latest"},
@@ -453,7 +453,7 @@ const changesSchema = `{
     "cursor": {"type": "string", "maxLength": 8192, "description": "next_cursor when a text: a feed over several logs. Not with since or since_time"},
     "since_time": {"type": "string", "description": "Instead of since, RFC 3339 with an offset: from the first change at or after it; none: the baseline's page. Not with since"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Changes, 1 to 500; default 100"},
-    "bundle": {"type": "string", "description": "` + descBundleOptional + `"},
+    "bundle": {"type": "string", "maxLength": 100, "description": "` + descBundleOptional + `"},
     "path": {"type": "string", "minLength": 1, "description": "One concept's rows; bundle with it"}
   },
   "additionalProperties": false
@@ -463,7 +463,7 @@ const changesSchema = `{
 const mapSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"}
+    "bundle": {"type": "string", "maxLength": 100}
   },
   "required": ["bundle"],
   "additionalProperties": false
@@ -494,7 +494,7 @@ const startSchema = `{
 const healthSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "` + descBundleOptional + `"},
+    "bundle": {"type": "string", "maxLength": 100, "description": "` + descBundleOptional + `"},
     "review": {"type": "string", "enum": ["stale", "shared_title", "superseded_loop", "links_to_deprecated", "island", "dangling_link", "all"], "description": "A bundle's review: the candidates of one reason, or all for every reason; needs bundle"},
     "detail": {"type": "boolean", "description": "With a bundle, add the heavy parts to the counts: most_wanted, keys, by_folder, by_type, by_writer; default false"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Candidates, 1 to 100; with fix, concepts, 1 to 50; default 50"},
@@ -512,7 +512,7 @@ const healthSchema = `{
 const grepSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "The bundle's slug"},
+    "bundle": {"type": "string", "maxLength": 100, "description": "The bundle's slug"},
     "needle": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The string to find exactly as written, on one line — never a pattern: a.b, ( and * match themselves"},
     "ignore_case": {"type": "boolean", "description": "Fold the case of both sides; default true"},
     "context": {"type": "integer", "minimum": 0, "maximum": 5, "description": "Lines before and after each match; default 2"},
@@ -531,7 +531,7 @@ const grepSchema = `{
 // a description that sends to the single form's — the catalog is read on every turn, and pays for every byte.
 const editItemProperties = `
     "path": {"type": "string"},
-    "section": {"type": "string", "description": "As the single form takes it"},
+    "section": {"type": "string", "maxLength": 4096, "description": "As the single form takes it"},
     "content": {"type": "string", "description": "As the single form takes it"},
     "append": {"type": "boolean", "description": "As the single form takes it"},
     "delete": {"type": "boolean", "description": "As the single form takes it"},
@@ -550,7 +550,7 @@ const editItemProperties = `
 // form takes it, and an item of `items` takes the same, the bundle said once for the batch.
 const editProperties = `
     "path": {"type": "string"},
-    "section": {"type": "string", "description": "` + descSection + `; with append, the heading to add"},
+    "section": {"type": "string", "maxLength": 4096, "description": "` + descSection + `; with append, the heading to add"},
     "content": {"type": "string", "description": "The section's new text; not with delete or rename"},
     "append": {"type": "boolean", "description": "A new section with this heading at the end of the body; the heading must not exist"},
     "delete": {"type": "boolean", "description": "Remove the section with everything under it"},
@@ -570,7 +570,7 @@ const editProperties = `
 const editSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "maxLength": 100},
 ` + editProperties + `,
     "items": {"type": "array", "minItems": 1, "maxItems": 16, "description": "A batch, 1 to 16: each item one edit exactly as the single form takes it, its path with it, made in the items' order — each its own write, its own audit row, its own expected_version. A refused item refuses itself alone and the others stand. Takes no edit of its own at the top level", "items": {
       "type": "object",
@@ -591,7 +591,7 @@ const editSchema = `{
 const lintSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "A stored bundle; never together with content"},
+    "bundle": {"type": "string", "maxLength": 100, "description": "A stored bundle; never together with content"},
     "path": {"type": "string", "description": "With bundle: that concept only; with content: the draft's id"},
     "content": {"type": "string", "description": "A draft file; one file's rules only"},
     "fix": {"type": "string", "enum": ["none", "dry_run", "apply"], "description": "dry_run shows the safe fixes; apply stores them (write scope, a whole bundle)"}
