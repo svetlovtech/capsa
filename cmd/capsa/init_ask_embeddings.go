@@ -273,7 +273,7 @@ const (
 		"the import of 898 concepts took 2 h 12 min on a 4-vCPU host's CPU, against 4.5 min hosted"
 	initEmbedEndpoint = "An embeddings server that already runs on this machine (OpenAI-compatible /embeddings)"
 	initEmbedNone     = "None for now: the words alone, a lesser search: by words the answer was among the first five " +
-		"hits for 58.6 % of 70 questions (docs/benchmark.md)"
+		"hits for 60.0 % of 75 questions (docs/benchmark.md)"
 )
 
 // askEmbeddings asks how this home embeds its texts. The local model is offered on the Compose way alone: it
