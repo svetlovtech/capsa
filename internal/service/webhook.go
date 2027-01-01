@@ -12,10 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/svetlovtech/capsa/internal/httpx"
 )
 
 // ErrInvalidWebhook is a webhook's address no token may take. The refusal names the rule and never the value.
@@ -71,9 +74,11 @@ func signWebhook(secret string, timestamp int64, body []byte) string {
 }
 
 // validWebhook reads a webhook's address under the rule and answers it parsed: `https`, a host, a port of 443 or
-// none, no userinfo and no fragment — and the host neither loopback nor private, by the literal address and by
-// the addresses it resolves to at this check (`localhost`, `127.0.0.0/8`, `::1`, the RFC 1918 ranges, link-local
-// and unique-local). A refusal is ErrInvalidWebhook naming the rule, never the value.
+// none, no userinfo and no fragment — and the host on the public Internet, by the literal address and by the
+// addresses it resolves to at this check, under the fetch's rule (httpx.NotPublic): loopback, the private ranges,
+// link-local, the unspecified address, multicast and the ranges kept in reserve, the shared address space of an
+// overlay network among them. `localhost` is refused by its name. A refusal is ErrInvalidWebhook naming the rule,
+// never the value.
 func (s *Service) validWebhook(ctx context.Context, raw string) (*url.URL, error) {
 	refuse := func(rule string) error { return fmt.Errorf("%w: %s", ErrInvalidWebhook, rule) }
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -96,14 +101,14 @@ func (s *Service) validWebhook(ctx context.Context, raw string) (*url.URL, error
 		return nil, refuse("the port must be 443 or none")
 	}
 	host := u.Hostname()
-	if ip := net.ParseIP(host); ip != nil {
-		if refusedWebhookIP(ip) {
-			return nil, refuse("a loopback or a private address is refused")
+	if ip, ok := webhookIP(host); ok {
+		if httpx.NotPublic(ip) != "" {
+			return nil, refuse("an address that is not on the public Internet is refused")
 		}
 		return u, nil
 	}
 	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
-		return nil, refuse("a loopback or a private address is refused")
+		return nil, refuse("an address that is not on the public Internet is refused")
 	}
 	resolver := s.webhookLookup
 	if resolver == nil {
@@ -117,19 +122,22 @@ func (s *Service) validWebhook(ctx context.Context, raw string) (*url.URL, error
 		return nil, refuse("the host must resolve to a public address")
 	}
 	for _, addr := range addrs {
-		ip := net.ParseIP(addr)
-		if ip == nil || refusedWebhookIP(ip) {
-			return nil, refuse("the host must not resolve to a loopback or a private address")
+		ip, ok := webhookIP(addr)
+		if !ok || httpx.NotPublic(ip) != "" {
+			return nil, refuse("the host must not resolve to an address that is not on the public Internet")
 		}
 	}
 	return u, nil
 }
 
-// refusedWebhookIP says whether an address is one a webhook may never name: loopback, the RFC 1918 ranges and the
-// unique-local ones, link-local, unspecified and multicast. An IPv4 address in IPv6's clothing is read as itself.
-func refusedWebhookIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast()
+// webhookIP is a host as a literal address. A host with a zone is not one: it is left to the resolver, whose answer
+// with a zone is refused — a webhook names an address, never an interface's.
+func webhookIP(host string) (netip.Addr, bool) {
+	ip, err := netip.ParseAddr(host)
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}, false
+	}
+	return ip, true
 }
 
 // webhookHost is the host of a webhook's address as every answer names it: the hostname alone, never the port

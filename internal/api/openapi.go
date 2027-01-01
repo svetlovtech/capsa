@@ -94,9 +94,12 @@ type opDoc struct {
 	stood int
 }
 
-// queryDoc is one query parameter a handler reads.
+// queryDoc is one query parameter a handler reads. required says the handler
+// refuses a request without the parameter: the document marks the parameter
+// required only there.
 type queryDoc struct {
 	name, typ, description string
+	required               bool
 }
 
 // headerDoc is one header an operation requires — the credential of a line a provider calls, which the handler
@@ -270,13 +273,13 @@ func pathDoc(rt *route, name string) string {
 func operationParameters(rt *route) *yaml.Node {
 	params := yseq()
 	for _, name := range pathParams(rt.pattern) {
-		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), pathDoc(rt, name)))
+		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), pathDoc(rt, name), true))
 	}
 	for _, q := range rt.doc.query {
-		params.Content = append(params.Content, parameter(q.name, paramInQuery, q.typ, q.description))
+		params.Content = append(params.Content, parameter(q.name, paramInQuery, q.typ, q.description, q.required))
 	}
 	for _, h := range rt.doc.header {
-		params.Content = append(params.Content, parameter(h.name, paramInHeader, typeString, h.description))
+		params.Content = append(params.Content, parameter(h.name, paramInHeader, typeString, h.description, true))
 	}
 	return params
 }
@@ -503,8 +506,11 @@ func pathParams(pattern string) []string {
 	return names
 }
 
-func parameter(name, in, typ, description string) *yaml.Node {
-	required := in == paramInPath || in == paramInHeader || (name == keyPath && in == paramInQuery)
+// parameter is the document's parameter: a path parameter and a header are
+// required — a request without either names no thing; a query parameter is
+// required only where the line's documentation says the handler refuses a
+// request without it.
+func parameter(name, in, typ, description string, required bool) *yaml.Node {
 	return ymap(
 		nodePair{keyName, ystr(name)}, nodePair{"in", ystr(in)}, nodePair{"required", ybool(required)},
 		nodePair{keyDescription, ystr(description)}, nodePair{keySchema, ymap(nodePair{keyType, ystr(typ)})},
