@@ -1,6 +1,8 @@
 package postgres_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -244,6 +246,133 @@ func TestSixCreatorsHeldOnOneLoginAreRefusedByTheIndex(t *testing.T) {
 	assert.Equal(t, hashHeld, users[0].PasswordHash, "the holder's")
 }
 
+// The count behind the guard of the last admin who can sign in is of the rows as they stand under the lock,
+// never of the snapshot the statement began with. A connection of its own holds one able admin's row
+// uncommitted — changed by the other door, which no other transaction sees — while the store is asked to take the
+// other able admin away. The write waits on the held row, whichever comes first in id order. The holder
+// committing, the row fails the count's condition again and is not counted: the write is refused. The holder
+// taking its change back, the write lands. Counted from the snapshot alone, the first would land, and nobody
+// able to sign in would stand.
+func TestTheLastAbleAdminIsCountedUnderTheRowLock(t *testing.T) {
+	const first, second = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+	for _, w := range []struct {
+		name     string
+		demoting bool
+	}{
+		{"a disabling", false},
+		{"a demotion", true},
+	} {
+		for _, heldFirst := range []bool{true, false} {
+			order := "the held row comes first in id order"
+			if !heldFirst {
+				order = "the held row comes second in id order"
+			}
+			for _, c := range []struct {
+				name, end string
+				lands     bool
+			}{
+				{"the holder commits: the write is refused", "COMMIT", false},
+				{"the holder takes its change back: the write lands", "ROLLBACK", true},
+			} {
+				t.Run(w.name+"/"+order+"/"+c.name, func(t *testing.T) {
+					r, pg := usersStore(t)
+					ctx := t.Context()
+					db := pg.DB(t)
+					heldID, ownID := first, second
+					if !heldFirst {
+						heldID, ownID = second, first
+					}
+					_, err := db.ExecContext(ctx, `INSERT INTO users (id, login, password_hash, created_at)
+						VALUES ($1, 'ada', $3, now()), ($2, 'bob', $3, now())`, ownID, heldID, hashHeld)
+					require.NoError(t, err)
+					// The write's own row holds a base, so a demotion is refused by the count and never by an empty grant.
+					ops, err := r.UpsertBundle(ctx, "ops", "ops", "", "0.3", json.RawMessage(`{}`))
+					require.NoError(t, err)
+					require.NoError(t, r.SetUserBundles(ctx, ownID, []store.Grant{{ID: ops.ID, Level: store.LevelWrite}}, nil))
+
+					holder, err := db.Conn(ctx)
+					require.NoError(t, err)
+					defer holder.Close()
+					_, err = holder.ExecContext(ctx, `BEGIN`)
+					require.NoError(t, err)
+					t.Cleanup(func() { _, _ = holder.ExecContext(context.Background(), `ROLLBACK`) })
+					// The held row's change is the other door's.
+					held := `UPDATE users SET disabled_at = now() WHERE id = $1`
+					if w.demoting {
+						held = `UPDATE users SET role = 'user' WHERE id = $1`
+					}
+					_, err = holder.ExecContext(ctx, held, heldID)
+					require.NoError(t, err)
+
+					done := make(chan error, 1)
+					go func() {
+						if w.demoting {
+							done <- r.SetUserRole(ctx, ownID, store.RoleUser, nil)
+							return
+						}
+						done <- r.SetUserDisabled(ctx, ownID, true, nil)
+					}()
+
+					// The write is held once it waits for the holder's row; one that ends without waiting has no lock to
+					// count under.
+					var holderPID int
+					require.NoError(t, holder.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID))
+					deadline := time.Now().Add(30 * time.Second)
+					for waiting := 0; waiting == 0; {
+						select {
+						case err := <-done:
+							t.Fatalf("the write ended without waiting for the held row: %v", err)
+						default:
+						}
+						require.True(t, time.Now().Before(deadline), "the write never waited for the held row")
+						require.NoError(t, db.QueryRowContext(ctx, `SELECT count(DISTINCT l.pid) FROM pg_locks l
+							JOIN pg_stat_activity a ON a.pid = l.pid
+							WHERE NOT l.granted AND a.datname = current_database() AND l.pid <> $1`, holderPID).Scan(&waiting))
+						if waiting == 0 {
+							time.Sleep(10 * time.Millisecond)
+						}
+					}
+					_, err = holder.ExecContext(ctx, c.end)
+					require.NoError(t, err)
+					err = <-done
+
+					state := func(id string) (role string, disabled bool) {
+						require.NoError(t, db.QueryRowContext(ctx, `SELECT role, disabled_at IS NOT NULL FROM users WHERE id = $1`, id).Scan(&role, &disabled))
+						return role, disabled
+					}
+					if c.lands {
+						require.NoError(t, err)
+						role, disabled := state(ownID)
+						if w.demoting {
+							assert.Equal(t, store.RoleUser, role, "demoted as asked")
+							assert.False(t, disabled)
+						} else {
+							assert.Equal(t, store.RoleAdmin, role)
+							assert.True(t, disabled, "disabled as asked")
+						}
+						role, disabled = state(heldID)
+						assert.Equal(t, store.RoleAdmin, role, "the held row is as it was")
+						assert.False(t, disabled)
+						return
+					}
+					require.ErrorIs(t, err, store.ErrLastAdmin)
+					role, disabled := state(ownID)
+					assert.Equal(t, store.RoleAdmin, role, "the write's own row stands able to sign in")
+					assert.False(t, disabled)
+					role, disabled = state(heldID)
+					if w.demoting {
+						assert.Equal(t, store.RoleUser, role, "the holder's change stands")
+						assert.False(t, disabled)
+					} else {
+						assert.Equal(t, store.RoleAdmin, role)
+						assert.True(t, disabled, "the holder's change stands")
+					}
+				})
+			}
+		}
+	}
+}
+
 // A session is read through connections of its own while the database's clock passes its end: answered until
 // then, ErrNotFound from then on. The test asks nothing of this process's clock: it waits for the database's
 // answer to change and counts what was answered before. A session refused at its first read is made again, three
@@ -301,6 +430,7 @@ func TestNeitherHashReachesAnErrorOrAnAuditRow(t *testing.T) {
 	session := sessionHashOf(11)
 	ada, err := r.CreateUser(ctx, "ada", hashHeld, &store.AuditRow{Actor: "cli", Action: "user.add"})
 	require.NoError(t, err)
+	mustUserOf(t, r, "bob") // a second admin: the last one who can sign in is never disabled
 	_, err = r.CreateSession(ctx, ada.ID, session, time.Hour, &store.AuditRow{Actor: "user:ada", Action: "session.login"})
 	require.NoError(t, err)
 

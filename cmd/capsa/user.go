@@ -210,8 +210,8 @@ func newUserPasswdCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// newUserRoleCmd is `capsa user role LOGIN admin|user`: the last admin is never demoted, and a user is
-// made only where a bundle is given — both refused by the service, before anything is written.
+// newUserRoleCmd is `capsa user role LOGIN admin|user`: the last admin who can sign in is never demoted, and a
+// user is made only where a bundle is given — both refused before anything is written.
 func newUserRoleCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:       "role LOGIN admin|user",
@@ -321,7 +321,8 @@ func grantNames(grants []service.Grant) []string {
 	return out
 }
 
-// newUserDisableCmd is `capsa user disable`.
+// newUserDisableCmd is `capsa user disable`: the door of the last admin who can sign in is never closed —
+// refused before anything is written.
 func newUserDisableCmd(c *cli) *cobra.Command {
 	return newUserSetCmd(c, true)
 }

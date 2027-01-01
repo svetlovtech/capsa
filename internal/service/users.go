@@ -354,9 +354,9 @@ func (c *console) AddUserAs(ctx context.Context, actor, login, password, role st
 }
 
 // SetUserRole sets a user's role, admin or user; the audit row `user.role` rides the request, with the login
-// and the role. A user given no bundle is not made a user (store.ErrUserNoBundle) and the last admin is never
-// demoted (store.ErrLastAdmin). A role already the user's writes nothing and no row. The administrator the
-// environment names is refused in both directions, its role being the setting's (ErrEnvAdmin).
+// and the role. A user given no bundle is not made a user (store.ErrUserNoBundle) and the last admin who can
+// sign in is never demoted (store.ErrLastAdmin). A role already the user's writes nothing and no row. The
+// administrator the environment names is refused in both directions, its role being the setting's (ErrEnvAdmin).
 func (c *console) SetUserRole(ctx context.Context, actor, login, role string) error {
 	if c.isEnvAdmin(login) {
 		return ErrEnvAdmin
@@ -482,9 +482,11 @@ func (c *console) SetUserPassword(ctx context.Context, actor, login, password st
 }
 
 // SetUserDisabled disables a user or enables it again; a disabled user's sessions are deleted in the
-// same call, each with a row of its own. It answers how many sessions went. Disabling the
-// administrator the environment names is refused with ErrEnvAdmin; enabling it is a no-op success —
-// the start's assertion keeps the account enabled, and a hand's enable has nothing to do.
+// same call, each with a row of its own. It answers how many sessions went. The last admin who can
+// sign in is never disabled (store.ErrLastAdmin): nothing is written and the sessions stand — the
+// count is the store's, under the admins' rows. Disabling the administrator the environment names
+// is refused with ErrEnvAdmin; enabling it is a no-op success — the start's assertion keeps the
+// account enabled, and a hand's enable has nothing to do.
 func (c *console) SetUserDisabled(ctx context.Context, actor, login string, disabled bool) (int, error) {
 	if c.isEnvAdmin(login) {
 		if !disabled {
