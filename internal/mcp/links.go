@@ -115,8 +115,9 @@ func linksPage(s *Server, in *linksInput, page *service.LinksPage) linksOutput {
 	}
 	kept := fitRows(s, rows, func(rows []linkView) any { return answer(rows) })
 	out := answer(kept)
+	out.Truncated = len(kept) < len(rows)
 	if len(kept) == len(rows) && !page.HasMore {
-		out.HasMore, out.NextCursor, out.Truncated = false, "", false
+		out.HasMore, out.NextCursor = false, ""
 	}
 	return out
 }

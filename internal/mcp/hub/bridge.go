@@ -116,7 +116,7 @@ type bridge struct {
 	inFlight map[string]*pending
 	// version is what the client's last request named in its _meta: a notification's body names none.
 	version string
-	// undecodable counts the lines of stdin that were not a message.
+	// undecodable counts the lines of stdin that were dropped: not a message, or over the bound.
 	undecodable int
 	// hub is what the hub brings to the loop (hub.go); nil in the bridge, which has one connection
 	// and posts every message to it as it came.
@@ -418,13 +418,14 @@ func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
 	r := bufio.NewReader(in)
 	go func() {
 		for {
-			line, err := r.ReadBytes('\n')
+			line, err := readLine(r)
+			if line == nil && err == nil {
+				// The line was over the bound: dropped up to its newline.
+				b.droppedLine()
+			}
 			if len(bytes.TrimSpace(line)) > 0 {
 				if msg, derr := jsonrpc.DecodeMessage(line); derr != nil {
-					b.undecodable++
-					if b.undecodable == 1 {
-						b.logger.Warn("a line of stdin is not a JSON-RPC message; it is dropped")
-					}
+					b.droppedLine()
 				} else {
 					// Admitted in the order the lines came: a cancellation finds the call it names.
 					callCtx, f := b.admit(ctx, msg)
@@ -437,7 +438,7 @@ func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
 			}
 			if err != nil {
 				if !errors.Is(err, io.EOF) {
-					stop(fmt.Errorf("stdin: %w", err))
+					stop(err) // readLine worded it
 				} else {
 					stop(nil)
 				}
@@ -459,6 +460,87 @@ func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
 		_ = closer.Close()
 	}
 	return failure
+}
+
+// droppedLine counts a line of stdin the bridge does not carry — not a message, or over the bound
+// — and says so once.
+func (b *bridge) droppedLine() {
+	b.undecodable++
+	if b.undecodable == 1 {
+		b.logger.Warn("a line of stdin is not a JSON-RPC message, or is over the bound; it is dropped")
+	}
+}
+
+// readLine reads one line of stdin under MaxRequestBytes. ReadBytes would collect a line of any
+// length whole, and a line over the bound the server refuses anyway: past the bound the rest of the
+// line is dropped up to its newline, and an empty line comes back — the caller drops it as it drops
+// a line that is not a message. A line that ends at the end of stdin comes back with io.EOF, and
+// the caller decodes it first, as ReadBytes did. A failed read comes back worded for the caller's
+// stop, as the loop worded it before.
+func readLine(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		switch {
+		case err == nil:
+			if line == nil {
+				return chunk, nil
+			}
+			line = append(line, chunk...)
+			if len(line) > MaxRequestBytes {
+				return nil, nil
+			}
+			return line, nil
+		case errors.Is(err, io.EOF):
+			if line == nil {
+				return chunk, io.EOF
+			}
+			line = append(line, chunk...)
+			if len(line) > MaxRequestBytes {
+				return nil, io.EOF
+			}
+			return line, io.EOF
+		case errors.Is(err, bufio.ErrBufferFull):
+			line = append(line, chunk...)
+			if len(line) > MaxRequestBytes {
+				derr := dropLine(r)
+				if errors.Is(derr, io.EOF) {
+					return nil, io.EOF
+				}
+				if derr != nil {
+					return nil, stdinFailed(derr)
+				}
+				return nil, nil
+			}
+		default:
+			return nil, stdinFailed(err)
+		}
+	}
+}
+
+// dropLine reads to the line's newline, dropping what it finds: the reader stands at the next line.
+// io.EOF comes back when the line never ends — the end of stdin — and a failed read comes back
+// worded for the caller's stop.
+func dropLine(r *bufio.Reader) error {
+	for {
+		_, err := r.ReadSlice('\n')
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, io.EOF):
+			return io.EOF
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		default:
+			return stdinFailed(err)
+		}
+	}
+}
+
+// stdinFailed words a failed read of stdin, as the loop worded it before the bound: the reader's
+// errors are its own until here.
+func stdinFailed(err error) error {
+	return fmt.Errorf("stdin: %w", err)
 }
 
 // readServer reads a connection's messages to outbound until the bridge ends or the stream fails:

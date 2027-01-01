@@ -952,6 +952,76 @@ func TestFitSearch(t *testing.T) {
 	assert.Equal(t, strings.Repeat("слово ", 50), small.Hits[0].Text)
 }
 
+// With the test server: open beside queries is refused before any search is made — a group's answer
+// carries hits and no documents, so an open asked there can be nothing but dropped. open 0 is the
+// default — none — and stands beside queries as beside query.
+func TestSearchRefusesOpenBesideQueries(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/registry", "---\ntype: Note\ntitle: registry\n---\n# Реестр порта\n\nРеестр порта и его карты.\n")
+	f.put(t, opsBundle, "notes/deploy", "---\ntype: Note\ntitle: deploy\n---\n# Деплой\n\nРелиз идёт через ansible.\n")
+	for _, tc := range []struct{ name, open string }{
+		{"the first hit", `"open":1`},
+		{"the first hits, to their bytes", `"open":2,"open_bytes":600`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, text := e.call(toolMemorySearch, `{"queries":["деплой","реестр"],"bundle":"ops",`+tc.open+`}`)
+			require.True(t, env.Result.IsError, "open beside queries is refused; answered: %s", text)
+			assert.Contains(t, text, "Error: memory_search: open stands with query alone, never with queries", text)
+			assert.Contains(t, text, "memory_get", "the refusal names the way on")
+		})
+	}
+	// The refusal reads nothing: no query is logged, and the first read of a document counts its own
+	// opening alone.
+	rows, err := f.repo.RecentQueries(t.Context(), 20)
+	require.NoError(t, err)
+	assert.Empty(t, rows, "a refused call is searched by no query")
+	one := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/deploy"}`)
+	reads, ok := one["reads"].(map[string]any)
+	require.True(t, ok, "memory_get answers the counts of use: %v", one)
+	assert.EqualValues(t, 1, reads["opened"], "a refused call opens no document")
+	// open 0 is none, beside queries as beside query: the answer is the one queries alone answers.
+	plain := e.must(toolMemorySearch, `{"queries":["деплой","реестр"],"bundle":"ops"}`)
+	assert.Equal(t, plain, e.must(toolMemorySearch, `{"queries":["деплой","реестр"],"bundle":"ops","open":0}`))
+}
+
+// truncated says the byte budget's cut alone: a page the limit ended whole is not truncated —
+// has_more says a page follows — and a page the budget cut says so.
+func TestLinksTruncatedSaysTheBudgetCut(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	var body strings.Builder
+	for i := range 40 {
+		p := fmt.Sprintf("hosts/hub-%02d", i)
+		f.put(t, opsBundle, p, fmt.Sprintf("---\ntype: Host\ntitle: Hub %02d\n---\n# Hub %02d\n\nA host.\n", i, i))
+		fmt.Fprintf(&body, "[Hub %02d](/%s.md) ", i, p)
+	}
+	f.put(t, opsBundle, "hosts/hub", "---\ntype: Host\ntitle: Hub\n---\n# Hub\n\n"+body.String()+"\n")
+
+	// Forty links, a page of twenty: the page holds its twenty whole, and a page follows.
+	page := e.must(toolMemoryLinks, `{"bundle":"ops","path":"hosts/hub","limit":20}`)
+	require.Len(t, page["links"].([]any), 20)
+	assert.True(t, page["has_more"].(bool), "a page follows")
+	assert.NotContains(t, page, "truncated", "a whole page is not truncated")
+	cursor, _ := page["next_cursor"].(string)
+	require.NotEmpty(t, cursor)
+
+	// The pages end whole: the last says no more, and no cut.
+	page = e.must(toolMemoryLinks, `{"bundle":"ops","path":"hosts/hub","limit":20,"cursor":`+js(cursor)+`}`)
+	assert.Len(t, page["links"].([]any), 20)
+	assert.False(t, page["has_more"].(bool))
+	assert.NotContains(t, page, "truncated")
+
+	// A page the budget cut says so.
+	tight := New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1500})
+	lean := &endpoint{t: t, url: served(t, tight), token: f.plain[tokenReader]}
+	page = lean.must(toolMemoryLinks, `{"bundle":"ops","path":"hosts/hub","limit":100}`)
+	assert.Less(t, len(page["links"].([]any)), 40, "the page was cut")
+	assert.Positive(t, len(page["links"].([]any)))
+	assert.True(t, page["truncated"].(bool), "the budget left rows out")
+	assert.True(t, page["has_more"].(bool))
+}
+
 func TestLintTool(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
@@ -2307,10 +2377,14 @@ func TestMemoryChanges(t *testing.T) {
 	assert.Equal(t, kept[len(kept)-1].(map[string]any)["cursor"], cut["next_cursor"], "the next page starts right after the last row kept")
 
 	// A budget that cannot hold one row is refused — not an empty page a
-	// client would read as "nothing changed".
+	// client would read as "nothing changed". The refusal is within the budget
+	// too (docs/mcp.md §4): under one this small its own text is cut, and its
+	// head names the budget.
 	tiny := New(f.svc, &Options{Version: testVersion, MaxResultBytes: 60})
 	te2 := &endpoint{t: t, url: served(t, tiny), token: f.plain[tokenReader]}
-	assert.Contains(t, te2.fails(toolMemoryChanges, `{"since":0}`), "cannot hold one change's row")
+	refused := te2.fails(toolMemoryChanges, `{"since":0}`)
+	assert.Contains(t, refused, "the byte budget (", "an error naming the budget, not an empty page")
+	assert.Contains(t, refused, markerAt, "the refusal's text is within the budget")
 	// A baseline needs no row: it fits anywhere.
 	assert.Empty(t, te2.must(toolMemoryChanges, `{}`)["changes"])
 

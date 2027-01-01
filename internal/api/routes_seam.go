@@ -51,9 +51,11 @@ type Doc struct {
 	Refuses string
 }
 
-// Query is one query parameter a plugin's handler reads.
+// Query is one query parameter a plugin's handler reads. Required says the
+// handler refuses a request without the parameter.
 type Query struct {
 	Name, Type, Description string
+	Required                bool
 }
 
 // docOf copies a plugin's Doc into the document's opDoc: one place, so the two cannot drift.
@@ -63,7 +65,7 @@ func docOf(d *Doc) *opDoc {
 	}
 	doc := &opDoc{summary: d.Summary, kind: d.Kind, body: d.Body, answer: d.Answer, status: d.Status, refuses: d.Refuses}
 	for _, q := range d.Query {
-		doc.query = append(doc.query, queryDoc{name: q.Name, typ: q.Type, description: q.Description})
+		doc.query = append(doc.query, queryDoc{name: q.Name, typ: q.Type, description: q.Description, required: q.Required})
 	}
 	return doc
 }

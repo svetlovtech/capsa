@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/mcp/hub"
 )
 
 // stdinUnread fails the test when it is read: the bridge's probe comes before the first byte of stdin.
@@ -109,4 +112,10 @@ func (b *stdioBinding) end() error {
 		}
 	})
 	return b.err
+}
+
+// The line the bindings read from stdin is bounded by the door's own number: the hub declares it,
+// and the door keeps the name as its alias.
+func TestTheStdioLineIsBoundedAsTheDoorBoundsABody(t *testing.T) {
+	assert.Equal(t, maxRequestBytes, hub.MaxRequestBytes)
 }
