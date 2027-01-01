@@ -28,10 +28,13 @@ type ImportBase struct {
 	ImportHash string
 }
 
-// StoredConcept is a concept as the bundle's own listing shows it.
+// StoredConcept is a concept as an import reads the bundle it stores into: what decides the way of its
+// file, and the version its write of that file is made conditional on.
 type StoredConcept struct {
 	ID   int64
 	Hash string
+	// Version is the version the concept stands at, in the trash as live.
+	Version int
 	// Trashed says the concept stands in the trash: a write of what it holds makes it live again — an
 	// import's write alone leaves it there — and the import sends a file of its path only when the file
 	// differs from what it holds.
