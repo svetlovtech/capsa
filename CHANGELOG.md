@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **mcp** — `memory_links` says `truncated: true` where the byte budget left links of the page out, and only there: a whole page that is not the last said it too — the flag was set on every page but the last — so a client could not tell a page cut by the budget from a whole one. `has_more` and `next_cursor` say a page follows, as they did.
+
 - **store** — the query statistics count the hybrid search and a reranked one as vector calls: `vector_calls` counted the rows whose mode was `vector` exactly, and the default search is logged `hybrid` while a reranked one is `vector+rerank`, so the console's «Vector calls» stayed at zero where every search asked the vectors. The counters a fold wrote before keep their sum — nothing is counted again.
 
 - **api** — an owner's member and token lines answer one refusal for an account they may not learn: on `PUT` and `DELETE /api/admin/bundles/{slug}/members/{login}` and on `POST /api/admin/tokens` with `for`, an unknown login and an administrator's account answer the same 403 with one text — «that account is not made a member», «no token is made for that account» — where the unknown login was a 404 and the administrator's case named the login: a three-way oracle on the installation's accounts and their roles, read by a session that the members' listing shows its own base's members alone. An administrator's session and a bearer of the admin scope keep today's answers — an unknown login 404, an administrator's account named.
