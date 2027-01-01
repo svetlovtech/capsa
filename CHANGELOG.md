@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **site** — the landing's `<title>`, its Open Graph and Twitter titles and image alts and the hero's first line say the one pitch line — «A personal memory and knowledge base for AI agents — for one person or a small team and their agents» — where they said «shared memory for your team»; the page's own description and its JSON-LD already said it.
+
 - **service, mcp** — `memory_changes` with a `path` that names no concept — `/`, `.md`, a space, `//`, every one inside the schema — is refused as an invalid path instead of answering the bundle's whole feed: narrowed to a path, the feed reads one concept's rows or an empty page where the bundle does not hold it, and a path that is no concept's is neither. The same from `since_time`.
 
 - **mcp** — `memory_search` refuses `open` beside `queries`: the call answered the `groups` as if `open` were absent — a group carries hits and no documents — so an argument a client sent was silently ignored. The refusal comes before any search is made and names the way on: one query with `open`, or the groups' paths through `memory_get`. `open: 0` stays what it is beside `query` — none ([docs/mcp.md](docs/mcp.md) §6).
