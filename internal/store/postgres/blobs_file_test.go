@@ -27,7 +27,8 @@ func columnIsEmpty(t *testing.T, s *Store, bundleID, sum string) bool {
 }
 
 // A blob written with a file store set stands in the store by its sum, and its row carries no byte: a read answers
-// the same bytes, and the same bytes again answer the row that stands and read nothing of the stream.
+// the same bytes; its write carries its audit row, as a blob's in the column does; and the same bytes again answer
+// the row that stands, read nothing of the stream and write no row.
 func TestABlobWrittenWithAFileStoreStandsThere(t *testing.T) {
 	s, _ := opened(t)
 	fs := localStore(t)
@@ -35,19 +36,22 @@ func TestABlobWrittenWithAFileStoreStandsThere(t *testing.T) {
 	b := baseOf(t, s, "files")
 	content := blobBytes(1<<20 + 37)
 	sum := sumOf(content)
+	audit := &store.AuditRow{Actor: "cli:test", Action: blobPut}
 
-	m := putBlob(t, s, b, content, "application/octet-stream", &store.AuditRow{Actor: "cli:test", Action: blobPut})
+	m := putBlob(t, s, b, content, "application/octet-stream", audit)
 	assert.Equal(t, int64(len(content)), m.Size)
 	assert.True(t, columnIsEmpty(t, s, b.ID, sum), "the column is NULL")
+	assert.Equal(t, 1, rowsOfAction(t, s, blobPut), "the blob's row is in the audit log")
 	size, err := fs.Stat(t.Context(), sum)
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(content)), size, "the file is the store's, by the sum")
 	_, got := getBlob(t, s, b, sum)
 	assert.Equal(t, content, got)
 
-	again, err := s.PutBlob(t.Context(), b, sum, int64(len(content)), "application/octet-stream", refusingReader{}, nil)
+	again, err := s.PutBlob(t.Context(), b, sum, int64(len(content)), "application/octet-stream", refusingReader{}, audit)
 	require.NoError(t, err)
 	assert.Equal(t, m, again)
+	assert.Equal(t, 1, rowsOfAction(t, s, blobPut), "the same bytes again write no row")
 }
 
 // A row that carries its bytes in the column — a base not yet moved, or one written where no store is set — is
@@ -125,8 +129,39 @@ func TestARefusedConceptLeavesNoBlobRowUnderAFileStore(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrVersionConflict)
 	_, err = s.BlobMeta(t.Context(), b, sum)
 	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.Zero(t, rowsOfAction(t, s, blobPut), "no audit row of the blob stands")
 	_, err = fs.Stat(t.Context(), sum)
 	require.NoError(t, err, "the file stands in the store, an orphan")
+}
+
+// A file and its concept land together under a file store with their two rows — blob.put and concept.put — as they
+// do in the column; and the same bytes again under another path write the concept's row alone: the blob that stands
+// is not this write's.
+func TestAFileAndItsConceptLandTogetherUnderAFileStore(t *testing.T) {
+	s, _ := opened(t)
+	s.SetFileStore(localStore(t))
+	b := baseOf(t, s, "files")
+	content := blobBytes(1<<10 + 5)
+	sum := sumOf(content)
+	blobAudit := &store.AuditRow{Actor: "api:agent", Action: blobPut}
+	conceptAudit := &store.AuditRow{Actor: "api:agent", Action: store.ActionConceptPut}
+	doc := func(path string) store.ConceptWrite {
+		return store.ConceptWrite{Concept: &store.Concept{BundleID: b.ID, Path: path, Type: "Note", Status: "stable",
+			Content: "a document's text", ContentHash: sum + path}, Options: store.WriteOptions{Audit: conceptAudit}}
+	}
+
+	_, write, err := s.PutBlobConcept(t.Context(), b, sum, int64(len(content)), "text/plain", bytes.NewReader(content), blobAudit, doc("spec.md"), "api:agent")
+	require.NoError(t, err)
+	assert.Equal(t, 1, write.Version)
+	assert.True(t, columnIsEmpty(t, s, b.ID, sum), "the column is NULL")
+	assert.Equal(t, 1, rowsOfAction(t, s, blobPut), "the blob's row")
+	assert.Equal(t, 1, rowsOfAction(t, s, store.ActionConceptPut), "the concept's row")
+
+	_, write, err = s.PutBlobConcept(t.Context(), b, sum, int64(len(content)), "text/plain", refusingReader{}, blobAudit, doc("guide.md"), "api:agent")
+	require.NoError(t, err)
+	assert.Equal(t, 1, write.Version)
+	assert.Equal(t, 1, rowsOfAction(t, s, blobPut), "a blob that stands writes no row again")
+	assert.Equal(t, 2, rowsOfAction(t, s, store.ActionConceptPut), "and the concept is written")
 }
 
 // rowsOf is how many rows of the audit log carry an action.

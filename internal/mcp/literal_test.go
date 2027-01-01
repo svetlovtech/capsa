@@ -193,9 +193,12 @@ func TestGrepIsCutByTheByteBudget(t *testing.T) {
 	assert.False(t, ok, "then the bundle is walked through")
 
 	// A budget that cannot hold one line is refused, not answered with an
-	// empty page.
+	// empty page: an error naming the budget. The refusal is within the budget
+	// too (docs/mcp.md §4): under one this small its own text is cut.
 	tiny := f.served(t, New(f.svc, &Options{Version: testVersion, Groups: grepGroups, MaxResultBytes: 64}), f.plain[tokenReader])
-	assert.Contains(t, tiny.fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), "cannot hold one line")
+	refused := tiny.fails("memory_grep", `{"bundle":"ops","needle":"8115"}`)
+	assert.Contains(t, refused, "the byte budget (", "an error naming the budget, not an empty page")
+	assert.Contains(t, refused, markerAt, "the refusal's text is within the budget")
 }
 
 // What is refused: a needle out of its bounds, an argument the schema could
