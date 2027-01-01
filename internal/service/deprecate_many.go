@@ -68,8 +68,8 @@ func (q *Query) filters() bool {
 // a write whose store call failed stops the run — a refusal in its own words, and any other failure with the
 // write's outcome unknown, the reason saying so. A filter that keeps more than deprecateCap is refused before
 // anything is written. The refusals write nothing: a
-// token without write, a bundle the token may not touch or that is read-only, a query that names no filter, the
-// type Task — a task's status is the task tools' to write. No model is called.
+// token without write, a bundle the token may not touch or that is read-only, a query that names no filter, a
+// filter past its bounds, the type Task — a task's status is the task tools' to write. No model is called.
 func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query, confirm bool) (*deprecateManyResult, error) {
 	if err := mayWrite(tok); err != nil {
 		return nil, err
@@ -82,6 +82,9 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 	}
 	if !q.Stale.Valid() {
 		return nil, ErrInvalidStale
+	}
+	if err := q.filterRefused(); err != nil {
+		return nil, err
 	}
 	b, err := s.bundle(ctx, q.Bundle)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -52,7 +53,7 @@ func TestBothSearchDoorsTakeTheExcludedPathsTheSourceAndTheGeneratedRange(t *tes
 
 		for name, extra := range map[string]string{
 			"an empty exclusion": "&exclude_path_prefixes=",
-			"a long source":      "&source=" + strings.Repeat("s", maxPathSourceValue+1),
+			"a long source":      "&source=" + strings.Repeat("s", service.MaxFilterRunes+1),
 		} {
 			r := call(t, h, methodGET, door+"?q=x"+extra, admin, "")
 			assert.Equal(t, http.StatusBadRequest, r.status, door+": "+name)

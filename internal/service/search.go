@@ -24,6 +24,17 @@ var ErrInvalidQuery = errors.New("capsa: query is empty")
 // reaches a provider.
 const MaxQueryRunes = 8192
 
+// MaxFilterPrefixes and MaxFilterRunes bound the excluded paths and the source of a search's filter — and of a
+// retirement by a filter — in characters as the schema counts a string: at most MaxFilterPrefixes prefixes, each
+// one to MaxFilterRunes characters, and a source of at most MaxFilterRunes. The bounds are the service's: a door
+// names them in its schema and its document and asks them in its own words, and the service asks them before any
+// read, so a caller that reaches it with no door is refused too — the store reads a prefix as the start of a path,
+// and an empty one would keep out every row.
+const (
+	MaxFilterPrefixes = 16
+	MaxFilterRunes    = 256
+)
+
 // ErrInvalidMode marks a mode that names no leg of the search.
 var ErrInvalidMode = errors.New("capsa: unknown search mode (hybrid, vector or word)")
 
@@ -33,6 +44,10 @@ var ErrInvalidStale = errors.New("capsa: unknown stale filter (any, only or excl
 // ErrInvalidTime marks a created range's bound that is neither an RFC 3339
 // stamp with its offset nor a full date.
 var ErrInvalidTime = errors.New("capsa: a time must be RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00, or a full date, as 2026-11-01")
+
+// ErrInvalidFilter marks a filter past its bounds: more excluded paths than MaxFilterPrefixes, one that is empty
+// or over MaxFilterRunes characters, or a source over MaxFilterRunes.
+var ErrInvalidFilter = errors.New("capsa: a filter is past its bounds")
 
 // ParseTimeBound reads a created range's bound as memory_changes reads
 // since_time: an RFC 3339 stamp with its offset; a full date is its midnight UTC.
@@ -412,6 +427,24 @@ func (q *Query) textOf() (text string, cutFrom int, err error) {
 		return "", 0, ErrInvalidMode
 	}
 	return text, cutFrom, nil
+}
+
+// filterRefused names the first of the excluded paths and the source past their bounds — the parameter and its
+// bound, never a value — or none. It is asked before any read: a door refuses in its own words first, and the
+// search and a retirement by a filter ask it for a caller that reaches the service with no door.
+func (q *Query) filterRefused() error {
+	if len(q.ExcludePathPrefixes) > MaxFilterPrefixes {
+		return fmt.Errorf("%w: exclude_path_prefixes: at most %d", ErrInvalidFilter, MaxFilterPrefixes)
+	}
+	for _, prefix := range q.ExcludePathPrefixes {
+		if n := utf8.RuneCountInString(prefix); n == 0 || n > MaxFilterRunes {
+			return fmt.Errorf("%w: exclude_path_prefixes: each is 1 to %d characters", ErrInvalidFilter, MaxFilterRunes)
+		}
+	}
+	if utf8.RuneCountInString(q.Source) > MaxFilterRunes {
+		return fmt.Errorf("%w: source: at most %d characters", ErrInvalidFilter, MaxFilterRunes)
+	}
+	return nil
 }
 
 // cutToRunes is s's first n characters, never inside one.

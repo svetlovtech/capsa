@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/plugin"
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -390,6 +391,31 @@ func TestCatalogRatchet(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The schema names the bounds of the excluded paths and the source as the service holds them — MaxFilterPrefixes,
+// MaxFilterRunes — and its bytes are kept (TestCatalogKeptBytes): a bound is the service's alone, and the schema
+// follows it when it moves. memory_context and memory_deprecate take memory_search's properties.
+func TestTheCatalogNamesTheServicesFilterBounds(t *testing.T) {
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal([]byte(searchSchema), &schema))
+	properties, ok := schema["properties"].(map[string]any)
+	require.True(t, ok, "the schema's properties")
+	number := func(m map[string]any, key string) int {
+		t.Helper()
+		n, ok := m[key].(float64)
+		require.True(t, ok, "%s is named", key)
+		return int(n)
+	}
+	exclude, ok := properties["exclude_path_prefixes"].(map[string]any)
+	require.True(t, ok, "exclude_path_prefixes is a property")
+	items, ok := exclude["items"].(map[string]any)
+	require.True(t, ok, "an excluded path has its own schema")
+	source, ok := properties["source"].(map[string]any)
+	require.True(t, ok, "source is a property")
+	assert.Equal(t, service.MaxFilterPrefixes, number(exclude, "maxItems"), "how many excluded paths are taken")
+	assert.Equal(t, service.MaxFilterRunes, number(items, "maxLength"), "an excluded path's bound, in characters")
+	assert.Equal(t, service.MaxFilterRunes, number(source, "maxLength"), "the source's bound, in characters")
 }
 
 // slimmed is an output schema as the catalog carries it: no `required`, no

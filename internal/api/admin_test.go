@@ -1514,3 +1514,12 @@ func TestErrorStatusAUniqueViolationIs409ByItsType(t *testing.T) {
 		})
 	}
 }
+
+// A filter past the service's bounds is 400 — the bounds a search and a retirement by a filter ask before any
+// read (service.MaxFilterPrefixes, service.MaxFilterRunes). A door refuses in its own words first; a caller that
+// reaches the service with no door is answered as an invalid argument, alone and under the wrap the service makes.
+func TestErrorStatusOfAFilterPastItsBoundsIs400(t *testing.T) {
+	refused := fmt.Errorf("%w: exclude_path_prefixes: at most %d", service.ErrInvalidFilter, service.MaxFilterPrefixes)
+	assert.Equal(t, http.StatusBadRequest, errorStatus(refused), "under the wrap the service makes")
+	assert.Equal(t, http.StatusBadRequest, errorStatus(service.ErrInvalidFilter), "the sentinel alone")
+}

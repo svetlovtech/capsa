@@ -288,7 +288,8 @@ whenever a source is named. `generated_after` and `generated_before` keep the do
 `generated.at` in the frontmatter, the stamp capsa renews when it changes a body — is at or after the one
 and at or before the other: not the store's time of a write. A concept without the stamp, or with one the
 database cannot read as a time, is outside whenever a side is named. At most 16 exclusions of 1 to 256
-characters, a source of 1 to 256: the schema names the bounds and the tool refuses what is past them.
+characters, a source of 1 to 256: the bounds are the service's, the schema names them and the tool refuses what is
+past them.
 
 `where` narrows `memory_search` and `memory_list` by the frontmatter: every key named must carry the
 value given, compared as text against the stored scalar — a key whose stored

@@ -154,8 +154,8 @@ func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request, door string)
 		respond(w, nil, err)
 		return nil, false
 	}
-	// An exclusion and a source are bounded as memory_search holds them: past the bound they are refused
-	// before anything is searched.
+	// An exclusion and a source are bounded as the service holds them (service.MaxFilterPrefixes,
+	// service.MaxFilterRunes): past the bound they are refused before anything is searched.
 	exclude, source, err := pathAndSource(q)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
@@ -231,29 +231,24 @@ func generatedRange(q url.Values) (after, before time.Time, err error) {
 	return after, before, nil
 }
 
-// The bounds of the excluded paths and the source are memory_search's: a prefix and a source
-// of 1 to 256 characters, at most 16 prefixes. The excluded paths are given once a prefix each; the source once.
-const (
-	maxExcludePrefixes = 16
-	maxPathSourceValue = 256
-)
-
-// pathAndSource reads the excluded paths and the source from the query and refuses what the tool refuses:
-// an exclusion or a source that is empty or over the bound, and more exclusions than are taken. The error
-// names the parameter and its bound, never a value.
+// pathAndSource reads the excluded paths and the source from the query and refuses what the tool refuses: an
+// exclusion or a source that is empty or over the bound, and more exclusions than are taken. The bounds are the
+// service's: a prefix and a source of 1 to service.MaxFilterRunes characters, at most service.MaxFilterPrefixes
+// prefixes. The excluded paths are given once a prefix each; the source once. The error names the parameter and
+// its bound, never a value.
 func pathAndSource(q url.Values) (exclude []string, source string, err error) {
 	exclude = q[paramExcludePathPrefixes]
-	if len(exclude) > maxExcludePrefixes {
-		return nil, "", fmt.Errorf("%s: at most %d", paramExcludePathPrefixes, maxExcludePrefixes)
+	if len(exclude) > service.MaxFilterPrefixes {
+		return nil, "", fmt.Errorf("%s: at most %d", paramExcludePathPrefixes, service.MaxFilterPrefixes)
 	}
 	for _, prefix := range exclude {
-		if n := utf8.RuneCountInString(prefix); n == 0 || n > maxPathSourceValue {
-			return nil, "", fmt.Errorf("%s: each is 1 to %d characters", paramExcludePathPrefixes, maxPathSourceValue)
+		if n := utf8.RuneCountInString(prefix); n == 0 || n > service.MaxFilterRunes {
+			return nil, "", fmt.Errorf("%s: each is 1 to %d characters", paramExcludePathPrefixes, service.MaxFilterRunes)
 		}
 	}
 	if q.Has(paramSource) {
-		if n := utf8.RuneCountInString(q.Get(paramSource)); n == 0 || n > maxPathSourceValue {
-			return nil, "", fmt.Errorf("%s: 1 to %d characters", paramSource, maxPathSourceValue)
+		if n := utf8.RuneCountInString(q.Get(paramSource)); n == 0 || n > service.MaxFilterRunes {
+			return nil, "", fmt.Errorf("%s: 1 to %d characters", paramSource, service.MaxFilterRunes)
 		}
 		source = q.Get(paramSource)
 	}
