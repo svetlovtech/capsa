@@ -2307,10 +2307,14 @@ func TestMemoryChanges(t *testing.T) {
 	assert.Equal(t, kept[len(kept)-1].(map[string]any)["cursor"], cut["next_cursor"], "the next page starts right after the last row kept")
 
 	// A budget that cannot hold one row is refused — not an empty page a
-	// client would read as "nothing changed".
+	// client would read as "nothing changed". The refusal is within the budget
+	// too (docs/mcp.md §4): under one this small its own text is cut, and its
+	// head names the budget.
 	tiny := New(f.svc, &Options{Version: testVersion, MaxResultBytes: 60})
 	te2 := &endpoint{t: t, url: served(t, tiny), token: f.plain[tokenReader]}
-	assert.Contains(t, te2.fails(toolMemoryChanges, `{"since":0}`), "cannot hold one change's row")
+	refused := te2.fails(toolMemoryChanges, `{"since":0}`)
+	assert.Contains(t, refused, "the byte budget (", "an error naming the budget, not an empty page")
+	assert.Contains(t, refused, markerAt, "the refusal's text is within the budget")
 	// A baseline needs no row: it fits anywhere.
 	assert.Empty(t, te2.must(toolMemoryChanges, `{}`)["changes"])
 
