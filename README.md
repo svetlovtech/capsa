@@ -348,7 +348,7 @@ capsa ships with one model, `pplx-embed-v2` at 1024 wide under recipe `v2`, and 
 
 By words a search asks no provider. By meaning it pays the query's embedding: with a local embeddings endpoint nothing is billed, with a hosted one the query's embedding is — and a repeated query reuses a cached vector.
 
-What the two providers are asked is counted: every call to the embeddings endpoint and to the reranker leaves its calls, errors, texts and the tokens the provider's answer reported on a row a day, and `GET /api/admin/usage` answers them ([the admin API](#admin-page-and-admin-api)). capsa estimates no token and knows no price: the dollars are an estimate at the price the operator names (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`); unset, the tokens stand alone.
+What the two providers are asked is counted: every call to the embeddings endpoint and to the reranker leaves its calls, errors, texts and the tokens the provider's answer reported on a row a day, and `GET /api/admin/usage` answers them ([the admin API](#admin-page-and-admin-api)). capsa estimates no token and knows no price: the dollars are an estimate at the price the operator names (`CAPSA_EMBEDDINGS_USD_PER_MTOK`, `CAPSA_RERANK_USD_PER_MTOK`); unset, the tokens stand alone. A `capsa eval run` is counted alike: the vectors it makes and the reranker it asks stand on the same rows as a server's and an import's, and a row does not say which command made the call.
 
 ## Security
 

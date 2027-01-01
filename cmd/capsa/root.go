@@ -95,7 +95,7 @@ func (c *cli) service() (*service.Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
-	svc, err := c.wire(st)
+	svc, err := c.wire(&c.cfg, st)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -115,15 +115,16 @@ func (c *cli) openStore(ctx context.Context, cfg *capsa.Config) (store.Store, po
 	return cfg.NewStore(ctx) //nolint:wrapcheck // the door's own error: NewStore has worded it under the setting's name, and no address is in it
 }
 
-// wire binds the meter to the store and builds the service. The provider is the
-// embeddings configuration's; a nil one searches by words only.
-func (c *cli) wire(st store.Store) (*service.Service, error) {
-	provider, err := c.cfg.NewProvider()
+// wire binds the meter to the store and builds the service over the configuration given — the process's own, or a
+// copy of it an eval's arm stands on: the one way a service of the CLI is wired, so a step of it is every command's.
+// The provider is the configuration's; a nil one searches by words only.
+func (c *cli) wire(cfg *capsa.Config, st store.Store) (*service.Service, error) {
+	provider, err := cfg.NewProvider()
 	if err != nil {
 		return nil, fmt.Errorf("embeddings configuration: %w", err)
 	}
-	c.cfg.Meter.Bind(st)
-	return c.cfg.NewService(st, provider, c.logger) //nolint:wrapcheck // its one error is the reranker's, worded with the setting's name already
+	cfg.Meter.Bind(st)
+	return cfg.NewService(st, provider, c.logger) //nolint:wrapcheck // its one error is the reranker's, worded with the setting's name already
 }
 
 func (c *cli) close() {
