@@ -57,11 +57,13 @@ func TestNewAndAPIForHost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, none, "no endpoint: no reranker")
 
-	// A refused address is quoted masked: a key may sit in its user info.
-	_, err = New(&Config{BaseURL: "ftp://operator:" + marker + "@example.invalid/v1"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "operator:***@example.invalid")
-	assert.NotContains(t, err.Error(), marker)
+	// A refused address is quoted masked: a key may sit in its user info — as the password, or as the user name.
+	for _, userinfo := range []string{"operator:" + marker, marker} {
+		_, err = New(&Config{BaseURL: "ftp://" + userinfo + "@example.invalid/v1"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "ftp://***@example.invalid/v1")
+		assert.NotContains(t, err.Error(), marker)
+	}
 
 	_, err = New(&Config{BaseURL: "tei:8080"})
 	require.Error(t, err, "not an http(s) URL")
