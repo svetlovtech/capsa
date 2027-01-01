@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **service, mcp** — `memory_changes` with a `path` that names no concept — `/`, `.md`, a space, `//`, every one inside the schema — is refused as an invalid path instead of answering the bundle's whole feed: narrowed to a path, the feed reads one concept's rows or an empty page where the bundle does not hold it, and a path that is no concept's is neither. The same from `since_time`.
+
 - **mcp** — `memory_search` refuses `open` beside `queries`: the call answered the `groups` as if `open` were absent — a group carries hits and no documents — so an argument a client sent was silently ignored. The refusal comes before any search is made and names the way on: one query with `open`, or the groups' paths through `memory_get`. `open: 0` stays what it is beside `query` — none ([docs/mcp.md](docs/mcp.md) §6).
 
 - **mcp** — `memory_links` says `truncated: true` where the byte budget left links of the page out, and only there: a whole page that is not the last said it too — the flag was set on every page but the last — so a client could not tell a page cut by the budget from a whole one. `has_more` and `next_cursor` say a page follows, as they did.
