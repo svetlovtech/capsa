@@ -47,6 +47,16 @@ func theVersionsSayWhatAnImportStoredLast(t *testing.T, newStore factory) {
 	empty, err := r.ImportBases(ctx, nil)
 	require.NoError(t, err)
 	assert.Empty(t, empty)
+
+	// The hashes an import compares carry the version each concept stands at: the import's write of a file is
+	// conditional on it.
+	hashes, err := r.StoredHashes(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]store.StoredConcept{
+		"a": {ID: imported.ID, Hash: three.ContentHash, Version: 3},
+		"b": {ID: native.ID, Hash: three.ContentHash, Version: 1},
+		"c": {ID: old.ID, Hash: one.ContentHash, Version: 1},
+	}, hashes)
 }
 
 // The prune takes back only what an import gave. A concept another way wrote, and one an import wrote and
