@@ -264,6 +264,68 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/pulse", opsWrite, "").status, "write is not read")
 }
 
+// A token's webhook is the whole installation's, as the tokens are: PUT /api/admin/tokens/{id}/webhook
+// refuses an admin token restricted to one base before the body is read — on a token of another base, on one
+// of its own and on an id that is no token's, so it learns none — and nothing changes: each webhook stands
+// as the administrator set it, and no answer carries a secret.
+func TestAdminTokenWebhookBundleRestriction(t *testing.T) {
+	st := teststore.Store(t)
+	svc, h, admin := adminOver(t, st)
+	for _, slug := range []string{slugOps, slugBeta} {
+		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q}`, slug)).status)
+	}
+	const address, elsewhere = "https://93.184.216.34/incoming", "https://93.184.216.34/elsewhere"
+
+	// A token of another base and one of the caller's own, each given a webhook by the administrator: the
+	// secret is shown the once, to the administrator alone.
+	type hooked struct{ id, secret string }
+	mint := func(name, slug string) hooked {
+		r := call(t, h, methodPOST, "/api/admin/tokens", admin, `{"name":"`+name+`","scopes":["read"],"bundles":["`+slug+`"],"webhook":"`+address+`"}`)
+		require.Equal(t, http.StatusCreated, r.status, r.raw)
+		id, hasID := r.obj()["id"].(string)
+		secret, hasSecret := r.obj()["webhook_secret"].(string)
+		require.True(t, hasID && hasSecret, r.raw)
+		require.True(t, webhookSecretForm.MatchString(secret), "the secret is shown the once, in its form")
+		return hooked{id, secret}
+	}
+	foreign, own := mint("foreign", slugBeta), mint("own", slugOps)
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	require.NoError(t, err)
+
+	path := func(id string) string { return "/api/admin/tokens/" + id + "/webhook" }
+	for _, c := range []struct {
+		name, id, body string
+	}{
+		{"set on a token of another base", foreign.id, `{"url":"` + elsewhere + `"}`},
+		{"clear a token of another base", foreign.id, `{}`},
+		{"set on a token of its own base", own.id, `{"url":"` + elsewhere + `"}`},
+		{"clear a token of its own base", own.id, `{}`},
+		{"an id that is no token's", "no-such-id", `{"url":"` + elsewhere + `"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := call(t, h, "PUT", path(c.id), restricted, c.body)
+			assert.Equal(t, http.StatusForbidden, r.status, r.raw)
+			assert.Len(t, r.obj(), 1, "the refusal alone, no view of a token: %s", r.raw)
+			assert.NotContains(t, r.raw, "webhook_secret", "no answer carries a secret")
+			assert.NotContains(t, r.raw, foreign.secret)
+			assert.NotContains(t, r.raw, own.secret)
+		})
+	}
+
+	// Nothing changed: each webhook stands as the administrator set it.
+	for _, tok := range []hooked{foreign, own} {
+		row, err := st.GetToken(t.Context(), tok.id)
+		require.NoError(t, err)
+		assert.Equal(t, address, row.WebhookURL, "the address of %s stands", tok.id)
+		assert.Equal(t, tok.secret, row.WebhookSecret, "the secret of %s stands", tok.id)
+	}
+
+	// The administrator's own token goes through: the door refuses the restriction alone.
+	r := call(t, h, "PUT", path(foreign.id), admin, `{"url":"`+address+`"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.NotEqual(t, foreign.secret, r.obj()["webhook_secret"], "a new secret at the change")
+}
+
 // TestAdminForeignBundleIsUnknown walks every line of the admin API that takes a bundle's slug. A
 // token restricted to another bundle gets 404 on each, a read and a write alike, with the body the
 // same route answers a slug that does not exist: the token learns no slug it was not given. Its own
