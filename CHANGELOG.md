@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **mcp** — `memory_links` says `truncated: true` where the byte budget left links of the page out, and only there: a whole page that is not the last said it too — the flag was set on every page but the last — so a client could not tell a page cut by the budget from a whole one. `has_more` and `next_cursor` say a page follows, as they did.
+
 - **store** — a blob written while a file store is set (`CAPSA_FILES_DIR`, `CAPSA_S3_BUCKET`) writes its audit row, as a blob in the column does: the row `blob.put` — the hash, the size and the type, never a byte — stood in the column's branch of the write alone, so a Document's source stored under a file store, and a source an import stores, left no row in the administrator's log (`GET /api/admin/audit`). The row is now the write's wherever its bytes went: in the write's own transaction, before the concept's own row when a file lands with its concept, and none for bytes that stand already.
 
 - **api** — the document of the two doors marks the reads' query `path` optional, as the route reads it: absent, the listing of every document. The generator marked every query parameter named `path` required; the parameter carries its requiredness on the line that names it now — the review's mark, the card's editor and the tasks' journal keep theirs, their handlers refusing a request without the path.
