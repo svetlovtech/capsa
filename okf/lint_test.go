@@ -513,6 +513,13 @@ func TestLintSharedTitleNamesTheGroupOnce(t *testing.T) {
 				`b.md:3:CAPSA-I017 → the title "Harbor" is also the title of "d.md"` + tail,
 				`c.md:3:CAPSA-I017 → the title "fleet" is also the title of 1 other concept` + tail,
 				`d.md:3:CAPSA-I017 → the title "harbor" is also the title of 1 other concept` + tail}},
+		// "a" sorts before "a-", its id's prefix; "a.md" sorts after "a-.md", a hyphen being under a dot. The group
+		// follows the paths the report sorts by, which is where its first concept is read.
+		{name: "a prefix and a hyphen: the group is in path order, not in id order",
+			files: map[string]string{aName: note("Roll out the fleet"), "a-.md": note("Roll out the fleet")},
+			want: []string{
+				`a-.md:3:CAPSA-I017 → the title "Roll out the fleet" is also the title of "a.md"` + tail,
+				`a.md:3:CAPSA-I017 → the title "Roll out the fleet" is also the title of 1 other concept` + tail}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string

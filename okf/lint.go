@@ -643,6 +643,9 @@ func (l *linter) sharedTitles() {
 		if len(g) < 2 {
 			continue
 		}
+		// The group follows its paths, the order the report sorts by: an id's order is not its path's — "a"
+		// sorts under "a-", and "a.md" over "a-.md".
+		slices.SortFunc(g, func(a, b *conceptSummary) int { return strings.Compare(a.id+".md", b.id+".md") })
 		paths := make([]string, len(g))
 		for i, c := range g {
 			paths[i] = c.id + ".md"
