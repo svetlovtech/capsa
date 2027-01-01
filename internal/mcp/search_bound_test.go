@@ -110,7 +110,8 @@ func TestSearchQueryOverItsBoundIsSearchedOnBothTransports(t *testing.T) {
 
 // Every string argument with a maxLength in a listed tool's schema is refused
 // over it before the SDK reads it: the answer is an isError one that names the
-// argument, its length and the bound, and carries no word of the value. The
+// argument, its length and the bound, and carries no word of the value. An
+// element of an array of strings is refused the same way, by its place. The
 // search's query carries no maxLength — its bound is the service's cut.
 func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 	f := newFixture(t)
@@ -123,18 +124,29 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 	for _, tool := range env.Result.Tools {
 		var props map[string]struct {
 			MaxLength int `json:"maxLength"`
+			// An element of a property that is an array of strings is bounded as the property would be.
+			Items struct {
+				MaxLength int `json:"maxLength"`
+			} `json:"items"`
 		}
 		raw, err := json.Marshal(tool.InputSchema["properties"])
 		require.NoError(t, err)
 		require.NoError(t, json.Unmarshal(raw, &props), tool.Name)
 		for _, name := range slices.Sorted(maps.Keys(props)) {
-			limit := props[name].MaxLength
+			limit, place := props[name].MaxLength, name
+			if limit == 0 {
+				limit, place = props[name].Items.MaxLength, name+"[0]"
+			}
 			if limit == 0 {
 				continue
 			}
 			bounded++
 			over := marker + strings.Repeat("a", limit)
-			args, err := json.Marshal(map[string]string{name: over})
+			var value any = over
+			if place != name {
+				value = []string{over}
+			}
+			args, err := json.Marshal(map[string]any{name: value})
 			require.NoError(t, err)
 			status, raw := e.request("tools/call", `{"name":"`+tool.Name+`","arguments":`+string(args)+`}`)
 			if len(over) >= maxRequestBytes {
@@ -151,7 +163,7 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			assert.Nil(t, answer.Error, "%s.%s: an answer, not a protocol error", tool.Name, name)
 			assert.True(t, answer.Result.IsError, "%s.%s is refused", tool.Name, name)
 			text, _ := answer.Result.Content[0]["text"].(string)
-			want := "Error: " + tool.Name + ": " + name + ": " + strconv.Itoa(len(over)) + " characters, at most " + strconv.Itoa(limit)
+			want := "Error: " + tool.Name + ": " + place + ": " + strconv.Itoa(len(over)) + " characters, at most " + strconv.Itoa(limit)
 			assert.Equal(t, want, text, tool.Name+"."+name)
 			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the value", tool.Name, name)
 		}
@@ -164,8 +176,13 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 	// task_update's assign; task_update's note, a closing note of at most 2000 characters, joined them
 	// last; memory_read's query, the question each document is read by, at most 8192 characters, joined
 	// them after; memory_digest's cursor, memory_changes' own bound, joined them last of all;
-	// memory_diff's path and cursor, a concept's path and a page's cursor, joined them after.
-	assert.Equal(t, 21, bounded, "the bounded arguments of the writer's catalog")
+	// memory_diff's path and cursor, a concept's path and a page's cursor, joined them after. A bundle is a
+	// slug, at most 100 characters by the service's grammar: every tool that takes one bounds it — twenty
+	// built-ins and the tasks plugin's five — for a refusal by the service would quote the name asked. A
+	// section, a heading as the file writes it, is at most 4096 characters on memory_get, memory_read and
+	// memory_edit: memory_get's refusal of a heading the file has not quotes it. An element of the excluded
+	// paths is bounded on memory_search, memory_context and memory_deprecate, and refused by its place.
+	assert.Equal(t, 52, bounded, "the bounded arguments of the writer's catalog")
 
 	// under carries no maxLength, as rename does: its bound is the request's own, and on this door the body
 	// stands over it before an argument is read — the answer names that bound, never a word of the value.

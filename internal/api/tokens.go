@@ -175,9 +175,14 @@ type tokenWebhookClearedView struct {
 	Cleared bool `json:"cleared"`
 }
 
-// setTokenWebhook sets or changes a token's webhook — an administrator's alone, as the service rules it. The
-// body is {"url": …}; an absent or empty url clears the webhook. The secret is answered here the once.
+// setTokenWebhook sets or changes a token's webhook — an administrator's alone. The token named is any
+// token's, so the route is the whole installation's: a bearer restricted to some bases is refused at the
+// door, before the body is read, and the service then rules the session's role. The body is {"url": …}; an
+// absent or empty url clears the webhook. The secret is answered here the once.
 func (h *Handler) setTokenWebhook(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
 	var req tokenWebhookBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)

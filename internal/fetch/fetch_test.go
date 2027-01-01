@@ -203,6 +203,37 @@ func TestANameToAPrivateAddress(t *testing.T) {
 	assert.Zero(t, hits.Load())
 }
 
+// A refused address is named by its host and the rule alone: the address the resolver answered never reaches
+// the text. A refusal is read in the transcript, where the text that asked for the name reads too, and the
+// address maps the network behind the server for whoever reads it there; the host and the rule are what the
+// caller acts on. The struct keeps the address for an operator's line.
+func TestARefusedAddressNamesTheHostAndTheRuleAlone(t *testing.T) {
+	cases := []struct{ name, host, addr, why, head string }{
+		{"a private range", "db.internal", "10.2.3.4", "in a private range", "10.2.3"},
+		{"a cloud's metadata address", "metadata.internal", "169.254.169.254", "link-local", "169.254.169"},
+		{"the loopback", "cache.internal", "127.0.0.1", "loopback", "127.0.0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o := Options{MaxBytes: kib, Timeout: 10 * time.Second}
+			o.Lookup = func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr(tc.addr)}, nil
+			}
+			res, err := Fetch(context.Background(), "http://"+tc.host+"/x.pdf", o)
+			require.Nil(t, res)
+			refused := refusedBy(t, err)
+			assert.Equal(t, tc.host, refused.Host)
+			assert.Equal(t, tc.addr, refused.Addr.String(), "the struct keeps the address for an operator's line")
+			assert.Equal(t, tc.why, refused.Why)
+			text := err.Error()
+			assert.Contains(t, text, tc.host, "the host is named")
+			assert.Contains(t, text, tc.why, "the rule is named")
+			assert.NotContains(t, text, tc.addr, "the resolved address is not in the text")
+			assert.NotContains(t, text, tc.head, "nor its first three octets")
+		})
+	}
+}
+
 func TestAResolutionThatFails(t *testing.T) {
 	s := fixture(t, hello(&atomic.Int32{}))
 	o := allowed(t, s)
