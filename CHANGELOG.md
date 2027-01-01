@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **store** — a blob written while a file store is set (`CAPSA_FILES_DIR`, `CAPSA_S3_BUCKET`) writes its audit row, as a blob in the column does: the row `blob.put` — the hash, the size and the type, never a byte — stood in the column's branch of the write alone, so a Document's source stored under a file store, and a source an import stores, left no row in the administrator's log (`GET /api/admin/audit`). The row is now the write's wherever its bytes went: in the write's own transaction, before the concept's own row when a file lands with its concept, and none for bytes that stand already.
+
 - **api** — the document of the two doors marks the reads' query `path` optional, as the route reads it: absent, the listing of every document. The generator marked every query parameter named `path` required; the parameter carries its requiredness on the line that names it now — the review's mark, the card's editor and the tasks' journal keep theirs, their handlers refusing a request without the path.
 
 - **mcp** — a line of stdin the bridge and the hub read is bounded — 4 MiB, the number a request body is bounded by at the server's door: a line over it is dropped up to its newline and counted with the lines that are not messages, and the next line is carried. Before, `ReadBytes` collected a line of any length whole: a byte stream with no newline was buffered whole before anything refused it.
