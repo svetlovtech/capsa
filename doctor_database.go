@@ -226,11 +226,9 @@ func (r *Report) checkIndex(ctx context.Context, db *sql.DB, width uint, half bo
 		return nil
 	}
 	const op = "index"
-	st, err := toSchemaWith(ctx, db, width, postgres.Options{VectorHalf: half})
-	if st != nil {
-		_ = st.Close()
-	}
-	if err != nil {
+	// The store built here wraps the pool the doctor holds and is not closed by the check: the doctor closes
+	// the pool once, at its end, and the checks after this one read through it.
+	if _, err := toSchemaWith(ctx, db, width, postgres.Options{VectorHalf: half}); err != nil {
 		if cutOff(err) {
 			return fmt.Errorf("doctor: %w", err)
 		}
