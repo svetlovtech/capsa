@@ -117,10 +117,6 @@ linters:
           - errcheck
           - wrapcheck
           - noctx
-      - path: tests/
-        linters:
-          - gosec
-          - wrapcheck
 
 formatters:
   enable:
