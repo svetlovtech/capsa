@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -178,6 +179,130 @@ func TestAnImportThatFailsBeforeAnyWriteWritesNoRow(t *testing.T) {
 	require.NotNil(t, st)
 	assert.Zero(t, st.changed())
 	assertImportRows(t, svc, lr, 1)
+}
+
+// importCut is where a cuttingStore ends an import's context.
+type importCut uint8
+
+const (
+	// afterTheFiles ends it as the table of the acronyms is asked for — once the files are stored, before the
+	// pass and the row. The request goes to the store under a context already ended, and the run fails there.
+	afterTheFiles importCut = iota
+	// beforeTheRow ends it as the pass that follows the files answers its last request: the run's row is next.
+	beforeTheRow
+)
+
+// cuttingStore is a store that ends the import's context where its cut says: the caller's end — a client of
+// the HTTP door that left, a shutdown, a deadline — landing after a write is in. Every other read and write
+// goes through to the store it wraps.
+type cuttingStore struct {
+	store.Store
+	cut importCut
+	end context.CancelFunc
+}
+
+// PutAcronyms is asked for once the files are stored, before the pass and the row.
+func (c *cuttingStore) PutAcronyms(ctx context.Context, bundleID, path string, version int, pairs []store.AcronymPair) (int, error) {
+	if c.cut == afterTheFiles {
+		c.end()
+	}
+	return c.Store.PutAcronyms(ctx, bundleID, path, version, pairs)
+}
+
+// CountPendingChunks is the pass's last request: the run's row follows it.
+func (c *cuttingStore) CountPendingChunks(ctx context.Context, bundleID, model string) (int, error) {
+	n, err := c.Store.CountPendingChunks(ctx, bundleID, model)
+	if c.cut == beforeTheRow {
+		c.end()
+	}
+	return n, err
+}
+
+// A run whose context ends after a write landed keeps what it wrote, and its row stands: the change feed is
+// how what a run stored is learned, and no later command writes the row back — the same command finds the
+// files stored and writes none. A run that fails after its files are stored answers the context's error with
+// complete:false, and its row says so; a run that did all its work and lost its caller between the pass and
+// the row answers no error, and its row says complete:true. Each for a base the run makes and for one an
+// earlier import stored.
+func TestAnImportCancelledAfterAWriteWritesItsRow(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stored bool
+		cut    importCut
+		// created and updated are what the run stored; rows, how many of the import's rows stand after it.
+		created, updated, rows int
+	}{
+		{name: "a base the run makes, its context ended after the files", cut: afterTheFiles, created: 3, rows: 1},
+		{name: "a stored base, its context ended after the files", stored: true, cut: afterTheFiles, updated: 1, rows: 2},
+		{name: "a base the run makes, its context ended before the row", cut: beforeTheRow, created: 3, rows: 1},
+		{name: "a stored base, its context ended before the row", stored: true, cut: beforeTheRow, updated: 1, rows: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo, _ := faultService(t)
+			root := writeFiles(t, map[string]string{
+				fileNameA: "---\ntype: Note\ntitle: A\n---\n# A\n\nA.\n",
+				fileNameB: "---\ntype: Note\ntitle: B\n---\n# B\n\nB.\n",
+				"c.md":    "---\ntype: Note\ntitle: C\n---\n# C\n\nC.\n",
+			})
+			if tc.stored {
+				_, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+				require.NoError(t, err)
+				assertImportRows(t, svc, repo, 1)
+				// The first file changed: the run stores it again, an update.
+				require.NoError(t, writeFile(root, fileNameA, "---\ntype: Note\ntitle: A\n---\n# A\n\nChanged.\n"))
+			}
+
+			cs := &cuttingStore{Store: repo, cut: tc.cut}
+			cutting := New(cs, nil, svc.logger, svc.cfg)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cs.end = cancel
+
+			st, err := cutting.ImportBundle(ctx, "import", root, "kb", false, false)
+			require.NotNil(t, st, "what was stored comes back with the answer")
+			if tc.cut == afterTheFiles {
+				require.ErrorIs(t, err, context.Canceled, "the run fails on its context's end")
+				assert.False(t, st.Complete)
+			} else {
+				require.NoError(t, err, "the run's work was done: its caller alone ended")
+				assert.True(t, st.Complete)
+			}
+			assert.Equal(t, tc.created, st.Created)
+			assert.Equal(t, tc.updated, st.Updated)
+
+			// What the run wrote stands: the three files, the first as its new version where it changed.
+			reader := token(t, svc, store.ScopeRead)
+			for _, p := range []string{"a", "b", "c"} {
+				v, err := svc.GetConcept(t.Context(), reader, "kb", p)
+				require.NoError(t, err, "%s is stored", p)
+				want := 1
+				if p == "a" && tc.updated == 1 {
+					want = 2
+				}
+				assert.Equal(t, want, v.Version, p)
+			}
+			assertImportRows(t, cutting, repo, tc.rows)
+
+			// The last of the import's rows says what its run did, and whether the run is complete.
+			entries := auditEntries(t, repo)
+			var last *store.AuditEntry
+			for i := range entries {
+				if entries[i].Action == auditBundleImport && (last == nil || entries[i].ID > last.ID) {
+					last = &entries[i]
+				}
+			}
+			require.NotNil(t, last, "the run's row stands")
+			var detail struct {
+				Complete bool `json:"complete"`
+				Created  int  `json:"created"`
+				Updated  int  `json:"updated"`
+			}
+			require.NoError(t, json.Unmarshal(last.Detail, &detail))
+			assert.Equal(t, tc.cut == beforeTheRow, detail.Complete, "the row says whether its run is complete")
+			assert.Equal(t, tc.created, detail.Created)
+			assert.Equal(t, tc.updated, detail.Updated)
+		})
+	}
 }
 
 // An import that changes nothing between two exports of a delta leaves the delta as it was: no
