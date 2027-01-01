@@ -511,6 +511,10 @@ read as before.
   the home's server, under its name, the home loaded first. One the server
   lacks is made before anything is loaded, from the template, by a role with
   `CREATEDB`; a template that is missing is stood first as a start stands it.
+  Each database is loaded in one transaction of its own, and a failure at a
+  later one leaves the ones before it restored — one the run made as one that
+  stood before it: the error names every database by its state, and what the
+  run made and did not restore is taken back.
   An archive that holds a base's database is refused where the setting is `off`
   ([hardening.md](hardening.md)).
 - **The archive's format.** The manifest's `format` is 2: every table's bytes
@@ -1703,7 +1707,9 @@ error and no audit row carries either. An audit row names the user by its id.
 - `CreateUser` reads the login first. A creator that raced another is refused
   by `users_by_login`, with the same `ErrLoginTaken`.
 - `SetUserDisabled` writes nothing for the state the user is in already: no
-  row, and `disabled_at` keeps its first time.
+  row, and `disabled_at` keeps its first time. A door is closed behind the
+  same count as a demotion (`ErrLastAdmin`): the last admin who can sign in is
+  never disabled.
 - `DeleteSession` judges nothing. `DeleteUserSessions` writes one row, when
   something went.
 - `SetUserPassword` writes the hash and, unless it is told to keep them, deletes
@@ -1721,10 +1727,16 @@ error and no audit row carries either. An audit row names the user by its id.
   gave.
 - `CreateUserAs` makes the user and its grants under one audit row. A role is
   never written outside the two: the check refuses it.
-- `SetUserRole` is one statement. Its `admins` CTE locks every admin in id order
-  and counts them where they stand, so two admins demoting themselves at once
-  leave one (`ErrLastAdmin`); a user is made only where a base is given
-  (`ErrUserNoBundle`). A role already the user's moves nothing and writes no row.
+- `SetUserRole` and `SetUserDisabled` are one statement each, behind the same
+  `admins` CTE: it locks every admin who can sign in — of the role `admin` and
+  not disabled — in id order and counts them where they stand, on the row as
+  the request that held it left it and never on the snapshot the statement
+  began with. A demotion and a disabling move only where another such admin
+  stands, or where the user is not one: two admins demoting themselves at once
+  leave one (`ErrLastAdmin`), a demotion and a disabling at once leave one, a
+  disabled admin is demoted and a user of role `user` is disabled whatever
+  admins stand. A user is made only where a base is given (`ErrUserNoBundle`).
+  A role already the user's moves nothing and writes no row.
 - `SetUserBundles` is one statement in three parts: a grant outside the list
   goes, one of the list that stands not comes in, and a grant whose level moved
   is a move — the count of what moved decides the audit row, so the same bases

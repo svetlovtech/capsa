@@ -10,7 +10,7 @@ and what is not. Nothing here promises a row that says **not built**.
 
 | Role | What it is | What is built |
 |---|---|---|
-| **admin** | A user whose role is `admin`. The installation is theirs: every base and the routes of the installation. There may be many; the last one is never demoted. | All of it. |
+| **admin** | A user whose role is `admin`. The installation is theirs: every base and the routes of the installation. There may be many; the last one who can sign in — an enabled one — is never demoted and never disabled. | All of it. |
 | **owner** of a base | A member whose grant on that base is at `owner`. One user is the owner of a base and a reader of another: the level is on the grant, not on the user. | The base is read and stored in, as for a member at `write`, and a token is made for a member of it (the section on a token for an account). The owner's own hand on the members, on the record and on the life of the base is the section of that name. |
 | **user** of a base | A member whose grant on that base is at `read` or `write`. | At `read` the base is read; at `write` it is stored in too. |
 
@@ -50,7 +50,7 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | See every base | yes | the bases they are given, each with their level | a token restricted to some bases: those alone |
 | Make a base · delete a base | yes · yes | no (403) · a base they own, under `?confirm=<slug>` (400 without it); a base they are given below `owner` 403, another 404 | `admin` · `admin` |
 | Users: make one, disable and enable, the role, a new password, the bases and their levels | yes: the six routes under `/api/admin/users` — the command line's calls over HTTP, with the same refusals and the same audit rows | no (403) | `admin` |
-| Make an admin, demote one (never the last) | `PUT /api/admin/users/{login}/role`, or `capsa user role` | no (403) | `admin` |
+| Make an admin, demote one (never the last who can sign in) | `PUT /api/admin/users/{login}/role`, or `capsa user role` | no (403) | `admin` |
 | Plugins: see which are on, turn one | yes: `GET /api/admin/plugins` and `PUT /api/admin/plugins/{id}` — 409 while `CAPSA_PLUGINS` names the plugins, for the configuration is the whole truth ([plugins](plugins.md)) | no (403) | `admin` |
 | Tokens of the installation: list, make, revoke | yes | no (403): the token routes answer the session's own account alone (the section on a token for an account) | `admin` |
 | A token's webhook: set, change or clear | yes: `PUT /api/admin/tokens/{id}/webhook`; an empty `url` clears | no (403) | `admin` |
