@@ -27,7 +27,7 @@ import (
 // cliRun drives the CLI in process the way main does; the status is 0, 2 for a usage error, 1 for anything else.
 func cliRun(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	root := newRootCmd()
+	root, c := newRootCmd()
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &usageError{err: err} })
 	var out bytes.Buffer
 	root.SetOut(&out)
@@ -38,6 +38,7 @@ func cliRun(t *testing.T, args ...string) (string, error) {
 	stdout := os.Stdout
 	os.Stdout = f
 	runErr := root.Execute()
+	c.close()
 	os.Stdout = stdout
 	raw, _ := os.ReadFile(f.Name())
 	require.NoError(t, f.Close())
