@@ -395,3 +395,47 @@ func TestFixBundleStopsWhereAWriteFails(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []store.Neighbor{{Path: notePathB, Type: f.get(t, notePathB).Type, Title: f.get(t, notePathB).Title, Kind: "link", Out: true}}, nb)
 }
+
+// A concept another hand wrote between the run's listing and its write is not written over: its write carries the
+// version the listing read, so the store refuses it, and the run ends there, naming the concept, as it does at a
+// claimed task. The fixes before it stand, the agent's text stands, and no row is written for the run.
+func TestFixBundleStopsAtAConceptWrittenAfterItsListing(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	owner := token(t, svc, store.ScopeWrite)
+	for p, content := range map[string]string{
+		"notes/a": "---\ntype: Note\n---\n# notes/a\n\nText of notes/a.\n",
+		"notes/b": "---\ntype: Note\n---\n# notes/b\n\nText of notes/b.\n",
+	} {
+		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, p, content)
+		require.NoError(t, err, p)
+	}
+	fixer, agent := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
+	_, fixed, err := svc.FixBundle(t.Context(), fixer, f.slug, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/a", "notes/b"}, pathsOf(fixed), "the plan is over the two concepts")
+
+	// The other hand: an agent's edit of notes/b lands once the apply has listed the bundle, before its first write.
+	const edited = "---\ntype: Note\n---\n# notes/b\n\nText of notes/b.\n\nAn agent's line.\n"
+	written := false
+	svc.repo = &listingDoor{Store: f.repo, step: func() {
+		if written {
+			return
+		}
+		written = true
+		_, _, err := svc.PutConcept(t.Context(), agent, f.slug, "notes/b", edited)
+		require.NoError(t, err)
+	}}
+
+	_, fixed, err = svc.FixBundle(t.Context(), fixer, f.slug, true)
+	assert.Equal(t, edited, f.get(t, "notes/b").Content, "the agent's text stands")
+	require.ErrorIs(t, err, store.ErrVersionConflict)
+	assert.EqualError(t, err, "fix notes/b: "+store.ErrVersionConflict.Error()+": notes/b is at version 2, not 1", "the run ends at the concept, naming it and the two versions")
+	assert.Equal(t, []FixedConcept{{Path: "notes/a", Applied: []string{"add title from the first heading", "add description from the first prose line"}, Version: 2}}, fixed,
+		"the fix before it stands; the run stops at the concept")
+	assert.Equal(t, 2, f.get(t, "notes/a").Version)
+	assert.Equal(t, 2, f.get(t, "notes/b").Version, "the agent's is the last version")
+	assert.Equal(t, agent.Name, f.versions(t, "notes/b")[0].Actor)
+	assert.Len(t, f.versions(t, "notes/b"), 2, "the run wrote no version over the agent's")
+	assert.Nil(t, auditOf(auditEntries(t, f.repo), "bundle.lint_fix", ""), "and no row for the run")
+}

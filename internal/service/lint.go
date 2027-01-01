@@ -45,7 +45,7 @@ func (s *Service) LintBundle(ctx context.Context, tok *store.Token, slug string,
 		}
 		return snap.lintReport(), nil
 	}
-	b, scan, err := s.storedBundle(ctx, tok, slug)
+	b, scan, _, err := s.storedBundle(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -63,14 +63,15 @@ func (s *Service) lintBundleAs(ctx context.Context, slug string, opts okf.LintOp
 
 // FixBundle applies the safe fixes to a stored bundle: a dry run returns what would change and
 // writes nothing; apply stores each fixed concept as a new version through PutConcept, under the
-// calling token, and audits bundle.lint_fix. Applying takes the write scope; the service checks it.
+// calling token and under the version the run read the concept at, and audits bundle.lint_fix.
+// Applying takes the write scope; the service checks it.
 func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
 	if apply {
 		if err := mayWrite(tok); err != nil {
 			return nil, nil, err
 		}
 	}
-	b, scan, err := s.storedBundle(ctx, tok, slug)
+	b, scan, rows, err := s.storedBundle(ctx, tok, slug)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -83,7 +84,7 @@ func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, 
 	// Nothing is written until every fix is known to apply: a refused write
 	// changes nothing — rather than the concepts before it, and no row for
 	// the run.
-	planned, err := planFixes(scan)
+	planned, err := planFixes(scan, rows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -109,8 +110,13 @@ func (s *Service) FixBundleAs(ctx context.Context, actor, slug string, apply boo
 }
 
 // planFixes is what a run would store, in the scan's order: every concept with the fixes the linter's
-// fixer applies to its content, and the file it becomes. The list is empty, not nil, when there is none.
-func planFixes(scan *okf.Bundle) ([]plannedFix, error) {
+// fixer applies to its content, the file it becomes, and the version the listing read the concept at — the
+// one its write expects. The list is empty, not nil, when there is none.
+func planFixes(scan *okf.Bundle, rows []store.ConceptContent) ([]plannedFix, error) {
+	versions := make(map[string]int, len(rows))
+	for _, r := range rows {
+		versions[r.Path] = r.Version
+	}
 	planned := []plannedFix{}
 	for _, r := range scan.Concepts {
 		content, applied, err := fixedContent(r.ID, r.Dir, []byte(r.Content))
@@ -120,7 +126,7 @@ func planFixes(scan *okf.Bundle) ([]plannedFix, error) {
 		if len(applied) == 0 {
 			continue
 		}
-		planned = append(planned, plannedFix{fixed: FixedConcept{Path: r.ID, Applied: applied}, concept: r, content: string(content)})
+		planned = append(planned, plannedFix{fixed: FixedConcept{Path: r.ID, Applied: applied}, concept: r, content: string(content), version: versions[r.ID]})
 	}
 	return planned, nil
 }
@@ -161,21 +167,24 @@ func (s *Service) storeFixes(ctx context.Context, tok *store.Token, slug string,
 	return wrote, nil
 }
 
-// plannedFix is one fix a run will store: what the run answers for the concept, the concept and
-// its fixed file.
+// plannedFix is one fix a run will store: what the run answers for the concept, the concept, its
+// fixed file, and the version the listing read the concept at.
 type plannedFix struct {
 	fixed   FixedConcept
 	concept *okf.Concept
 	content string
+	version int
 }
 
 // applyFixes stores each planned fix as a new version under the token, and the version it wrote
-// goes on the fix. Each write carries the concept's own links in its request, so there is nothing
-// to rebuild at the end. When a write fails, the concepts before it stand.
+// goes on the fix. A write carries the version the listing read the concept at, so a concept
+// written since then is not written over: the store refuses it, and the run ends there, naming
+// it. Each write carries the concept's own links in its request, so there is nothing to rebuild
+// at the end. When a write fails, the concepts before it stand.
 func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug string, planned []plannedFix) (int, error) {
 	wrote := 0
 	for i, p := range planned {
-		v, _, err := s.PutConcept(ctx, tok, slug, p.concept.ID, p.content)
+		v, _, err := s.PutConcept(ctx, tok, slug, p.concept.ID, p.content, ExpectVersion(p.version))
 		if err != nil {
 			return wrote, fixErr(p.concept.ID, err)
 		}
@@ -254,21 +263,22 @@ func (s *Service) LintContent(conceptPath, content string, opts okf.LintOptions)
 }
 
 // storedBundle resolves the slug, checks the token and reads the bundle the
-// way the linter needs it: every concept with its content, parsed.
-func (s *Service) storedBundle(ctx context.Context, tok *store.Token, slug string) (b *store.Bundle, scan *okf.Bundle, err error) {
+// way the linter needs it: every concept with its content, parsed — and beside the scan the listing's
+// rows, whose versions a fix's writes expect.
+func (s *Service) storedBundle(ctx context.Context, tok *store.Token, slug string) (b *store.Bundle, scan *okf.Bundle, rows []store.ConceptContent, err error) {
 	if b, err = s.bundle(ctx, slug); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := visible(tok, b); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	rows, err := repo.ListConceptContents(ctx, b.Slug)
+	rows, err = repo.ListConceptContents(ctx, b.Slug)
 	if err != nil {
-		return nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
+		return nil, nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
 	}
 	scan = &okf.Bundle{Version: b.OKFVersion, Manifest: bundleManifest(b)}
 	for _, r := range rows {
@@ -282,5 +292,5 @@ func (s *Service) storedBundle(ctx context.Context, tok *store.Token, slug strin
 			scan.Concepts = append(scan.Concepts, c)
 		}
 	}
-	return b, scan, nil
+	return b, scan, rows, nil
 }
