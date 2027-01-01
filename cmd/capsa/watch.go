@@ -59,6 +59,11 @@ var (
 	// The archive ends cut, so the door stores nothing of it and prunes for no absence the walk did not see;
 	// the state stands and the folder is walked again.
 	errFolderMoved = errors.New("a file moved between the walk and the pack; nothing was sent, the folder is walked again")
+	// errUnread is a file of the folder the walk could not read, under --prune. The archive would stand
+	// without it, and the door would take its concept to the trash for an absence that is not one: nothing
+	// is sent — the import of a directory is refused on the same file — and the state stands.
+	errUnread = errors.New("was not read: under --prune the archive would stand without it and its concept would go to the " +
+		"trash; nothing was sent and the state stands — make the file readable, or watch without --prune")
 )
 
 // stoppedError is the token's own refusal: the watch ends on it and the state stands as it was.
@@ -225,7 +230,8 @@ func sourceSize(rel string, d fs.DirEntry) (int64, bool) {
 
 // walkFolder reads the folder as the import's scan reads it and hashes every Markdown file. A file that
 // cannot be read is counted by its path and sent never: one vanishing under an atomic save is read by the
-// next walk.
+// next walk. Under --prune such a file holds the pass's archive (errUnread): the door would prune by its
+// absence.
 func walkFolder(dir string, cache *sourceCache) (snapshot, error) {
 	s := snapshot{sums: map[string]string{}, sizes: map[string]int64{}, sources: map[string]int64{}, srcs: map[string]sourceFile{}, cache: cache}
 	err := walkFiles(dir, func(rt *os.Root, rel string, d fs.DirEntry) error {
@@ -370,7 +376,8 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, 
 // what differs and leaves the rest, so the pass's own comparison says only whether to send. The state
 // becomes the walk's snapshot after a pass the door completed — and only then: what was not stored must be
 // sent again. A file gone from the folder is dropped from the state and deprecates nothing, unless
-// --prune asked the door to take it.
+// --prune asked the door to take it. A file the walk could not read is in no archive: under --prune nothing
+// is sent while one stands (errUnread), for the door would take its concept as gone.
 func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	started := time.Now()
 	w.trashed = nil // the listing is a pass's own: a refusal of it is not the pass after's
@@ -431,6 +438,12 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 			return n, errNothingToSend
 		}
 		return n, w.save()
+	}
+	if w.prune && len(now.unread) > 0 {
+		// The archive would stand without a file the walk saw, and the door — asked to prune — would take
+		// its concept to the trash for an absence that is not one. Nothing is sent, as the import of a
+		// directory is refused on a file it cannot read; the state stands and the folder is walked again.
+		return n, fmt.Errorf("%s: %w", strings.Join(now.unread, ", "), errUnread)
 	}
 	st, pack, err := w.post(ctx, now)
 	if err != nil {
@@ -688,10 +701,11 @@ func putHashed(tw *tar.Writer, rt *os.Root, rel, sum string, size int64) error {
 
 // once is one pass: `--once`, the way of a cron, and `--dry-run`, which walks and reports and sends
 // nothing. The line is printed whatever the pass found; the paths of what could not be read follow it.
-// A file that moved under the pass is said alone: nothing was sent, and there are no counts to print.
+// A file that moved under the pass, or one that could not be read under --prune, is said alone: nothing was
+// sent, and there are no counts to print.
 func (w *watch) once(ctx context.Context, out io.Writer, dry bool) error {
 	n, err := w.pass(ctx, dry)
-	if errors.Is(err, errFolderMoved) || errors.Is(err, errSourceMoved) {
+	if errors.Is(err, errFolderMoved) || errors.Is(err, errSourceMoved) || errors.Is(err, errUnread) {
 		_, _ = fmt.Fprintf(out, "watch %s: %v\n", w.slug, err)
 		return err
 	}
@@ -727,9 +741,9 @@ func (w *watch) report(out io.Writer, n *watchCounts) {
 func over(ctx context.Context) bool { return ctx.Err() != nil }
 
 // run is the watch: a first pass, then a pass whenever the folder wakes it — an event, then the quiet
-// window — and at least every interval, until the context ends. A pass the door did not complete is taken
-// again after a wait that doubles to a minute, whatever the folder does meanwhile; a token the server
-// refuses ends the watch.
+// window — and at least every interval, until the context ends. A pass the door did not complete, and one
+// that --prune holds for a file that could not be read (errUnread), is taken again after a wait that doubles
+// to a minute, whatever the folder does meanwhile; a token the server refuses ends the watch.
 func (w *watch) run(ctx context.Context, out io.Writer) error {
 	k, err := newWake(w.dir, w.timer)
 	if err != nil {
@@ -769,7 +783,11 @@ func (w *watch) run(ctx context.Context, out io.Writer) error {
 			if is {
 				return stopped
 			}
-			w.report(out, &n)
+			if !errors.Is(err, errUnread) {
+				// A file that could not be read is said alone, as a move is: the counts are of a send that
+				// did not happen.
+				w.report(out, &n)
+			}
 			_, _ = fmt.Fprintf(out, "watch %s: %v; the pass is taken again in %s\n", w.slug, err, backoff)
 			wait, retry = backoff, true
 			backoff = min(2*backoff, watchBackoffMax)
@@ -863,7 +881,9 @@ left out, and its path is said. Here a file gone is a change: a link to it is le
 folder goes again and deprecates nothing without --prune.
 
 The archive of a pass is the bytes the walk hashed: a file that moves under the pass — a save in flight —
-sends nothing, and the folder is walked again.
+sends nothing, and the folder is walked again. A file the walk cannot read is left to the next walk; under
+--prune it holds the pass — nothing is sent while it cannot be read, for the door would take its concept
+from the store — and the file is named.
 
 The other direction, the store → the folder, is the feed first: at each pass the change feed is read
 since the cursor the state keeps, and when it names the watched base one export since the cursor is
