@@ -1548,22 +1548,12 @@ func (c *Config) width() int {
 	return c.EmbeddingsDim
 }
 
-// maskURL is a URL with its password replaced by ***, for an error, a log line
-// or a report. A URL that does not parse is not echoed at all.
+// maskURL is a URL as an error, a log line or a report quotes it: its user
+// information — the user name with the password — under ***. A value that is
+// not a URL with a host is not echoed at all.
 func maskURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "(not a URL)"
-	}
-	if _, ok := u.User.Password(); !ok {
-		return raw
-	}
-	if i := strings.Index(raw, u.User.String()); i >= 0 {
-		return raw[:i] + url.User(u.User.Username()).String() + ":***" + raw[i+len(u.User.String()):]
-	}
-	// A percent-encoded password: the masked form is written as a URL encodes it.
-	u.User = url.UserPassword(u.User.Username(), "***")
-	return u.String()
+	shown, _ := httpx.MaskUserInfo(raw, "***")
+	return shown
 }
 
 func envOr(name, fallback string) string {
