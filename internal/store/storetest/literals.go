@@ -20,6 +20,7 @@ const (
 	pathOld             = "old"
 	slugOther           = "other"
 	harnessCLI          = "cli"
+	modeHybrid          = "hybrid"
 	modeVector          = "vector"
 	modeFTS             = "fts"
 	modeVectorRerank    = "vector+rerank"
