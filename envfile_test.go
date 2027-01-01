@@ -152,6 +152,49 @@ func TestEnvFileThatDoesNotParse(t *testing.T) {
 	}
 }
 
+// LoadFetchAllowFrom reads CAPSA_FETCH_ALLOW by the order every load reads the files, and on its own: a setting
+// of another kind that does not load is neither named nor allowed to hide it; a fault of the setting's own, and
+// a file that does not parse, are the error, named as a load names them.
+func TestLoadFetchAllowFrom(t *testing.T) {
+	clearEnv(t)
+	defer clearEnv(t) // what a file put into the environment does not outlive the test
+	osHome(t)
+
+	// No file and no setting: nobody is allowed, and the environment alone was read.
+	allow, read, err := LoadFetchAllowFrom("")
+	require.NoError(t, err)
+	assert.False(t, allow.Trusted("127.0.0.1"))
+	assert.Equal(t, EnvFile{Rule: EnvNone}, read)
+
+	// An exported variable is read.
+	t.Setenv("CAPSA_FETCH_ALLOW", "10.0.0.0/8")
+	allow, _, err = LoadFetchAllowFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, "10.0.0.0/8", allow.String())
+
+	// The named file wins over the environment, and a setting of another kind in it that does not load — one a
+	// whole load stops at before it reaches this one — neither is named nor hides the setting.
+	named := filepath.Join(t.TempDir(), "fetch.env")
+	writeEnvFile(t, named, "CAPSA_FETCH_ALLOW=192.168.0.0/16\nCAPSA_EMBEDDINGS_DIM=invalid\n")
+	t.Setenv("ENV_FILE", named)
+	allow, read, err = LoadFetchAllowFrom(named)
+	require.NoError(t, err)
+	assert.Equal(t, "192.168.0.0/16", allow.String())
+	assert.False(t, allow.Trusted("10.1.2.3"), "the file wins over the environment")
+	assert.Equal(t, EnvFile{Rule: EnvNamed, Path: named}, read)
+
+	// A fault of the setting's own is the error, naming the setting.
+	writeEnvFile(t, named, "CAPSA_FETCH_ALLOW=not-an-address\n")
+	_, _, err = LoadFetchAllowFrom(named)
+	require.ErrorContains(t, err, "CAPSA_FETCH_ALLOW: ")
+	assert.ErrorContains(t, err, "not-an-address")
+
+	// A file that does not parse is the error, naming the file.
+	writeEnvFile(t, named, "CAPSA_FETCH_ALLOW\n")
+	_, _, err = LoadFetchAllowFrom(named)
+	require.ErrorContains(t, err, "env file "+named)
+}
+
 // The default home is the OS's home directory under .config/capsa, and its file is the home's .env.
 func TestDefaultHome(t *testing.T) {
 	home := osHome(t)
