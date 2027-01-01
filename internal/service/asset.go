@@ -195,6 +195,9 @@ func (s *Service) writeAssetAs(ctx context.Context, tok *store.Token, b *store.B
 				if err != nil {
 					return nil, fmt.Errorf("put asset: %w", err)
 				}
+				// The row cites another hash now, or none until a fetch: the bytes it cited before go once
+				// nothing cites them — after the row, which stands.
+				s.releaseFiles(ctx, res.Freed, "a replaced asset")
 				return &Asset{Path: p, Version: res.Version, Text: text, Chunks: len(so.Chunks), Asset: *a}, nil
 			}
 			if errors.Is(werr, store.ErrMoved) && !moved {

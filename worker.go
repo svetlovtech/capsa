@@ -49,7 +49,7 @@ const (
 // workerStamps are when the worker's hour's passes last ran: one field a pass. The worker's goroutine alone
 // touches them, and they live as long as the process.
 type workerStamps struct {
-	queryLog, journal, versions, trash, readsWeek time.Time
+	queryLog, journal, versions, trash, readsWeek, files time.Time
 }
 
 // workerPass is one pass of the worker's list — the leaf's row (internal/worker), under the root's own
@@ -186,6 +186,22 @@ func (s *server) allPasses(first bool) []workerPass {
 						base = "home" // the home's database, where many bases stand: the count is the database's
 					}
 					s.logger.Info("capsa: weeks of reads pruned", "week", out.Week.Format("2006-01-02"), "pruned", d.Pruned, "base", base)
+				}
+				return false
+			}),
+		// The file store's sweep reads no setting: asked at the start and not more often than once an hour. A door
+		// takes the bytes it freed at once when the blob is old enough; the sweep takes what a door left — a young
+		// blob, a store that refused — and what no door named.
+		s.retention(workerPass{Name: "sweep-files", Stamp: &hour.files, Bound: passBound},
+			nil,
+			func(ctx context.Context, _ time.Time) bool {
+				n, err := s.svc.SweepFiles(ctx)
+				if err != nil {
+					s.failure(ctx, "capsa: sweeping the file store", err)
+					return false
+				}
+				if n > 0 {
+					s.logger.Info("capsa: files' bytes taken by the sweep", "count", n)
 				}
 				return false
 			}),

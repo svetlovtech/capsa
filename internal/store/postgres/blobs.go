@@ -148,7 +148,8 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 	// With a file store set the bytes go there first, by their sum: the store asks the bound and the hash of the
 	// stream as it flows and refuses the file whole, nothing of it staying. A sum it holds is no write, and the
 	// stream is not read. The row follows in the transaction below with content NULL; a transaction that fails
-	// after this leaves the file, as a refused write can leave a blob — nothing prunes either.
+	// after this leaves the file, as a refused write can leave a blob's row — the row is never pruned, and the
+	// worker's sweep of the file store takes the file once no row cites it (the service's, docs/files.md §2).
 	fs := s.fileStoreOf()
 	if fs != nil {
 		if err := fs.Put(ctx, sum, size, r); err != nil {

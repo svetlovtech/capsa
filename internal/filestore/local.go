@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -18,6 +19,9 @@ import (
 // hashForm is the one name a blob takes: the SHA-256 of its bytes, 64 lower-case hex characters. A hash of
 // another form is refused before a path is made.
 var hashForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// pairForm is a directory of the store: the two hex characters a hash's name begins with.
+var pairForm = regexp.MustCompile(`^[0-9a-f]{2}$`)
 
 // ErrNotDir marks a directory that stands as a file: the store is not opened over it.
 var errNotDir = errors.New("capsa: the file store's path is not a directory")
@@ -80,7 +84,8 @@ func pathOf(sum string) string { return sum[:2] + "/" + sum[2:4] + "/" + sum }
 // Put is Store.Put. The declared size is asked against the bound before a byte is read, and the stream is
 // counted as it flows: one that ends before its size, or gives more than it, or whose bytes hash to another
 // name, is refused whole — the temporary file goes with it, and nothing of the blob stays. A hash the store
-// holds writes nothing and reads none of the stream.
+// holds writes nothing and reads none of the stream; its time moves, so a blob a write may still be standing
+// for is never taken for old.
 func (l *Local) Put(ctx context.Context, sum string, size int64, r io.Reader) error {
 	if !hashForm.MatchString(sum) || size < 0 {
 		return store.ErrBlobInvalid
@@ -90,6 +95,10 @@ func (l *Local) Put(ctx context.Context, sum string, size int64, r io.Reader) er
 	}
 	switch _, err := l.Stat(ctx, sum); {
 	case err == nil:
+		now := time.Now()
+		if err := l.root.Chtimes(pathOf(sum), now, now); err != nil {
+			return fmt.Errorf("filestore: touch the blob: %w", mapErr(err))
+		}
 		return nil
 	case !errors.Is(err, store.ErrNotFound):
 		return err
@@ -157,6 +166,72 @@ func (l *Local) Stat(_ context.Context, sum string) (int64, error) {
 	default:
 		return 0, fmt.Errorf("filestore: ask the blob: %w", mapErr(err))
 	}
+}
+
+// ModTime is Store.ModTime: the file's time — set by the write that named it, and moved by a Put of a hash
+// the store holds.
+func (l *Local) ModTime(_ context.Context, sum string) (time.Time, error) {
+	if !hashForm.MatchString(sum) {
+		return time.Time{}, store.ErrBlobInvalid
+	}
+	info, err := l.root.Stat(pathOf(sum))
+	switch {
+	case err == nil:
+		return info.ModTime(), nil
+	case errors.Is(err, fs.ErrNotExist):
+		return time.Time{}, store.ErrNotFound
+	default:
+		return time.Time{}, fmt.Errorf("filestore: ask the blob: %w", mapErr(err))
+	}
+}
+
+// List is Store.List: the two directories of a blob's name are the store's, and a file named by a hash under
+// them is a blob. What stands there of another name — a temporary file a cut write left — is not the store's
+// and is left out. A blob taken while the list ran is left out too.
+func (l *Local) List(ctx context.Context, visit func(Blob) error) error {
+	fsys := l.root.FS()
+	tops, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return fmt.Errorf("filestore: list the store: %w", mapErr(err))
+	}
+	for _, top := range tops {
+		if !top.IsDir() || !pairForm.MatchString(top.Name()) {
+			continue
+		}
+		seconds, err := fs.ReadDir(fsys, top.Name())
+		if err != nil {
+			return fmt.Errorf("filestore: list the store: %w", mapErr(err))
+		}
+		for _, second := range seconds {
+			if !second.IsDir() || !pairForm.MatchString(second.Name()) {
+				continue
+			}
+			dir := top.Name() + "/" + second.Name()
+			files, err := fs.ReadDir(fsys, dir)
+			if err != nil {
+				return fmt.Errorf("filestore: list the store: %w", mapErr(err))
+			}
+			for _, file := range files {
+				if !file.Type().IsRegular() || !hashForm.MatchString(file.Name()) {
+					continue
+				}
+				info, err := file.Info()
+				if errors.Is(err, fs.ErrNotExist) {
+					continue // taken between the listing and the read of its facts
+				}
+				if err != nil {
+					return fmt.Errorf("filestore: list the store: %w", mapErr(err))
+				}
+				if err := ctx.Err(); err != nil {
+					return fmt.Errorf("filestore: the list was cut: %w", err)
+				}
+				if err := visit(Blob{SHA256: file.Name(), Size: info.Size(), ModTime: info.ModTime()}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Open is Store.Open: the bytes as they were stored.

@@ -103,13 +103,14 @@ type trashPurge struct {
 // PurgeTrash is the trash's purge, the worker's pass: on the home's store and then on the store of every base
 // that has a database, one request on each, purging at most store.TrashPurgePage concepts in the trash whose
 // delete is older than before — the setting's days back from the clock — with everything of them and an audit row
-// each. It answers each database's counts where something went or waits, and whether a request came back full:
-// concepts may still stand to go, and the worker's next pass goes on. A concept a live lease sits on is never
-// purged: it waits for the lease to run out.
+// each; the bytes in the file store of the assets among them go after the row, once no database cites them. It
+// answers each database's counts where something went or waits, and whether a request came back full: concepts
+// may still stand to go, and the worker's next pass goes on. A concept a live lease sits on is never purged: it
+// waits for the lease to run out.
 func (s *Service) PurgeTrash(ctx context.Context, before time.Time) (gone []trashPurge, more bool, err error) {
 	audit := store.AuditRow{Actor: purgeActor, Action: store.ActionConceptPurge}
 	err = s.walkRegistry(ctx, "trash", func(ctx context.Context, repo store.Store, row store.BundleDatabase) error {
-		n, held, full, err := repo.PurgeTrash(ctx, before, store.TrashPurgePage, audit)
+		p, err := repo.PurgeTrash(ctx, before, store.TrashPurgePage, audit)
 		if err != nil {
 			name := row.Bundle.Slug
 			if row.Database == "" {
@@ -117,10 +118,11 @@ func (s *Service) PurgeTrash(ctx context.Context, before time.Time) (gone []tras
 			}
 			return fmt.Errorf("%s: %w", name, err)
 		}
-		if n > 0 || held > 0 {
-			gone = append(gone, trashPurge{Slug: row.Bundle.Slug, Purged: n, Held: held})
+		s.releaseFiles(ctx, p.Freed, "a purged asset")
+		if p.Gone > 0 || p.Held > 0 {
+			gone = append(gone, trashPurge{Slug: row.Bundle.Slug, Purged: p.Gone, Held: p.Held})
 		}
-		more = more || full
+		more = more || p.More
 		return nil
 	})
 	return gone, more, wrap("the trash's purge", err)

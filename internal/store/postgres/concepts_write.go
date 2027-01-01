@@ -223,6 +223,8 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		assignee = c.Assignee
 	}
 	var left *store.TaskNote
+	// freed is the hash the write's asset row cited before and cites no more, when it moved: the answer carries it.
+	var freed []string
 	// The registry's row of the base is held before anything of the concept is read and decided. A write that chose
 	// the home before a move committed finds nothing under the key, and the version it asks for would read as a
 	// conflict: it answers ErrMoved — which the caller sends again, into the database the registry names —, never a
@@ -304,7 +306,7 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
 				var err error
-				if moved, err = renewAsset(ctx, tx, stored.ID, o.Asset); err != nil {
+				if moved, freed, err = renewAsset(ctx, tx, stored.ID, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
 			}
@@ -318,7 +320,7 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
 			}
-			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read}
+			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read, Freed: freed}
 			return res, read, false, nil
 		case o.ExpectedVersion > 0 && read != o.ExpectedVersion:
 			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
@@ -356,7 +358,7 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				}
 				// Brought back under a listing's number, the file is named by it: without the mark the row would be
 				// asked as absent again, and trashed a moment after it was made live.
-				if _, err := renewAsset(ctx, tx, stored.ID, o.Asset); err != nil {
+				if _, freed, err = renewAsset(ctx, tx, stored.ID, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
 			}
@@ -375,9 +377,16 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				if err := goneStill(ctx, tx, o.Asset, id); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
+				// The hash the row cites now is read under the concept's row, before the row is set anew: it is
+				// what the write frees when the row's hash moves.
+				before, err := assetHash(ctx, tx, id)
+				if err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
 				if err := upsertAsset(ctx, tx, id, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
+				freed = freedHash(before, o.Asset.SHA256)
 			}
 			if handoff != "" {
 				// After the version, before the audit row: the write's guards are the note's.
@@ -397,7 +406,7 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				return res, read, false, fmt.Errorf("upsert concept: %w", err)
 			}
 		}
-		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created, Note: left, BundleCreated: bundleMade}
+		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created, Note: left, BundleCreated: bundleMade, Freed: freed}
 	}
 	return res, read, revived, nil
 }

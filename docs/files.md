@@ -140,7 +140,8 @@ provider), the state — `pending`, `read`, `embedded`, `failed`, `gone` — and
 the stamps (`created_at`, `updated_at`, `fetched_at`, `read_at`, `embedded_at`).
 
 **What it keeps of the file.** The extracted text's chunks and their vectors,
-and never the bytes: those are in a file store (answer 2).
+and never the bytes: those are in a file store (answer 2), and they leave it
+when no row of any base cites them.
 
 **An asset's chunks are a concept's chunks: the asset is a concept**, of the
 type `Asset` — a type is a constant of `okf` to-day (`DocumentType`,
@@ -236,6 +237,8 @@ type Store interface {
     Put(ctx context.Context, sha256 string, size int64, r io.Reader) error
     Open(ctx context.Context, sha256 string) (io.ReadCloser, error)
     Stat(ctx context.Context, sha256 string) (int64, error)
+    ModTime(ctx context.Context, sha256 string) (time.Time, error)
+    List(ctx context.Context, visit func(Blob) error) error
     // Delete takes a blob nothing cites: the service asks, never the store.
     Delete(ctx context.Context, sha256 string) error
 }
@@ -269,6 +272,23 @@ host's** — a directory on an encrypted volume with capsa alone behind its
 permissions, a bucket under the account's own policy — and the checklist is
 [docs/hardening.md](hardening.md); the hash in a name proves the bytes, never
 who may read them.
+
+**A blob goes when nothing cites it.** A row cites a blob of the file store —
+an asset's (`assets.sha256`) or a Document's source moved there (`blobs.sha256`
+with no bytes in the column) — and a blob is taken only when no row of any
+database of the installation cites it: the home's and every base's own are
+asked, one statement each, before `Delete`, and a database that cannot be
+opened ends the question with nothing taken. The three doors that end a
+citation — a file replaced under its asset, a concept purged from the trash, a
+base deleted — name the hashes they free (the first two in the request that
+takes the row, a base's before its door), and the service takes the bytes
+after it: the two stores cannot move together.
+A blob put within the hour is never taken — a write stands between its `Put`
+and its row, and a `Put` of a hash the store holds moves the blob's time — and
+what a door so leaves, or could not take (one line by the hash), is the
+worker's `sweep-files` pass's, hourly: it lists the store and takes what no
+row cites, the bytes of a write that failed after its `Put` among them
+(`internal/service/files_release.go`).
 
 ### 3. The sources
 

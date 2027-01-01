@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
@@ -152,7 +154,8 @@ func callErr(op string, err error) error {
 // counted and hashed as it flows: one that ends before its size, gives more than it, or hashes to another
 // name is refused whole — nothing is sent. The bytes reach the service only once they are their hash, and
 // under that hash as their checksum too, so the service refuses what is not. A hash the bucket holds writes
-// nothing and reads none of the stream.
+// nothing and reads none of the stream; its time moves, so a blob a write may still be standing for is never
+// taken for old.
 func (s *S3) Put(ctx context.Context, sum string, size int64, r io.Reader) error {
 	if !hashForm.MatchString(sum) || size < 0 {
 		return store.ErrBlobInvalid
@@ -162,7 +165,7 @@ func (s *S3) Put(ctx context.Context, sum string, size int64, r io.Reader) error
 	}
 	switch _, err := s.Stat(ctx, sum); {
 	case err == nil:
-		return nil
+		return s.touch(ctx, sum)
 	case !errors.Is(err, store.ErrNotFound):
 		return err
 	}
@@ -181,6 +184,16 @@ func (s *S3) Put(ctx context.Context, sum string, size int64, r io.Reader) error
 		ContentLength: aws.Int64(size), ChecksumSHA256: aws.String(checksum),
 	})
 	return callErr("put", err)
+}
+
+// touch moves a blob's time as a Put of a hash the bucket holds does: the object is copied onto itself — the
+// one write that moves its time without the bytes again.
+func (s *S3) touch(ctx context.Context, sum string) error {
+	key := keyOf(sum)
+	_, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket: aws.String(s.bucket), Key: aws.String(key), CopySource: aws.String("/" + s.bucket + "/" + key),
+	})
+	return callErr("copy", err)
 }
 
 // verified reads the stream once and answers a reader at its first byte once the bytes are their hash — the
@@ -251,6 +264,59 @@ func (s *S3) Stat(ctx context.Context, sum string) (int64, error) {
 		return 0, &callError{Op: "head"}
 	}
 	return *out.ContentLength, nil
+}
+
+// ModTime is Store.ModTime: the time the service keeps of the object, from a HEAD.
+func (s *S3) ModTime(ctx context.Context, sum string) (time.Time, error) {
+	if !hashForm.MatchString(sum) {
+		return time.Time{}, store.ErrBlobInvalid
+	}
+	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(keyOf(sum))})
+	if err != nil {
+		return time.Time{}, callErr("head", err)
+	}
+	if out.LastModified == nil {
+		return time.Time{}, &callError{Op: "head"}
+	}
+	return *out.LastModified, nil
+}
+
+// listPage is how many objects one page of a listing asks the service for.
+const listPage = 1000
+
+// List is Store.List: the bucket's objects page by page, in the order the service lists them. An object of a
+// key that is not a blob's own is left out.
+func (s *S3) List(ctx context.Context, visit func(Blob) error) error {
+	pages := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket), MaxKeys: aws.Int32(listPage)})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return callErr("list", err)
+		}
+		for _, o := range page.Contents {
+			if o.Key == nil {
+				continue
+			}
+			parts := strings.SplitN(*o.Key, "/", 3)
+			if len(parts) != 3 || !hashForm.MatchString(parts[2]) || keyOf(parts[2]) != *o.Key {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("filestore: s3: list: %w", err)
+			}
+			b := Blob{SHA256: parts[2]}
+			if o.Size != nil {
+				b.Size = *o.Size
+			}
+			if o.LastModified != nil {
+				b.ModTime = *o.LastModified
+			}
+			if err := visit(b); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Open is Store.Open: the whole object, as it was stored — the read door streams a blob whole and asks no

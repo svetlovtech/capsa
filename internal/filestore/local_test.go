@@ -9,7 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -81,6 +84,9 @@ func TestLocalPutOfAHeldHashWritesNothing(t *testing.T) {
 	sum := sumOf(text)
 	require.NoError(t, l.Put(ctx, sum, int64(len(text)), bytes.NewBufferString(text)))
 	before := filesUnder(t, l.Dir())
+	// The blob's time stands an hour back: the Put that follows must move it.
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(filepath.Join(l.Dir(), sum[:2], sum[2:4], sum), old, old))
 
 	r := &errReader{}
 	require.NoError(t, l.Put(ctx, sum, 1<<10, r))
@@ -92,6 +98,50 @@ func TestLocalPutOfAHeldHashWritesNothing(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, rc.Close())
 	assert.Equal(t, text, string(got))
+	at, err := l.ModTime(ctx, sum)
+	require.NoError(t, err)
+	assert.True(t, at.After(old), "a Put of a hash the store holds moves the blob's time, and nothing else")
+}
+
+func TestLocalListsItsBlobs(t *testing.T) {
+	l := openLocal(t)
+	ctx := context.Background()
+	texts := []string{"the first file's bytes\n", "the second one's, longer than the first\n", "the third\n"}
+	for _, text := range texts {
+		require.NoError(t, l.Put(ctx, sumOf(text), int64(len(text)), bytes.NewBufferString(text)))
+	}
+	// What is not a blob of the store's own: a temporary file a cut write leaves beside the blobs, and a
+	// directory of another name.
+	first := sumOf(texts[0])
+	require.NoError(t, os.WriteFile(filepath.Join(l.Dir(), first[:2], first[2:4], ".put-123"), []byte("half"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(l.Dir(), "zz"), 0o700))
+	want := make([]Blob, 0, len(texts))
+	for _, text := range texts {
+		sum := sumOf(text)
+		at, err := l.ModTime(ctx, sum)
+		require.NoError(t, err)
+		want = append(want, Blob{SHA256: sum, Size: int64(len(text)), ModTime: at})
+	}
+	slices.SortFunc(want, func(a, b Blob) int { return strings.Compare(a.SHA256, b.SHA256) })
+
+	var got []Blob
+	require.NoError(t, l.List(ctx, func(b Blob) error { got = append(got, b); return nil }))
+	assert.Equal(t, want, got, "every blob once, in the order of the names, and nothing else")
+
+	stopped := errors.New("enough")
+	n := 0
+	require.ErrorIs(t, l.List(ctx, func(Blob) error {
+		n++
+		if n == 2 {
+			return stopped
+		}
+		return nil
+	}), stopped, "a visit that answers an error ends the list with it")
+
+	_, err := l.ModTime(ctx, sumOf("never stored"))
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = l.ModTime(ctx, "short")
+	assert.ErrorIs(t, err, store.ErrBlobInvalid)
 }
 
 func TestLocalPutRefusedWhole(t *testing.T) {

@@ -9,13 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,13 +26,14 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// fakeS3 answers the four calls of the S3 API in the service's own shape over an httptest.Server: the
-// bucket in the path, the object under its key, an XML error where the service answers one. The signature
-// is checked by the access key's id alone — the secret is never on the wire as itself — and a checksum
-// that is not the body's is refused as the service refuses it: 400, BadDigest.
+// fakeS3 answers the calls of the S3 API the store makes over an httptest.Server: the bucket in the path, the
+// object under its key, an XML error where the service answers one. The signature is checked by the access
+// key's id alone — the secret is never on the wire as itself — and a checksum that is not the body's is
+// refused as the service refuses it: 400, BadDigest. A PUT carrying a copy source is a copy, counted as one.
 type fakeS3 struct {
 	mu      sync.Mutex
 	objects map[string][]byte
+	times   map[string]time.Time
 	calls   []string
 	auth    []string
 	status  int // when not zero, every call answers it
@@ -39,7 +43,7 @@ type fakeS3 struct {
 
 func newFakeS3(t *testing.T) *fakeS3 {
 	t.Helper()
-	f := &fakeS3{objects: map[string][]byte{}, message: "a message only the service knows"}
+	f := &fakeS3{objects: map[string][]byte{}, times: map[string]time.Time{}, message: "a message only the service knows"}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -49,10 +53,17 @@ func (f *fakeS3) options() S3Options {
 	return S3Options{Bucket: "bucket", Endpoint: f.srv.URL, Region: "us-east-1", AccessKeyID: "the-id", SecretAccessKey: "the-secret"}
 }
 
+// copyMethod is how a copy is counted: a PUT with a copy source in its headers.
+const copyMethod = "COPY"
+
 func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	method := r.Method
+	if r.Method == http.MethodPut && r.Header.Get("x-amz-copy-source") != "" {
+		method = copyMethod
+	}
+	f.calls = append(f.calls, method+" "+r.URL.Path)
 	f.auth = append(f.auth, r.Header.Get("Authorization"))
 	if f.status != 0 {
 		w.WriteHeader(f.status)
@@ -62,6 +73,11 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	const prefix = "/bucket/"
+	// The listing is of the bucket itself: its objects, a page of them.
+	if r.Method == http.MethodGet && strings.Trim(r.URL.Path, "/") == "bucket" {
+		f.list(w, r)
+		return
+	}
 	key := strings.TrimPrefix(r.URL.Path, prefix)
 	// The key is aa/bb/<sha256> and nothing else: any other is an unknown object.
 	parts := strings.SplitN(strings.TrimPrefix(key, "/"), "/", 3)
@@ -69,7 +85,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	switch r.Method {
+	switch method {
 	case http.MethodHead:
 		b, ok := f.objects[key]
 		if !ok {
@@ -77,6 +93,7 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+		w.Header().Set("Last-Modified", f.times[key].UTC().Format(http.TimeFormat))
 		w.WriteHeader(http.StatusOK)
 	case http.MethodGet:
 		b, ok := f.objects[key]
@@ -99,17 +116,60 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.objects[key] = b
+		f.times[key] = time.Now()
 		w.WriteHeader(http.StatusOK)
+	case copyMethod:
+		source, err := url.PathUnescape(strings.TrimPrefix(r.Header.Get("x-amz-copy-source"), "/bucket/"))
+		if err != nil || source != key {
+			http.NotFound(w, r)
+			return
+		}
+		b, ok := f.objects[key]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		f.objects[key] = b
+		f.times[key] = time.Now()
+		fmt.Fprintf(w, "<?xml version=\"1.0\"?><CopyObjectResult><LastModified>%s</LastModified></CopyObjectResult>",
+			f.times[key].UTC().Format("2006-01-02T15:04:05.000Z"))
 	case http.MethodDelete:
 		if _, ok := f.objects[key]; !ok {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		delete(f.objects, key)
+		delete(f.times, key)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// list answers a page of the bucket's objects in the service's own document: as many as max-keys names, from
+// the continuation token's object on — the token is the last key of the page before.
+func (f *fakeS3) list(w http.ResponseWriter, r *http.Request) {
+	keys := slices.Sorted(maps.Keys(f.objects))
+	size, _ := strconv.Atoi(r.URL.Query().Get("max-keys"))
+	if size <= 0 {
+		size = 1000
+	}
+	start := 0
+	if token := r.URL.Query().Get("continuation-token"); token != "" {
+		start = slices.Index(keys, token) + 1
+	}
+	end := min(start+size, len(keys))
+	w.Header().Set("Content-Type", "application/xml")
+	fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">`)
+	for _, k := range keys[start:end] {
+		fmt.Fprintf(w, "<Contents><Key>%s</Key><LastModified>%s</LastModified><Size>%d</Size></Contents>",
+			k, f.times[k].UTC().Format("2006-01-02T15:04:05.000Z"), len(f.objects[k]))
+	}
+	fmt.Fprintf(w, "<IsTruncated>%t</IsTruncated>", end < len(keys))
+	if end < len(keys) && end > start {
+		fmt.Fprintf(w, "<NextContinuationToken>%s</NextContinuationToken>", keys[end-1])
+	}
+	fmt.Fprint(w, "</ListBucketResult>")
 }
 
 // signed says every call carried the access key's id in its signature.
@@ -176,12 +236,78 @@ func TestS3AKnownHashWritesNothing(t *testing.T) {
 	s := openS3(t, new(f.options()), 0)
 	b := []byte("once")
 	sum := sumBytes(b)
+	key := sum[:2] + "/" + sum[2:4] + "/" + sum
 	require.NoError(t, s.Put(context.Background(), sum, int64(len(b)), bytes.NewReader(b)))
 	puts := f.count(http.MethodPut)
+	// The object's time stands an hour back: the Put that follows must move it.
+	old := time.Now().Add(-time.Hour)
+	f.mu.Lock()
+	f.times[key] = old
+	f.mu.Unlock()
 	// The second stream is refused by its own Read: a known hash reads none of it.
 	err := s.Put(context.Background(), sum, int64(len(b)), plainReader{failingReader{}})
 	require.NoError(t, err)
 	assert.Equal(t, puts, f.count(http.MethodPut), "no second PUT")
+	assert.Equal(t, 1, f.count(copyMethod), "the object is copied onto itself, and no byte of it travels")
+	at, err := s.ModTime(context.Background(), sum)
+	require.NoError(t, err)
+	assert.True(t, at.After(old), "the blob's time moved")
+	_, err = s.ModTime(context.Background(), sumBytes([]byte("never put")))
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = s.ModTime(context.Background(), "short")
+	assert.ErrorIs(t, err, store.ErrBlobInvalid)
+}
+
+func TestS3ListsItsBlobs(t *testing.T) {
+	f := newFakeS3(t)
+	s := openS3(t, new(f.options()), 0)
+	ctx := context.Background()
+	// Two pages: a listing asks a thousand objects at a time, and an object of another key stands among them.
+	sums := make([]string, 0, listPage+1)
+	for i := range listPage + 1 {
+		b := []byte("blob " + strconv.Itoa(i))
+		sum := sumBytes(b)
+		require.NoError(t, s.Put(ctx, sum, int64(len(b)), bytes.NewReader(b)))
+		sums = append(sums, sum)
+	}
+	f.mu.Lock()
+	f.objects["other/not-a-blob"] = []byte("x")
+	f.times["other/not-a-blob"] = time.Now()
+	// The service's time is read to the second, as the service writes it.
+	theSecond := func(at time.Time) time.Time { return at.UTC().Truncate(time.Second) }
+	want := make([]Blob, 0, len(sums))
+	for _, sum := range sums {
+		key := sum[:2] + "/" + sum[2:4] + "/" + sum
+		want = append(want, Blob{SHA256: sum, Size: int64(len(f.objects[key])), ModTime: theSecond(f.times[key])})
+	}
+	f.mu.Unlock()
+	slices.SortFunc(want, func(a, b Blob) int { return strings.Compare(a.SHA256, b.SHA256) })
+
+	var got []Blob
+	require.NoError(t, s.List(ctx, func(b Blob) error {
+		b.ModTime = theSecond(b.ModTime)
+		got = append(got, b)
+		return nil
+	}))
+	assert.Equal(t, want, got, "every blob once, in the order of the keys, and nothing of another key")
+	assert.Equal(t, 2, f.count(http.MethodGet), "two pages: a listing asks a thousand objects at a time")
+
+	stopped := errors.New("enough")
+	n := 0
+	require.ErrorIs(t, s.List(ctx, func(Blob) error {
+		n++
+		if n == 3 {
+			return stopped
+		}
+		return nil
+	}), stopped, "a visit that answers an error ends the list with it")
+
+	f.mu.Lock()
+	f.status = http.StatusForbidden
+	f.mu.Unlock()
+	var call *callError
+	require.ErrorAs(t, s.List(ctx, func(Blob) error { return nil }), &call)
+	assert.Equal(t, "list", call.Op)
 }
 
 type failingReader struct{}

@@ -154,6 +154,11 @@ type UpsertConceptResult struct {
 	// left it there: an import's write alone (WriteOptions.Imported) answers so, and nothing is written —
 	// no version, no row. Changed is false with it.
 	LeftTrashed bool `json:"left_trashed,omitempty"`
+	// Freed names the hashes in the file store the write's asset row cited before and cites no more — the
+	// row's sha256 moved to another, or to none until a fetch. The bytes may be cited from another row, in
+	// this database or another: the service asks every one before the store's Delete. Empty for a write
+	// that carried no asset, and for one whose row kept its hash.
+	Freed []string `json:"-"`
 }
 
 // LinkInput is one OKF link of a concept — link, source, resource,

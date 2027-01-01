@@ -2210,7 +2210,8 @@ so. A row goes when its base goes.
   checks them — and the row is written with `content` NULL; with no store set
   they go into the column, as every row's did before. A transaction that fails
   after the file was written leaves an orphan file, as a refused write can
-  leave an orphan blob: nothing prunes either. The pass moves a row that still
+  leave an orphan blob: no pass prunes a row, and the file is the worker's
+  sweep's ([docs/files.md](files.md) §2). The pass moves a row that still
   carries its bytes — the worker's, beside the normalised words, and
   `capsa index` (`blobs_moved`, `blobs_waiting`): a page behind a cursor, the
   bytes read, `Put` to the file store by the hash, then one statement a row. A

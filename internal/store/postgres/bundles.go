@@ -343,7 +343,8 @@ func (s *Store) BundlesAfter(ctx context.Context, after string, limit int) ([]st
 
 // DeleteBundle removes a bundle with everything that hangs under it — its concepts with their chunks, versions,
 // links and notes — and records its row in the same transaction: a row that cannot be written takes the deletion
-// back with it. An unknown slug is ErrNotFound; the audit rows and the tags outlive the bundle.
+// back with it. An unknown slug is ErrNotFound; the audit rows and the tags outlive the bundle. What the base's
+// rows cited in the file store is read by HashesOfBase before the door, by the service.
 //
 // The locks: the bundle's row, then its concepts' rows one by one, as the cascade reaches them. A write holds its
 // own concept's row and then asks for a link's target under FOR KEY SHARE (changeConcept): holding a row the
@@ -378,6 +379,28 @@ func (s *Store) DeleteBundle(ctx context.Context, slug string, audit *store.Audi
 		s.wakeFeed()
 	}
 	return nil
+}
+
+// HashesOfBase is the hashes a base's rows cite in the file store, each once and in the order of the hashes: its
+// assets', and its Documents' sources the pass moved to the store — what the base's deletion frees in this
+// database. A read: the service asks it before the door and takes the bytes after, once no database cites them.
+func (s *Store) HashesOfBase(ctx context.Context, b *store.Bundle) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.sha256 FROM assets a JOIN concepts c ON c.id = a.concept_id
+		WHERE c.bundle_id = $1 AND a.sha256 IS NOT NULL
+		UNION SELECT sha256 FROM blobs WHERE bundle_id = $1 AND content IS NULL ORDER BY 1`, b.ID)
+	if err != nil {
+		return nil, fmt.Errorf("the hashes of the base: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var sum string
+		if err := rows.Scan(&sum); err != nil {
+			return nil, fmt.Errorf("the hashes of the base: %w", mapErr(err))
+		}
+		out = append(out, sum)
+	}
+	return out, mapErr(rows.Err())
 }
 
 // BundleSlugs answers the slugs of the bundles of the given ids — one statement over the registry's key, with no
