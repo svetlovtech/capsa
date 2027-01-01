@@ -222,9 +222,14 @@ func fixDirectory(ctx context.Context, dir string, exclude []string, report *ser
 	return after, applied, nil
 }
 
-// lintTempSuffix ends the name of the temporary file a fix's bytes go into before the rename moves them
-// over the original.
-const lintTempSuffix = ".capsa-tmp"
+// lintTempPrefix starts, and lintTempSuffix ends, the name of the temporary file a fix's bytes go into
+// before the rename moves them over the original. The name is fixed and short — it is not grown from
+// the original's — so a file whose name is as long as the filesystem admits (255 bytes on ext4, APFS
+// and NTFS) is fixed as any other.
+const (
+	lintTempPrefix = ".lint-"
+	lintTempSuffix = ".capsa-tmp"
+)
 
 // writeFixed is the one write a fix makes; a test's double fails it after the first bytes.
 var writeFixed = func(f *os.File, content []byte) (int, error) { return f.Write(content) }
@@ -277,13 +282,12 @@ func writeWhole(rt *os.Root, name string, content []byte) error {
 // and two runs over one directory never write through one pathname. A leftover of a run cut while it wrote
 // stays where it is: it is over nothing, and the next write draws another name.
 func createTempBeside(rt *os.Root, name string, perm fs.FileMode) (string, *os.File, error) {
-	dir, base := path.Split(name)
 	for range 10000 {
 		var b [4]byte // eight hex characters of a random part
 		if _, err := rand.Read(b[:]); err != nil {
 			return "", nil, fmt.Errorf("random suffix: %w", err)
 		}
-		tmp := dir + "." + base + "-" + hex.EncodeToString(b[:]) + lintTempSuffix
+		tmp := tempBeside(name, b)
 		f, err := rt.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 		if errors.Is(err, fs.ErrExist) {
 			continue // the name is taken: another is drawn
@@ -294,6 +298,13 @@ func createTempBeside(rt *os.Root, name string, perm fs.FileMode) (string, *os.F
 		return tmp, f, nil
 	}
 	return "", nil, fmt.Errorf("no free name beside %s", name)
+}
+
+// tempBeside is the name of the temporary file createTempBeside writes beside name: in its directory,
+// under a fixed dot-prefixed basename with the random part.
+func tempBeside(name string, rnd [4]byte) string {
+	dir, _ := path.Split(name)
+	return dir + lintTempPrefix + hex.EncodeToString(rnd[:]) + lintTempSuffix
 }
 
 // lintStored lints through the service; the CLI holds no token, so every bundle is visible.
