@@ -13,6 +13,12 @@ const (
 	// DefaultMaxResultBytes is the byte budget of an answer when CAPSA_MCP_MAX_RESULT_BYTES is not set.
 	DefaultMaxResultBytes = 32 << 10
 
+	// MaxRequestBytes is the largest line of stdin the bridge and the hub read. It is the door's
+	// own bound for a request body: a message the server would refuse is refused here, in the
+	// hub's words, and a line over it is dropped up to its newline, never buffered whole.
+	// internal/mcp keeps the number under its own name, as it keeps DefaultMaxResultBytes.
+	MaxRequestBytes = 4 << 20
+
 	// HeaderSession, HeaderHarness and HeaderMachine are sent on every request: by a remote client
 	// (a static header of its configuration), and by the bridge, from CAPSA_SESSION, CAPSA_HARNESS
 	// and CAPSA_MACHINE. A static value is the same for every session of that client: one per

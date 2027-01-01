@@ -71,6 +71,59 @@ func TestOpenAPIDocumentKeepsEveryMethodOfAPath(t *testing.T) {
 	}
 }
 
+// A query parameter named path is required in the document only where the
+// handler refuses a request without it. The reads' listing answers without
+// one — absent is every document — and the document said required there;
+// the mark, the card's editor and the journal refuse the request and stay
+// required.
+func TestOpenAPIDocumentsAQueryPathAsItsHandlerReadsIt(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	// Every scope the doors ask: the console's lines behind the admin scope,
+	// /api/v1's behind the line's own.
+	every, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "every",
+		[]string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", every, `{"slug":"ops","title":"Ops"}`).status)
+
+	// The status each line answers a request without the parameter: a 400
+	// marks it required, anything else leaves it optional. A line added to
+	// the table with a query path asks for its row here.
+	answers := map[string]int{
+		"GET /api/admin/bundles/{slug}/reads":          http.StatusOK,
+		"DELETE /api/admin/bundles/{slug}/review/seen": http.StatusBadRequest,
+		"GET /api/admin/bundles/{slug}/tasks/edit":     http.StatusBadRequest,
+		"GET /api/admin/bundles/{slug}/tasks/notes":    http.StatusBadRequest,
+		"GET /api/v1/bundles/{slug}/tasks/notes":       http.StatusBadRequest,
+	}
+
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
+	seen := map[string]bool{}
+	for key, path := range doc["paths"].(map[string]any) {
+		for method, op := range path.(map[string]any) {
+			params, ok := op.(map[string]any)["parameters"].([]any)
+			if !ok {
+				continue
+			}
+			for _, p := range params {
+				param, ok := p.(map[string]any)
+				if !ok || param["name"] != keyPath || param["in"] != paramInQuery {
+					continue
+				}
+				id := strings.ToUpper(method) + " " + key
+				seen[id] = true
+				want, known := answers[id]
+				require.True(t, known, "%s: a query path needs its row in answers — what the handler replies to a request without it", id)
+				url := strings.ReplaceAll(key, "{slug}", slugOps)
+				got := call(t, h, strings.ToUpper(method), url, every, "").status
+				require.Equal(t, want, got, "%s: the handler's answer to a request without the parameter", id)
+				assert.Equal(t, want == http.StatusBadRequest, param["required"], id)
+			}
+		}
+	}
+	require.Len(t, seen, len(answers), "every row of answers is a query path in the document")
+}
+
 // A bundle goes in as an archive and comes out as one, and the document says
 // which way: an import takes application/gzip and answers its counts as
 // JSON; an export takes no body and answers application/gzip.
