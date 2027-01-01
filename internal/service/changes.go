@@ -131,7 +131,7 @@ func (s *Service) ChangesOf(ctx context.Context, tok *store.Token, since *int64,
 	}
 	path := NormalizePath(conceptPath)
 	if path == "" {
-		return nil, fmt.Errorf("%w: %q names no concept", ErrInvalidPath, conceptPath)
+		return nil, fmt.Errorf("%w: a path that names no concept", ErrInvalidPath)
 	}
 	return s.feedFromCursor(ctx, tok, since, bundle, path, limit)
 }
@@ -190,7 +190,7 @@ func (s *Service) ChangesAtOf(ctx context.Context, tok *store.Token, at time.Tim
 	}
 	path := NormalizePath(conceptPath)
 	if path == "" {
-		return nil, fmt.Errorf("%w: %q names no concept", ErrInvalidPath, conceptPath)
+		return nil, fmt.Errorf("%w: a path that names no concept", ErrInvalidPath)
 	}
 	return s.feedFromTime(ctx, tok, at, bundle, path, limit)
 }

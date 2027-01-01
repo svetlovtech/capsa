@@ -113,8 +113,9 @@ func (s *Server) feedFrom(ctx context.Context, name string, tok *store.Token, in
 	if err != nil {
 		if errors.Is(err, service.ErrInvalidPath) {
 			// A path that names no concept is an argument the schema cannot refuse: it passes
-			// minLength with `/`, `.md`, a space.
-			return nil, invalid(name, "path %q names no concept; name a path a concept has, or leave path out", in.Path)
+			// minLength with `/`, `.md`, a space. The answer names no value — a path is the
+			// client's text, and the answer is never as long as the argument was.
+			return nil, invalid(name, "path names no concept; name a path a concept has, or leave path out")
 		}
 		return nil, fail(name, err)
 	}

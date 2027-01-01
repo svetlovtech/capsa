@@ -429,4 +429,11 @@ func TestChangesOfAPathThatIsNothingReadsNoFeed(t *testing.T) {
 		_, err = svc.ChangesAtOf(t.Context(), writer, time.Now(), "kb", path, 10)
 		require.ErrorIs(t, err, ErrInvalidPath, "path %q", path)
 	}
+
+	// The refusal names no value: a path of 40,000 slashes — the schema takes it — is refused in a
+	// line, never echoed back.
+	long := strings.Repeat("/", 40_000)
+	_, err = svc.ChangesOf(t.Context(), writer, new(int64(0)), "kb", long, 10)
+	require.ErrorIs(t, err, ErrInvalidPath)
+	require.NotContains(t, err.Error(), long, "the refusal echoes no value")
 }

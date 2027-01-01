@@ -2388,15 +2388,20 @@ func TestMemoryChangesOfOneConcept(t *testing.T) {
 
 // A path that names no concept — `/`, `.md`, a space and `//` pass the schema and normalize to
 // nothing — is refused, and no row is answered: narrowed to a path, the feed reads one concept's
-// rows or none. The same from a time.
+// rows or none. The same from a time. The refusal names no value: a path of 40,000 slashes, which
+// the schema takes, is answered in a line, never echoed back.
 func TestMemoryChangesOfAPathThatIsNothing(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
 	f.put(t, opsBundle, "hosts/a", "---\ntype: Host\n---\nA.\n")
 	for _, path := range []string{"/", ".md", " ", "//"} {
-		assert.Contains(t, e.fails(toolMemoryChanges, `{"since":0,"bundle":"ops","path":"`+path+`"}`), `Error: memory_changes: path "`+path+`" names no concept`)
+		assert.Contains(t, e.fails(toolMemoryChanges, `{"since":0,"bundle":"ops","path":"`+path+`"}`), `Error: memory_changes: path names no concept`)
 	}
-	assert.Contains(t, e.fails(toolMemoryChanges, `{"since_time":"2000-01-01T00:00:00Z","bundle":"ops","path":"/"}`), `Error: memory_changes: path "/" names no concept`)
+	assert.Contains(t, e.fails(toolMemoryChanges, `{"since_time":"2000-01-01T00:00:00Z","bundle":"ops","path":"/"}`), `Error: memory_changes: path names no concept`)
+	long := strings.Repeat("/", 40_000)
+	failure := e.fails(toolMemoryChanges, `{"since":0,"bundle":"ops","path":"`+long+`"}`)
+	assert.Contains(t, failure, `Error: memory_changes: path names no concept`)
+	assert.NotContains(t, failure, long, "the refusal echoes no value")
 }
 
 // memory_changes opens at a time: since_time alone answers from the first change at or after it —
