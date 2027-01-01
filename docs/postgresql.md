@@ -808,6 +808,13 @@ Each is one statement, and no model is in the path of either search.
 | `chunks_by_norm_words` | `chunks.text_norm`, BM25 under `simple` | When the word search's normalisation is turned on for a store, and by nothing else. |
 | `chunks_by_trgm` | `chunks.text_norm`, trigrams under `gin_trgm_ops` (pg_trgm) | By the migration `0017`, at the upgrade; read by the nearest words' answer alone. |
 
+The builds run under one advisory lock, the transaction's: two processes
+that open one database at once build an index once — the vector index's at
+an open, a word index's at an open that names a pair and the normalised
+words' at the turn of the setting — and the one beside a build waits for it
+and reads it built; an open cut off, waiting or building, leaves no lock
+behind.
+
 The vector column has no width, so its index is over the expression that casts
 to the provider's width, under a predicate that keeps out every vector of
 another width. The search names the same expression and the same predicate, as
