@@ -3,12 +3,12 @@
 # image of PostgreSQL 17 with pgvector and pg_textsearch. Nothing of capsa is
 # in it, and it holds no key.
 #
-#   docker build -f Dockerfile.db -t capsa-db:local .
+#   docker build -f Dockerfile.db -t capsa-pg:local .
 #
 # pg_textsearch must be preloaded before a server can create it. The line is
 # not in the image: it goes on the server's command line,
 #
-#   docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-db:local \
+#   docker run --rm -e POSTGRES_HOST_AUTH_METHOD=trust capsa-pg:local \
 #     postgres -c shared_preload_libraries=pg_textsearch
 #
 # and an administrator of an existing instance writes it once in

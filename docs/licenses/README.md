@@ -5,46 +5,38 @@ This directory holds the texts of the other licences under which parts of the
 tree are distributed, so that a copy of the repository is a copy of every
 licence it needs.
 
-## Fonts: Source Serif 4 and Source Sans 3
+## Font: Source Sans 3
 
-The landing page under `site/` self-hosts two families of Adobe as `.woff2`:
-`site/fonts/SourceSerif4-latin.woff2` and
-`site/fonts/SourceSans3-latin-cyrillic.woff2`. Both are licensed under the SIL
+The landing page under `site/` self-hosts one family of Adobe as `.woff2`:
+`site/fonts/SourceSans3-latin-cyrillic.woff2`. It is licensed under the SIL
 Open Font License 1.1, which asks (condition 2) that every copy carries the
-copyright notice and the licence. They do: next to the fonts
-(`site/fonts/OFL.txt`, one file carrying both families' copyright lines and the
-licence text, which the Pages workflow publishes with them) and here, as the
-repository's record.
+copyright notice and the licence. It does: next to the font
+(`site/fonts/OFL.txt`, the family's copyright line and the licence text, which
+the Pages workflow publishes with it) and here, as the repository's record.
 
 | File | What | Source, read on 2026-12-03 |
 | --- | --- | --- |
 | [`OFL-1.1.txt`](OFL-1.1.txt) | The official SIL Open Font License 1.1, with SIL's example header | <https://openfontlicense.org/documents/OFL.txt> (4,599 bytes) |
-| [`OFL-SourceSerif4.txt`](OFL-SourceSerif4.txt) | Adobe's upstream `LICENSE.md` for Source Serif 4 — the repository's record of the licence the family ships under | <https://github.com/adobe-fonts/source-serif>, `release` branch, `LICENSE.md` |
-| [`OFL-SourceSans3.txt`](OFL-SourceSans3.txt) | The same for Source Sans 3 (CRLF line endings) | <https://github.com/adobe-fonts/source-sans>, `release` branch, `LICENSE.md` |
+| [`OFL-SourceSans3.txt`](OFL-SourceSans3.txt) | Adobe's upstream `LICENSE.md` for Source Sans 3 (CRLF line endings) — the repository's record of the licence the family ships under | <https://github.com/adobe-fonts/source-sans>, `release` branch, `LICENSE.md` |
 
 What the verification on 2026-12-03 found:
 
-- The licence **body** of both files is the official text: the serif file
-  equals the body of the upstream `LICENSE.md` byte for byte; the sans file
-  carries the same words with CRLF line endings.
-- The **copyright line** of each file is the one embedded in the font binary,
-  as Google Fonts distributes it — "Copyright 2014 The Source Serif 4 Project
-  Authors (https://github.com/adobe-fonts/source-serif)" and "Copyright
-  2010-2020 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'."
-  The upstream repositories' `LICENSE.md` files open with Adobe's own line,
-  "Copyright 2014 - 2023 Adobe (http://www.adobe.com/), with Reserved Font
-  Name 'Source'. All Rights Reserved. Source is a trademark of Adobe in the
-  United States and/or other countries." for the serif and the same with
-  2010-2024 for the sans. Both are Adobe's statements for the same fonts.
-- Both licences carry the **Reserved Font Name 'Source'**. The `.woff2` files
-  are subsets (Latin; Latin and Cyrillic), which the OFL FAQ calls a
-  modification (2.6: subsetting "is considered modification … permitted by the
-  OFL but would not normally allow the use of RFNs"); a WOFF2 that only
-  compresses unchanged data is not one (2.2). The family names in the files
-  and in `site/style.css` still carry "Source". This is a question for the
-  owner of `site/`, recorded here so it is not lost: either rename the families
-  (CSS and the name table, with the copyright and licence metadata kept), ship
-  unmodified conversions, or obtain Adobe's permission.
+- The licence **body** of the file is the official text: the same words as the
+  upstream `LICENSE.md`, with CRLF line endings.
+- The **copyright line** is the one embedded in the font binary, as Google
+  Fonts distributes it — "Copyright 2010-2020 Adobe (http://www.adobe.com/),
+  with Reserved Font Name 'Source'." The upstream repository's `LICENSE.md`
+  opens with Adobe's own line, the same with 2010-2024. Both are Adobe's
+  statements for the same font.
+- The licence carries the **Reserved Font Name 'Source'**. The `.woff2` is a
+  subset (Latin and Cyrillic), which the OFL FAQ calls a modification (2.6:
+  subsetting "is considered modification … permitted by the OFL but would not
+  normally allow the use of RFNs"); a WOFF2 that only compresses unchanged
+  data is not one (2.2). The family's name in the file and in `site/style.css`
+  still carries "Source". This is a question for the owner of `site/`, recorded
+  here so it is not lost: either rename the family (CSS and the name table,
+  with the copyright and licence metadata kept), ship an unmodified conversion,
+  or obtain Adobe's permission.
 
 ## The database image's NOTICE
 

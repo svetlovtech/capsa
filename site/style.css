@@ -4,12 +4,6 @@
   font-weight: 200 900;
   font-display: swap;
 }
-@font-face {
-  font-family: Serif;
-  src: url("fonts/SourceSerif4-latin.woff2") format("woff2");
-  font-weight: 200 900;
-  font-display: swap;
-}
 :root {
   --bg: #0a0b0f;
   --panel: #13141a;
@@ -19,7 +13,6 @@
   --orange: #ff7346;
   --sand: #ffab84;
   --sans: Source, sans-serif;
-  --serif: Serif, Georgia, serif;
   --mono: ui-monospace, Consolas, monospace;
   color-scheme: dark;
   background: var(--bg);
