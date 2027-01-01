@@ -37,7 +37,7 @@ var neverJSON = map[string]string{
 	"store.ConceptContent":    "the files of a bundle, for the exporter and the edge rebuild",
 	"store.Hit":               "a search hit before the service scores it; service.Hit is the answer",
 	"store.ImportBase":        "what the versions of a concept say of the imports, for an import to decide by; never a caller's",
-	"store.StoredConcept":     "a stored concept's id and content hash, for an import to find the files that differ; never a caller's",
+	"store.StoredConcept":     "a stored concept's id, version and content hash, for an import to find the files that differ and to write each under the version it read; never a caller's",
 	"store.TaskLease":         "a lease row; LeaseView and ClaimedTask are what a caller sees",
 	"store.ClaimedTaskRow":    "the queue's lease and path, for the service to finish the claim",
 	"store.StaleTask":         "what the janitor writes back",
