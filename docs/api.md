@@ -112,12 +112,12 @@ a claimed task; an open task is cancelled, and a closed one reopened, by any tok
 It means on this door what it means on `memory_store` and `memory_edit`: **absent is no check,
 `0` creates only, `n` must match.** A concept that changed since the caller read it answers
 **409** and is left alone; a write of unchanged content is a success (`created: false`), never a
-conflict. The check is a read before the write, not an atomic compare-and-set — it catches a
-stale automation, not two writes landing together. The same value is `0` on `PUT` for «only if
-new», which is how an automation makes a concept once. `PATCH` takes it in the body as `PUT`
-does — an edit of a concept that is there with `0` is 409, since it would create only. The
-deprecation takes it in the query, and a version under `1` is refused with 400: a deprecation
-needs a stored version.
+conflict. The check is the write's own condition: the store compares the version inside the write
+itself. A stale automation and two writes landing together are caught alike — the one that lands
+second answers 409. The same value is `0` on `PUT` for «only if new», which is how an
+automation makes a concept once. `PATCH` takes it in the body as `PUT` does — an edit of a
+concept that is there with `0` is 409, since it would create only. The deprecation takes it in
+the query, and a version under `1` is refused with 400: a deprecation needs a stored version.
 
 ## Errors
 

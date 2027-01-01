@@ -609,7 +609,8 @@ type conceptReadsCursor struct {
 
 // conceptPutBody is the body of a concept's put: the whole file, and the
 // version the caller opened — absent is no check, 0 creates only, n must
-// match (409 otherwise).
+// match (409 otherwise; a path where nothing stands is 404, as a concept
+// not there is).
 type conceptPutBody struct {
 	Content         string `json:"content"`
 	ExpectedVersion *int   `json:"expected_version"`
