@@ -32,6 +32,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/usage"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The ports of a home, as the compose files publish them on loopback.
@@ -127,6 +128,8 @@ func newInitCmd(c *cli) *cobra.Command {
 			"token goes into the env of its settings, a file mode 0600; its plugin is asked after too. The end, on\n" +
 			"stderr, says what was made, where it lies and what to say to the agent; with a flag, or without a terminal, no question is asked.\n" +
 			"With --docker the two ports are looked at before anything is written: a port another server holds is named with the flag that names another.\n" +
+			"With --bundle, its directory, --slug and the --exclude patterns are read as `capsa import` reads them before anything is\n" +
+			"written: a wrong one is a usage error naming the flag.\n" +
 			"No key reaches a flag or the output.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
@@ -238,10 +241,35 @@ func (in *initOptions) check() error {
 	if (in.bundle == "") != (in.slug == "") {
 		return usagef("--bundle and --slug go together")
 	}
+	if in.bundle != "" {
+		if err := checkBundle(in.bundle, in.slug, in.exclude); err != nil {
+			return err
+		}
+	}
 	if err := checkClientFlags(&in.client, &in.transport, ""); err != nil {
 		return err
 	}
 	return checkApplyFlag(in.apply, in.client)
+}
+
+// checkBundle answers what the import would refuse before its first write — a slug that is not one, a directory
+// that cannot be read, a pattern of --exclude that cannot be read — while nothing is made: learned at the import,
+// the refusal would stand behind the env file, Compose's project, the login and the tokens. The scan is the
+// import's own first read of the directory, so what it takes here it takes there.
+func checkBundle(dir, slug string, exclude []string) error {
+	if !service.ValidSlug(slug) {
+		return usagef("--slug is 1 to 100 bytes of lower-case letters, digits, '-' and '_', got %q", slug)
+	}
+	_, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Exclude: exclude})
+	if err == nil {
+		return nil
+	}
+	// The patterns are read before the root is opened. Scanned again without them, the directory is read well
+	// where only a pattern was refused, and badly where the directory itself is at fault.
+	if _, without := okf.ScanBundleWith(dir, okf.ScanBundleOptions{}); without != nil {
+		return usagef("--bundle %s: %v", dir, without)
+	}
+	return usagef("--exclude: %v", err)
 }
 
 // checkServer is the way this home gets its server, read from the flags: --docker and --database
@@ -1439,11 +1467,15 @@ func printInitDoc(cmd *cobra.Command, doc *initDoc) {
 
 // initStoppedEnd says, under the document of a stopped run, what stands and why it stopped: the cause when
 // capsa knows it — a port taken, the server that did not answer — and else where the error line is; then the
-// command that takes back what Docker made. `capsa doctor` is named beside a cause, never alone.
+// command that takes back what was made — Docker's, or in a database that stays the login and the tokens, each by
+// its command. `capsa doctor` is named beside a cause, never alone.
 func initStoppedEnd(w io.Writer, doc *initDoc, prefix string) {
 	_, _ = fmt.Fprintf(w, "stopped at %s: the env file stands", doc.Stopped)
 	if len(doc.Server.compose) > 0 {
 		_, _ = fmt.Fprintf(w, ", and the compose files in %s with what Docker made", doc.Home)
+	}
+	if inDatabase := initMadeInDatabase(doc); inDatabase != "" {
+		_, _ = fmt.Fprintf(w, ", and in the database %s", inDatabase)
 	}
 	switch {
 	case doc.cause != "":
@@ -1453,9 +1485,14 @@ func initStoppedEnd(w io.Writer, doc *initDoc, prefix string) {
 	default:
 		_, _ = fmt.Fprint(w, " — capsa's error line says why")
 	}
-	if len(doc.Server.compose) > 0 {
+	// The login and the tokens are rows of the database: on the Compose way its volume goes with it.
+	revokes := initRevokes(doc, prefix)
+	switch {
+	case len(doc.Server.compose) > 0:
 		_, _ = fmt.Fprintf(w, "\n  to take back what stands: %s down -v (the database's volume goes with it), then the home's files",
 			composeCommand(&doc.Server))
+	case len(revokes) > 0:
+		_, _ = fmt.Fprintf(w, "\n  to take back what stands: %s, then the home's files", strings.Join(revokes, "; "))
 	}
 	_, _ = fmt.Fprintf(w, "; %scapsa doctor says what is missing\n", prefix)
 }
@@ -1545,6 +1582,43 @@ func initMade(doc *initDoc) []string {
 		out = append(out, "capsa's plugin for Claude Code")
 	}
 	return out
+}
+
+// initTokensMade names the tokens the run made, not those it kept from an earlier one.
+func initTokensMade(doc *initDoc) []string {
+	var names []string
+	for _, t := range doc.Tokens {
+		if !t.Kept {
+			names = append(names, t.Name)
+		}
+	}
+	return names
+}
+
+// initMadeInDatabase is what the run made in the database before it stopped — the console's login, the tokens —
+// as the end names it: nothing where the stop came first, and nothing of what an earlier run made and this kept.
+func initMadeInDatabase(doc *initDoc) string {
+	var made []string
+	if doc.Login != "" && !doc.LoginKept {
+		made = append(made, "the console's login "+doc.Login)
+	}
+	if tokens := initTokensMade(doc); len(tokens) > 0 {
+		made = append(made, "the tokens "+strings.Join(tokens, " and "))
+	}
+	return strings.Join(made, " with ")
+}
+
+// initRevokes is how what the run made in a database that stays is taken back, a command each: the tokens
+// revoked, the login disabled. Nothing where the run made nothing there.
+func initRevokes(doc *initDoc, prefix string) []string {
+	var cmds []string
+	for _, name := range initTokensMade(doc) {
+		cmds = append(cmds, prefix+"capsa token revoke --name "+name)
+	}
+	if doc.Login != "" && !doc.LoginKept {
+		cmds = append(cmds, prefix+"capsa user disable "+doc.Login)
+	}
+	return cmds
 }
 
 // initBundlesNote is said once, by the import that made a bundle: where to

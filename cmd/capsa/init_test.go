@@ -822,6 +822,67 @@ func TestInitSaysHowTheServerRuns(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(home, initUnitName), "no systemd: no unit is written")
 }
 
+// The end of a stopped run names what stands — the login and the tokens the run made in the database among it —
+// and how each is taken back: with Compose the database's volume goes with it; on a server that stays, each by
+// its command. What an earlier run made and this one kept is not this run's to take back.
+func TestInitStoppedEndNamesWhatTheRunMade(t *testing.T) {
+	clearSettings(t)
+	cmd := &cobra.Command{Use: "init"}
+	home := t.TempDir()
+	env := filepath.Join(home, initEnvName)
+	prefix := "ENV_FILE=" + shQuote(env) + " "
+	end := func(doc *initDoc) string {
+		done := capsys(t)
+		printInitDoc(cmd, doc)
+		out := done()
+		i := strings.Index(out.stderr, "stopped at ")
+		require.NotEqual(t, -1, i, out.stderr)
+		return out.stderr[i:]
+	}
+	made := []initTokenView{{Name: "admin", Token: "a-made-up-secret"}, {Name: "agent", Token: "another-made-up-secret"}}
+	kept := []initTokenView{{Name: "admin", Kept: true}, {Name: "agent", Kept: true}}
+	compose := initServerView{Mode: initModeDocker, Project: "h-1234abcd", compose: []string{"compose.yaml", "docker-compose.host.yml"}}
+	existing := initServerView{Mode: initModeDatabase}
+	down := "docker compose -p h-1234abcd -f compose.yaml -f docker-compose.host.yml"
+	for _, tc := range []struct {
+		name string
+		doc  *initDoc
+		want []string
+		not  []string
+	}{
+		{"the stop came before the login", &initDoc{Home: home, EnvFile: env, Stopped: "ready", Server: compose},
+			[]string{"stopped at ready: the env file stands, and the compose files in " + home + " with what Docker made — capsa did not answer in time",
+				"to take back what stands: " + down + " down -v (the database's volume goes with it), then the home's files; " + prefix + "capsa doctor says what is missing\n"},
+			[]string{"in the database", "token revoke"}},
+		{"the login and the tokens made, Compose's way", &initDoc{Home: home, EnvFile: env, Stopped: "import", Server: compose, Login: "owner", Tokens: made},
+			[]string{"stopped at import: the env file stands, and the compose files in " + home + " with what Docker made, and in the database the console's login owner with the tokens admin and agent — capsa's error line says why\n",
+				"to take back what stands: " + down + " down -v (the database's volume goes with it), then the home's files; " + prefix + "capsa doctor says what is missing\n"},
+			[]string{"token revoke"}},
+		{"the login and the tokens made, on a server that stays", &initDoc{Home: home, EnvFile: env, Stopped: "import", Server: existing, Login: "owner", Tokens: made},
+			[]string{"stopped at import: the env file stands, and in the database the console's login owner with the tokens admin and agent — capsa's error line says why\n" +
+				"  to take back what stands: " + prefix + "capsa token revoke --name admin; " + prefix + "capsa token revoke --name agent; " + prefix +
+				"capsa user disable owner, then the home's files; " + prefix + "capsa doctor says what is missing\n"},
+			[]string{"docker compose"}},
+		{"the admin token alone, the agent's refused, on the default home", &initDoc{Home: home, EnvFile: env, Stopped: "tokens", Server: existing, Login: "owner", Tokens: made[:1], defaultHome: true},
+			[]string{"stopped at tokens: the env file stands, and in the database the console's login owner with the tokens admin — capsa's error line says why\n" +
+				"  to take back what stands: capsa token revoke --name admin; capsa user disable owner, then the home's files; capsa doctor says what is missing\n"},
+			[]string{"--name agent", "ENV_FILE="}},
+		{"the login and the tokens kept from an earlier run", &initDoc{Home: home, EnvFile: env, Stopped: "import", Server: existing, Login: "owner", LoginKept: true, Tokens: kept},
+			[]string{"stopped at import: the env file stands — capsa's error line says why; " + prefix + "capsa doctor says what is missing\n"},
+			[]string{"in the database", "token revoke"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := end(tc.doc)
+			for _, want := range tc.want {
+				assert.Contains(t, got, want)
+			}
+			for _, not := range tc.not {
+				assert.NotContains(t, got, not)
+			}
+		})
+	}
+}
+
 // The user unit names the env file twice and the binary; a `%` is doubled.
 func TestInitUnitText(t *testing.T) {
 	unit, err := initUnit("/home/o/100%/.env", "/usr/bin/capsa")
@@ -1089,6 +1150,64 @@ func TestInitStopsAtARefusedImport(t *testing.T) {
 	assert.NotContains(t, out.stderr, "A1b2", "the value never reaches stderr")
 	assert.Contains(t, out.stderr, "the way back in")
 	assert.NotContains(t, out.stderr, "next: ENV_FILE=", "a stopped run names what stands, not what is next")
+	// The end names the login and the tokens the run made in the database that stays, and the commands that take them back.
+	prefix := "ENV_FILE=" + shQuote(filepath.Join(home, initEnvName)) + " "
+	assert.Contains(t, out.stderr, "stopped at import: the env file stands, and in the database the console's login owner with the tokens admin and agent — capsa's error line says why\n"+
+		"  to take back what stands: "+prefix+"capsa token revoke --name admin; "+prefix+"capsa token revoke --name agent; "+prefix+
+		"capsa user disable owner, then the home's files; "+prefix+"capsa doctor says what is missing\n")
+}
+
+// A wrong --bundle, --slug or --exclude is answered before anything is made, as every wrong flag is (exit 2): the
+// home is not written, Docker is asked nothing, and the database the compose way names holds no login and no
+// token. The import refuses the same three before its first write.
+func TestInitChecksTheBundleBeforeAnythingIsMade(t *testing.T) {
+	clearSettings(t)
+	root := t.TempDir()
+	notes := filepath.Join(root, "notes")
+	require.NoError(t, os.MkdirAll(notes, 0o700))
+	missing := filepath.Join(root, "nowhere")
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"a directory that is not there", []string{"--bundle", missing, "--slug", "kb"}, []string{"--bundle " + missing}},
+		{"a slug that is not one", []string{"--bundle", notes, "--slug", "KB"}, []string{"--slug", `"KB"`}},
+		{"a pattern that cannot be read", []string{"--bundle", notes, "--slug", "kb", "--exclude", "drafts/**"}, []string{"--exclude", `drafts/**`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearSettings(t)
+			port := initDockerReady(t)
+			home := filepath.Join(t.TempDir(), "home")
+			docker := &fakeDocker{}
+			useDocker(t, docker)
+			useProbe(t, func(string) error { return nil })
+			code, out := runArgs(t, append([]string{"init", "--home", home, "--docker", "--database-port", port}, tc.args...)...)
+			assert.Equal(t, exitUsage, code, out.stderr)
+			assert.Empty(t, out.stdout, "no document: nothing was made, so nothing is shown once")
+			for _, want := range tc.want {
+				assert.Contains(t, out.stderr, want)
+			}
+			assert.NoDirExists(t, home, "the home is not written: no env file, no compose file")
+			assert.Empty(t, docker.ups, "Compose starts nothing")
+			assert.Empty(t, docker.held, "Docker is asked nothing")
+			assert.Zero(t, initSchemaTables(t), "the database the compose way names holds no table of the schema: no login and no token were made")
+		})
+	}
+}
+
+// initSchemaTables is how many of the schema's two tables — of an account and of a token — stand in the database
+// of the compose way on the tests' server: zero where no run reached the database, as one refused a wrong flag.
+func initSchemaTables(t *testing.T) int {
+	t.Helper()
+	dsn, err := initAddressAs(testdb.NewPG(t).URL, initDatabaseRole, initTestPassword, initDatabaseName)
+	require.NoError(t, err)
+	db, err := postgres.Open(dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	var n int
+	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname IN ('users', 'tokens')`).Scan(&n))
+	return n
 }
 
 // initTestPassword is the password the replaced generator makes for the database of the compose way: a made-up
