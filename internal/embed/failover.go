@@ -1,6 +1,9 @@
 package embed
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Failover is a Provider that asks a second endpoint once per call when the first fails in a way that can change
 // (Retryable). A client error is final: the second would be asked the same impossible thing. Every call starts with
@@ -28,6 +31,14 @@ func (f *Failover) Name() string { return f.primary.Name() }
 
 // Dim returns the vector size, the same at both endpoints.
 func (f *Failover) Dim() int { return f.primary.Dim() }
+
+// Timeout is how long one of its endpoints' requests gets, the longer where they differ: a request may go to
+// either. Zero where neither names a time.
+func (f *Failover) Timeout() time.Duration {
+	primary, _ := TimeoutOf(f.primary)
+	secondary, _ := TimeoutOf(f.secondary)
+	return max(primary, secondary)
+}
 
 // Primary is the first endpoint.
 func (f *Failover) Primary() Provider { return f.primary }
