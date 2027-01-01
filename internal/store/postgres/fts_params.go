@@ -37,10 +37,11 @@ func (s *Store) wordIndexDefinition(create, column string) string {
 
 // wordIndexAt answers the pair an index stands at — the engine's own where its definition names neither — and whether
 // the index stands. The definition is read from pg_class.reloptions, where the server keeps what the index was built
-// with.
-func (s *Store) wordIndexAt(ctx context.Context, index string) (k1, b float64, stands bool, err error) {
+// with, on the pool or inside the transaction of a round under the lock — on the transaction, there: a pool of one
+// connection would wait for the connection the round holds.
+func (s *Store) wordIndexAt(ctx context.Context, q querier, index string) (k1, b float64, stands bool, err error) {
 	var options []string
-	err = s.db.QueryRowContext(ctx, `SELECT reloptions FROM pg_class WHERE relname = $1 AND relkind = 'i'`, index).Scan(&options)
+	err = q.QueryRowContext(ctx, `SELECT reloptions FROM pg_class WHERE relname = $1 AND relkind = 'i'`, index).Scan(&options)
 	if errors.Is(err, sql.ErrNoRows) {
 		return engineK1, engineB, false, nil
 	}
@@ -68,24 +69,55 @@ func (s *Store) wordIndexAt(ctx context.Context, index string) (k1, b float64, s
 }
 
 // ensureWordIndex brings a word index that stands to the store's pair: at another pair it is dropped and built again,
-// in two statements of their own — each lock ends with its statement — and at the store's pair nothing is written. An
-// index that does not stand is not built here: the migration built the plain one, and the setting builds the
-// normalised words'. A store opened without a pair asks nothing and writes nothing.
+// and at the store's pair nothing is written. An index that does not stand is not built here: the migration built the
+// plain one, and the setting builds the normalised words'. A store opened without a pair asks nothing and writes
+// nothing.
 func (s *Store) ensureWordIndex(ctx context.Context, index, column string) error {
 	if !s.kbNamed {
 		return nil
 	}
-	k1, b, stands, err := s.wordIndexAt(ctx, index)
-	if err != nil || !stands || (k1 == s.k1 && b == s.b) {
-		return err
+	return s.bringWordIndex(ctx, index, "the index "+index+" of the word search",
+		s.wordIndexDefinition(`CREATE INDEX `+index, column), false)
+}
+
+// bringWordIndex brings a word index to the store's pair of BM25's parameters in rounds under the lock of the builds
+// (indexRound): two processes that open one database at once bring an index to the pair once, and the one beside a
+// build waits for it and reads the index as it stands. The pair is asked of one only where the options name one: a
+// store opened without a pair leaves an index that stands, whatever its pair. build is the statement that makes the
+// index, and buildMissing says whether it makes one where none stands from the start — the normalised words', by the
+// setting — or only where a round of this call dropped one: the plain one is a migration's, and is left. A round
+// reads the pair the index stands at, under the lock. Where one stands at the store's pair, the round ends. Where one
+// stands at another pair, the round drops it and ends there: the lock the drop takes on the table ends with the
+// round, as it ended with its statement, and not with the build that follows. The round after it builds the index,
+// or drops again what a process of another pair built in between; each process builds once, so the rounds end. op
+// names the index in the error of a statement the round runs.
+func (s *Store) bringWordIndex(ctx context.Context, index, op, build string, buildMissing bool) error {
+	dropped := false // a round before dropped an index of another pair: where none stands now, this call builds
+	for {
+		done, err := s.indexRound(ctx, func(tx *sql.Tx) (bool, error) {
+			k1, b, stands, err := s.wordIndexAt(ctx, tx, index)
+			if err != nil || (stands && (!s.kbNamed || (k1 == s.k1 && b == s.b))) {
+				return true, err
+			}
+			if !stands {
+				if !buildMissing && !dropped {
+					return true, nil
+				}
+				if _, err := tx.ExecContext(ctx, build); err != nil {
+					return true, fmt.Errorf("%s: %w", op, mapErr(err))
+				}
+				return true, nil
+			}
+			at := fmt.Sprintf("%s, at k1 %s and b %s", op,
+				strconv.FormatFloat(k1, 'g', -1, 64), strconv.FormatFloat(b, 'g', -1, 64))
+			if _, err := tx.ExecContext(ctx, `DROP INDEX `+index); err != nil {
+				return false, fmt.Errorf("%s: %w", at, mapErr(err))
+			}
+			dropped = true
+			return false, nil
+		})
+		if err != nil || done {
+			return err
+		}
 	}
-	op := fmt.Sprintf("the index %s of the word search, at k1 %s and b %s", index,
-		strconv.FormatFloat(k1, 'g', -1, 64), strconv.FormatFloat(b, 'g', -1, 64))
-	if _, err := s.db.ExecContext(ctx, `DROP INDEX `+index); err != nil {
-		return fmt.Errorf("%s: %w", op, mapErr(err))
-	}
-	if _, err := s.db.ExecContext(ctx, s.wordIndexDefinition(`CREATE INDEX `+index, column)); err != nil {
-		return fmt.Errorf("%s: %w", op, mapErr(err))
-	}
-	return nil
 }
