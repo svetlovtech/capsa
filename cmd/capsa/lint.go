@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -232,27 +236,89 @@ func fixDirectory(ctx context.Context, dir string, exclude []string, report *ser
 	return after, applied, nil
 }
 
-// writeChanged writes through the root: a symlink swapped in cannot direct a write outside it.
+// lintTempPrefix starts, and lintTempSuffix ends, the name of the temporary file a fix's bytes go into
+// before the rename moves them over the original. The name is fixed and short — it is not grown from
+// the original's — so a file whose name is as long as the filesystem admits (255 bytes on ext4, APFS
+// and NTFS) is fixed as any other.
+const (
+	lintTempPrefix = ".lint-"
+	lintTempSuffix = ".capsa-tmp"
+)
+
+// writeFixed is the one write a fix makes; a test's double fails it after the first bytes.
+var writeFixed = func(f *os.File, content []byte) (int, error) { return f.Write(content) }
+
+// writeChanged writes through the root: a symlink swapped in cannot direct a write outside it. Each
+// file lands whole or not at all: a write that fails midway leaves the person's file as it was.
 func writeChanged(rt *os.Root, changed map[string][]byte) error {
 	for p, content := range changed {
-		info, err := rt.Stat(p)
-		if err != nil {
-			return fmt.Errorf("lint: %w", err)
-		}
-		f, err := rt.OpenFile(p, os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-		if err != nil {
-			return fmt.Errorf("lint: %w", err)
-		}
-		_, werr := f.Write(content)
-		cerr := f.Close()
-		if werr != nil {
-			return fmt.Errorf("lint: write %s: %w", p, werr)
-		}
-		if cerr != nil {
-			return fmt.Errorf("lint: write %s: %w", p, cerr)
+		if err := writeWhole(rt, p, content); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// writeWhole writes content over name under the root: the bytes go to a temporary file beside it, fsync
+// puts them on the disk, and the rename moves the file over the name. The original's mode is set on the
+// temporary file after the creation, whose mode the umask cuts. A failure removes the temporary file and
+// leaves the original untouched.
+func writeWhole(rt *os.Root, name string, content []byte) error {
+	info, err := rt.Stat(name)
+	if err != nil {
+		return fmt.Errorf("lint: %w", err)
+	}
+	tmp, f, err := createTempBeside(rt, name, info.Mode().Perm())
+	if err != nil {
+		return fmt.Errorf("lint: %w", err)
+	}
+	_, werr := writeFixed(f, content)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		_ = rt.Remove(tmp)
+		return fmt.Errorf("lint: write %s: %w", name, err)
+	}
+	if err := rt.Chmod(tmp, info.Mode().Perm()); err != nil {
+		_ = rt.Remove(tmp)
+		return fmt.Errorf("lint: write %s: %w", name, err)
+	}
+	if err := rt.Rename(tmp, name); err != nil {
+		_ = rt.Remove(tmp)
+		return fmt.Errorf("lint: write %s: %w", name, err)
+	}
+	return nil
+}
+
+// createTempBeside creates a new file beside name, under the root: a dot-prefixed sibling with a random part,
+// which the scanner passes over. The pathname is this write's alone — it is had with O_EXCL and never by
+// removing a file for its name — so a file of the bundle's own that ends as a temporary file is left alone,
+// and two runs over one directory never write through one pathname. A leftover of a run cut while it wrote
+// stays where it is: it is over nothing, and the next write draws another name.
+func createTempBeside(rt *os.Root, name string, perm fs.FileMode) (string, *os.File, error) {
+	for range 10000 {
+		var b [4]byte // eight hex characters of a random part
+		if _, err := rand.Read(b[:]); err != nil {
+			return "", nil, fmt.Errorf("random suffix: %w", err)
+		}
+		tmp := tempBeside(name, b)
+		f, err := rt.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+		if errors.Is(err, fs.ErrExist) {
+			continue // the name is taken: another is drawn
+		}
+		if err != nil {
+			return "", nil, fmt.Errorf("create %s: %w", tmp, err)
+		}
+		return tmp, f, nil
+	}
+	return "", nil, fmt.Errorf("no free name beside %s", name)
+}
+
+// tempBeside is the name of the temporary file createTempBeside writes beside name: in its directory,
+// under a fixed dot-prefixed basename with the random part.
+func tempBeside(name string, rnd [4]byte) string {
+	dir, _ := path.Split(name)
+	return dir + lintTempPrefix + hex.EncodeToString(rnd[:]) + lintTempSuffix
 }
 
 // lintStored lints through the service; the CLI holds no token, so every bundle is visible.
