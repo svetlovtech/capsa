@@ -316,6 +316,64 @@ func TestRedirects(t *testing.T) {
 	})
 }
 
+// Client is the door for a caller that makes its own requests: asked as the caller asks, a HEAD reaches the
+// fixture the setting names; a refused address is the error of the request, and the door's own type is inside
+// it; and the redirects are the door's — a fourth is refused, and a hop to an address that is not on the public
+// Internet is.
+func TestClientIsTheDoor(t *testing.T) {
+	head := func(t *testing.T, c *http.Client, raw string) (*http.Response, error) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, raw, http.NoBody)
+		require.NoError(t, err)
+		resp, err := c.Do(req)
+		return resp, err
+	}
+	t.Run("asked as the caller asks", func(t *testing.T) {
+		var hits atomic.Int32
+		s := fixture(t, hello(&hits))
+		resp, err := head(t, Client(allowed(t, s)), s.URL+"/spec.txt")
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.EqualValues(t, 1, hits.Load())
+	})
+	t.Run("a refused address is the error of the request", func(t *testing.T) {
+		var hits atomic.Int32
+		s := fixture(t, hello(&hits))
+		resp, err := head(t, Client(Options{MaxBytes: kib}), s.URL+"/spec.txt")
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.Nil(t, resp)
+		refused := refusedBy(t, err)
+		assert.Equal(t, "127.0.0.1", refused.Addr.String())
+		assert.Zero(t, hits.Load())
+	})
+	t.Run("a fourth redirect is refused", func(t *testing.T) {
+		var hits atomic.Int32
+		s := fixture(t, chain(&hits, 9))
+		resp, err := Client(allowed(t, s)).Get(s.URL + "/0")
+		// A refused redirect is the client's own answer: the error, and the redirect's response with it.
+		require.ErrorIs(t, err, errRedirects)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		assert.EqualValues(t, 4, hits.Load(), "the first and three redirects were asked; the target of the fourth never")
+	})
+	t.Run("a hop to a private address is refused", func(t *testing.T) {
+		s := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://10.0.0.1/spec.txt", http.StatusFound)
+		}))
+		resp, err := Client(allowed(t, s)).Get(s.URL + "/away")
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.Nil(t, resp)
+		refused := refusedBy(t, err)
+		assert.Equal(t, "10.0.0.1", refused.Addr.String())
+	})
+}
+
 func TestTheBound(t *testing.T) {
 	t.Run("declared over the bound: no byte read", func(t *testing.T) {
 		written := make(chan int, 1)

@@ -71,9 +71,12 @@ func main() {
 }
 
 // run returns the exit code: nothing calls os.Exit inside a command, so its
-// deferred cleanup runs.
+// deferred cleanup runs. The root's cli is closed on every way out, once the
+// code is decided — a failing command's too: cobra runs no PersistentPostRun
+// after a run that failed, and what the meter holds is sent by that close.
 func run() int {
-	root := newRootCmd()
+	root, c := newRoot()
+	defer c.close()
 	// Wrapped, so isUsageError tells a wrong flag from a failing command.
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &usageError{err: err} })
 	err := root.Execute()
