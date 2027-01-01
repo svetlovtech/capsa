@@ -90,17 +90,37 @@ func TestASubtestSharesTheLock(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(path) })
 }
 
-// The lock file is named after the server, safely, in the cache directory.
+// The lock file is named after the server — by the digest of its address, never the address itself — in the
+// cache directory.
 func TestPath(t *testing.T) {
 	for url, name := range map[string]string{
-		"http://127.0.0.1:6975":     "server-http-127.0.0.1-6975.lock",
-		"https://db.example:443/x?": "server-https-db.example-443_x_.lock",
+		"http://127.0.0.1:6975":     "server-e702c29fafa931779a0c76c018d4a12f.lock",
+		"https://db.example:443/x?": "server-377834f4990cc488c6e781230a85c24b.lock",
 	} {
 		path, err := path(url)
 		require.NoError(t, err)
 		require.Equal(t, name, filepath.Base(path))
 		require.Equal(t, "capsa", filepath.Base(filepath.Dir(path)))
 	}
+}
+
+// The adopted server's address may carry a password, and a file's name is read by a listing: the lock file's
+// name is the address's digest and carries no part of it. The lock needs only a stable, distinct name for one
+// server — one address, one name; two addresses, two names.
+func TestTheLockFilesNameCarriesNoAddress(t *testing.T) {
+	const adopted = "postgres://role:secret@db.example:5432/postgres"
+	lock, err := path(adopted)
+	require.NoError(t, err)
+	require.NotContains(t, lock, "secret")
+	require.NotContains(t, lock, "db.example")
+
+	again, err := path(adopted)
+	require.NoError(t, err)
+	require.Equal(t, lock, again, "one address, one name")
+
+	other, err := path("postgres://role:secret@db.example:5434/postgres")
+	require.NoError(t, err)
+	require.NotEqual(t, lock, other, "two addresses, two names")
 }
 
 func lockFileOf(t *testing.T, url string) string {

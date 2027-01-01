@@ -25,23 +25,30 @@ func check(t *testing.T, got map[string]any, name string) map[string]any {
 func TestDoctorCommand(t *testing.T) {
 	clearSettings(t)
 
-	// A database that does not answer: the report is printed, the exit is 1, the address masked.
-	url := "postgres://nobody:nothing@127.0.0.1:1/capsa"
-	t.Setenv("CAPSA_DATABASE_URL", url)
-	code, out := runArgs(t, "doctor")
-	assert.Equal(t, exitFail, code)
-	got := mustJSON(t, out)
-	assert.Equal(t, false, got["ready"])
-	server := check(t, got, "server")
-	assert.Equal(t, "failed", server["status"])
-	assert.Regexp(t, `^postgres://nobody:\*\*\*@127\.0\.0\.1:1/capsa$`, got["url"], "the report's address is masked")
-	assert.Contains(t, out.stderr, "error: the database is not ready for capsa", "the failure is said in words")
-	assert.Contains(t, out.stderr, "server:", "and every check that is not ok warns with its fix")
-	assert.NotContains(t, out.stdout+out.stderr, "nothing@127.0.0.1", "the password is not echoed")
+	// A database that does not answer: the report is printed, the exit is 1, the address masked — its user
+	// information whole, a key written as the user name as a password.
+	for _, tc := range []struct{ name, userinfo string }{
+		{"a user name and a password", "nobody:" + dsnPassword},
+		{"a key as the user name", dsnPassword},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CAPSA_DATABASE_URL", "postgres://"+tc.userinfo+"@127.0.0.1:1/capsa")
+			code, out := runArgs(t, "doctor")
+			assert.Equal(t, exitFail, code)
+			got := mustJSON(t, out)
+			assert.Equal(t, false, got["ready"])
+			server := check(t, got, "server")
+			assert.Equal(t, "failed", server["status"])
+			assert.Regexp(t, `^postgres://\*\*\*@127\.0\.0\.1:1/capsa$`, got["url"], "the report's address is masked")
+			assert.Contains(t, out.stderr, "error: the database is not ready for capsa", "the failure is said in words")
+			assert.Contains(t, out.stderr, "server:", "and every check that is not ok warns with its fix")
+			assert.NotContains(t, out.stdout+out.stderr, dsnPassword, "neither the password nor the key is echoed")
+		})
+	}
 
 	// An address that is not the URL form is refused, not a crash.
 	t.Setenv("CAPSA_DATABASE_URL", "mysql://user@host/capsa")
-	code, out = runArgs(t, "doctor")
+	code, out := runArgs(t, "doctor")
 	assert.Equal(t, exitFail, code)
 	assert.Empty(t, out.stdout)
 	assert.Contains(t, out.stderr, "CAPSA_DATABASE_URL")
@@ -52,7 +59,7 @@ func TestDoctorCommand(t *testing.T) {
 	t.Setenv("CAPSA_DATABASE_URL", dsn)
 	code, out = runArgs(t, "doctor")
 	require.Equal(t, exitOK, code, out.stderr)
-	got = mustJSON(t, out)
+	got := mustJSON(t, out)
 	assert.Equal(t, true, got["ready"])
 	assert.Equal(t, "ok", check(t, got, "server")["status"])
 	assert.Equal(t, "ok", check(t, got, "extensions")["status"])

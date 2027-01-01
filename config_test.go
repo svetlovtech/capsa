@@ -1730,17 +1730,50 @@ func TestValidateRefusesATransportUnverified(t *testing.T) {
 	assert.NoError(t, (&Config{DatabaseURL: urlLocalDatabase + "?sslmode=disable"}).Validate())
 }
 
-// A database prints its name and its address masked under every form: the address carries a password.
+// A database prints its name and its address masked under every form: the address carries a password, or a key as
+// its user name — the user information goes whole.
 func TestDatabasePrintsNoPassword(t *testing.T) {
-	db := Database{Name: "work", URL: "postgres://u:" + dsnPassword + "@10.0.0.2:5432/work"}
-	for _, form := range []string{"%v", "%+v", "%s", "%#v"} {
-		for _, what := range []any{db, []Database{db}} {
-			shown := fmt.Sprintf(form, what)
-			assert.NotContains(t, shown, dsnPassword, form)
-		}
+	for _, tc := range []struct{ name, userinfo string }{
+		{"a user name and a password", "u:" + dsnPassword},
+		{"a key as the user name", dsnPassword},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := Database{Name: "work", URL: "postgres://" + tc.userinfo + "@10.0.0.2:5432/work"}
+			for _, form := range []string{"%v", "%+v", "%s", "%#v"} {
+				for _, what := range []any{db, []Database{db}} {
+					shown := fmt.Sprintf(form, what)
+					assert.NotContains(t, shown, dsnPassword, form)
+				}
+			}
+			assert.Equal(t, `work=postgres://***@10.0.0.2:5432/work`, db.String())
+			assert.Equal(t, `[]capsa.Database{work=postgres://***@10.0.0.2:5432/work}`, fmt.Sprintf("%#v", []Database{db}))
+		})
 	}
-	assert.Equal(t, `work=postgres://u:***@10.0.0.2:5432/work`, db.String())
-	assert.Equal(t, `[]capsa.Database{work=postgres://u:***@10.0.0.2:5432/work}`, fmt.Sprintf("%#v", []Database{db}))
+}
+
+// A URL is quoted with its whole user information under ***: a key is written as the user name as often as the
+// password, and nothing in an address tells the two apart. One without user information is quoted as it was
+// written, and a value that is not a URL with a host is not quoted at all.
+func TestMaskURL(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"a key as the user name", "https://" + dsnPassword + "@gateway.example/v1", "https://***@gateway.example/v1"},
+		{"a user name and a password", "postgres://u:" + dsnPassword + "@db.example:5432/capsa", "postgres://***@db.example:5432/capsa"},
+		{"no user information", "postgres://db.example:5432/capsa?sslmode=verify-full", "postgres://db.example:5432/capsa?sslmode=verify-full"},
+		{"no scheme", "//u:" + dsnPassword + "@h/a", "//***@h/a"},
+		{"not a URL", "host=h password=" + dsnPassword, "(not a URL)"},
+		{"no host", "tei:8080", "(not a URL)"},
+		{"empty", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := maskURL(tc.raw)
+			assert.Equal(t, tc.want, got)
+			assert.NotContains(t, got, dsnPassword)
+		})
+	}
 }
 
 // EmbeddingsDimBounds is the pair Validate reads: a width at either end is taken, one past it refused.

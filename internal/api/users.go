@@ -150,8 +150,8 @@ func (h *Handler) userPassword(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, userPasswordView{Login: typedLogin(login), Password: "replaced", SessionsEnded: n})
 }
 
-// userRole sets a user's role: the last admin is never demoted, and a user is made only where a base is given —
-// the service's refusals.
+// userRole sets a user's role: the last admin who can sign in is never demoted, and a user is made only where a
+// base is given — the service's refusals.
 func (h *Handler) userRole(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return
@@ -197,7 +197,8 @@ func (h *Handler) userBundles(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, userBundlesView{Login: typedLogin(login), Bundles: names})
 }
 
-// userDisabled closes a user's door — their sessions go in the same call — or opens it again.
+// userDisabled closes a user's door — their sessions go in the same call — or opens it again. The door of the
+// last admin who can sign in is never closed: the service's refusal.
 func (h *Handler) userDisabled(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return

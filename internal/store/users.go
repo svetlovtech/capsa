@@ -112,6 +112,7 @@ var ErrUserDisabled = errors.New("capsa: the user is disabled")
 // bundle: making one, setting the role, or replacing the list with none.
 var ErrUserNoBundle = errors.New("capsa: a user is given at least one bundle")
 
-// ErrLastAdmin marks a role change refused because it would leave no admin:
-// the last one is never demoted.
-var ErrLastAdmin = errors.New("capsa: the last admin is not demoted")
+// ErrLastAdmin marks a change refused because it would leave no admin who
+// can sign in: the last enabled one is never demoted and never disabled. A
+// disabled admin does not count. Nothing is written.
+var ErrLastAdmin = errors.New("capsa: the last admin who can sign in is not demoted or disabled")
