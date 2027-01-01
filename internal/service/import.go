@@ -45,7 +45,9 @@ type ImportStats struct {
 	// delete that lands after a file's way was decided is answered by the write's own rule.
 	KeptTrashedPaths cappedPaths `json:"kept_trashed_paths,omitzero"`
 	// Conflicts is how many files were not stored: the stored concept changed since the last import by
-	// another way and the file did too, or no import wrote it. Yes takes them (TakenConflicts).
+	// another way and the file did too, or no import wrote it. A file that changed counts here too when
+	// another way writes the concept while the import runs, after its read. Yes takes them
+	// (TakenConflicts); a file of that last kind at the next run.
 	Conflicts int `json:"conflicts,omitempty"`
 	// TakenUnknownBase is how many differing files were stored with no version of the concept on record.
 	TakenUnknownBase int `json:"taken_unknown_base,omitempty"`
@@ -521,15 +523,17 @@ type changedFile struct {
 	storedHash string
 }
 
-// decideWays is, for each concept of the directory, what the import does with its file. Two reads answer it:
-// the bundle's stored concepts, and the base of each whose content differs. A concept that is not stored,
-// or whose file says what it stores, is taken as it always was.
-func (r *importRun) decideWays(ctx context.Context, rows []*store.Concept) ([]importWay, error) {
+// decideWays is, for each concept of the directory, what the import does with its file, and the bundle as
+// the read saw it: each stored concept with the version it stands at, which the write of its file is made
+// conditional on. Two reads answer it: the bundle's stored concepts, and the base of each whose content
+// differs. A concept that is not stored, or whose file says what it stores, is taken as it always was.
+func (r *importRun) decideWays(ctx context.Context, rows []*store.Concept) ([]importWay, map[string]store.StoredConcept, error) {
 	stored, err := r.repo.StoredHashes(ctx, r.bundle.ID)
 	if err != nil {
-		return nil, fmt.Errorf("import bundle: %w", err)
+		return nil, nil, fmt.Errorf("import bundle: %w", err)
 	}
-	return waysUnder(ctx, r.repo, stored, rows)
+	ways, err := waysUnder(ctx, r.repo, stored, rows)
+	return ways, stored, err
 }
 
 // fileDiffers says whether a file says something else than its concept stores: what wayOf is asked of, and what
@@ -569,6 +573,9 @@ func waysUnder(ctx context.Context, repo store.Concepts, stored map[string]store
 // row is the sequence's record in the change feed, not what makes the writes durable. The import holds
 // no lease, and a task a live lease sits on is not its file to change: the
 // write's own condition decides (store.WriteOptions.AnyLeaseRefuses), and an unchanged file is never refused.
+// Each file is sent under the version the read saw, a path the read saw free as a creation only: a write
+// another way lands between the read and the write is not stored over. The store refuses the file, and
+// the run counts it as it counts a file it leaves alone.
 // Each version it makes is marked as an import's: the next import decides by the content of the last.
 // A file whose way is keep, leaveTrashed or conflict is not sent; yes takes a conflict.
 func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, yes bool) (paths, left []string, err error) {
@@ -584,7 +591,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 	for _, c := range concepts {
 		paths = append(paths, c.ID)
 	}
-	ways, err := r.decideWays(ctx, rows)
+	ways, read, err := r.decideWays(ctx, rows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -614,12 +621,26 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 			over = true
 		case take:
 		}
+		s, there := read[row.Path]
 		res, err := r.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
-			Imported: true, AnyLeaseRefuses: true, Chunks: chunkInputs(concepts[i].Body), Links: linkInputs(concepts[i], r.manifest),
+			Imported: true, AnyLeaseRefuses: true, ExpectedVersion: s.Version, MustNotExist: !there,
+			Chunks: chunkInputs(concepts[i].Body), Links: linkInputs(concepts[i], r.manifest),
 		}, store.Unawaited())
 		switch {
 		case errors.Is(err, store.ErrLeaseHeld):
 			left = append(left, row.Path) // its holder's: no version, no chunks, no row
+			continue
+		case errors.Is(err, store.ErrVersionConflict):
+			// Another way wrote the concept between the read that chose the way and the write, and that
+			// write stands. The file is left alone as the import leaves its own: a conflict when the file
+			// differs from what the read saw of the concept, kept when it does not — capsa alone moved, as
+			// a read made now would say.
+			if fileDiffers(s, row) {
+				r.conflicts = append(r.conflicts, row.Path)
+				r.st.Conflicts++
+			} else {
+				r.st.Kept++
+			}
 			continue
 		case err != nil:
 			return nil, nil, fmt.Errorf("import bundle: %s: %w; %d of %d concepts are stored — import again to finish",
