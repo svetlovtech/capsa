@@ -221,14 +221,17 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 		if err != nil {
 			return nil, res, err
 		}
-		if audit != nil {
-			if err := auditRow(ctx, tx, *audit, b, sum, map[string]any{"size": made.Size, "media_type": made.MediaType}); err != nil {
-				return nil, res, err
-			}
-		}
 	default:
 		if w == nil {
 			return made, res, nil
+		}
+	}
+	// The audit row is the write's, wherever the bytes went: a row made now — its bytes into the file store or into
+	// the column — carries it, and a row that stood already does not, for this write made nothing. A concept written
+	// after it adds its own row, when it carries one, after this one.
+	if standing == nil && audit != nil {
+		if err := auditRow(ctx, tx, *audit, b, sum, map[string]any{"size": made.Size, "media_type": made.MediaType}); err != nil {
+			return nil, res, err
 		}
 	}
 	var revived bool
