@@ -158,7 +158,7 @@ func TestInitDockerWritesTheHomeAndWaitsForTheServer(t *testing.T) {
 	require.Equal(t, exitFail, code, out.stderr)
 	assert.Equal(t, "ready", doc.Stopped)
 	assert.Equal(t, initModeDocker, doc.Server.Mode)
-	assert.Equal(t, "postgres://capsa:***@127.0.0.1:5432/capsa?sslmode=disable", doc.Server.URL)
+	assert.Equal(t, "postgres://***@127.0.0.1:5432/capsa?sslmode=disable", doc.Server.URL)
 	assert.Equal(t, "http://127.0.0.1:8116/admin/", doc.Server.ConsoleURL)
 	sum := sha256.Sum256([]byte(home))
 	assert.Equal(t, "home-"+hex.EncodeToString(sum[:4]), doc.Server.Project, "Compose's project: the home's name and its path's digest")
@@ -871,12 +871,20 @@ func TestInitProject(t *testing.T) {
 	assert.Regexp(t, `^[a-z0-9_-]+-[0-9a-f]{8}$`, initProject("/srv/A/Capsa X"), "a name Compose would not take is kept to one it does")
 }
 
-// A server's address is shown without its password; a refused value is not echoed.
+// A server's address is shown without its user information: the user name as the password, since a key is
+// written as the user name as often; a refused value is not echoed.
 func TestInitShowsNoPasswordOfAServer(t *testing.T) {
-	assert.Equal(t, "http://u:***@old.example:6969/v1", initMaskURL("http://u:secret-one@old.example:6969/v1"))
-	assert.Equal(t, "postgres://u:***@db.example:5432/capsa", initMaskURL("postgres://u:secret-two@db.example:5432/capsa"))
-	assert.Equal(t, "(not a URL with a host)", initMaskURL("ftp://u:secret-three@old.example"))
-	assert.Equal(t, "(not a URL with a host)", initMaskURL("http://u:secret-four@"))
+	for _, tc := range []struct{ name, address, shown string }{
+		{"a user name and a password", "http://u:secret-one@old.example:6969/v1", "http://***@old.example:6969/v1"},
+		{"a key as the user name", "postgres://secret-two@db.example:5432/capsa", "postgres://***@db.example:5432/capsa"},
+		{"no user information", "postgres://db.example:5432/capsa", "postgres://db.example:5432/capsa"},
+		{"a scheme of neither", "ftp://u:secret-three@old.example", "(not a URL with a host)"},
+		{"no host", "http://u:secret-four@", "(not a URL with a host)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.shown, initMaskURL(tc.address))
+		})
+	}
 
 	clearSettings(t)
 	docker := &fakeDocker{}
@@ -974,7 +982,7 @@ func TestInitOnAnExistingServer(t *testing.T) {
 	parsed, err := url.Parse(p.URL)
 	require.NoError(t, err)
 	assert.Equal(t, parsed.Port(), port, "the role's database stands on the tests' server")
-	assert.Equal(t, "postgres://capsa:***@"+u.Host+"/capsa?sslmode=disable", doc.Server.URL)
+	assert.Equal(t, "postgres://***@"+u.Host+"/capsa?sslmode=disable", doc.Server.URL)
 	unit, err := os.ReadFile(doc.Server.Unit)
 	require.NoError(t, err)
 	assert.Contains(t, string(unit), "EnvironmentFile="+filepath.Join(home, initEnvName)+"\n")
@@ -1039,7 +1047,7 @@ func TestInitDockerModeOnTheTestServer(t *testing.T) {
 	code, out, doc := initRun(t, "init", "--home", home, "--docker", "--database-port", port, "--client", "claude-desktop")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, initModeDocker, doc.Server.Mode)
-	assert.Contains(t, doc.Server.URL, "postgres://capsa:***@127.0.0.1:"+port+"/capsa", "the database of the compose way, masked")
+	assert.Contains(t, doc.Server.URL, "postgres://***@127.0.0.1:"+port+"/capsa", "the database of the compose way, masked")
 	assert.Empty(t, doc.Server.Unit, "no unit: Compose runs the server")
 	require.Len(t, doc.Tokens, 2)
 	require.NotNil(t, doc.Client)

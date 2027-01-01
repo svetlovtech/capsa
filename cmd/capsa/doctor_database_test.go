@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
@@ -24,7 +25,7 @@ func TestDoctorCommandOnPostgreSQL(t *testing.T) {
 	assert.Equal(t, false, got["ready"])
 	server := check(t, got, "server")
 	assert.Equal(t, "failed", server["status"])
-	assert.Regexp(t, `^postgres://nobody:\*\*\*@127\.0\.0\.1:\d+/capsa$`, got["url"], "the report's address is masked")
+	assert.Regexp(t, `^postgres://\*\*\*@127\.0\.0\.1:\d+/capsa$`, got["url"], "the report's address is masked")
 	assert.Contains(t, out.stderr, "error: the database is not ready for capsa", "the failure is said in words")
 	assert.Contains(t, out.stderr, "server:", "and every check that is not ok warns with its fix")
 	assert.NotContains(t, out.stdout+out.stderr, dsnPassword, "the password is not echoed")
@@ -94,7 +95,7 @@ func TestConfigCheckOnPostgreSQL(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, true, got["ok"])
-	masked, _ := maskAddress(url, "***")
+	masked, _ := httpx.MaskUserInfo(url, "***")
 	assert.Equal(t, map[string]any{keyURL: masked, "reachable": true}, got["database"])
 	assert.Empty(t, got["indexes_built"])
 	assert.Contains(t, warningsOf(t, got), "storage:", "the tests' server runs without fsync, and the check says so")

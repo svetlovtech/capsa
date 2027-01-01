@@ -245,6 +245,16 @@ func TestUserCommandsOnTheEnvironmentAdministrator(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	code, out = runArgsStdin(t, "another long password\n", cmdUser, "passwd", flagPasswordStdin, "root")
 	require.Equal(t, exitOK, code, out.stderr)
+	// The one administrator of the installation: the door is not closed — the refusal names the last admin who
+	// can sign in, and nothing is written. A second administrator standing, the same call succeeds.
+	code, out = runArgs(t, cmdUser, "disable", "root")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Empty(t, out.stdout)
+	assert.Contains(t, out.stderr, "the last admin who can sign in is not demoted or disabled")
+	_, _, err = svc.Console().Login(t.Context(), "root", "another long password", "127.0.0.1")
+	require.NoError(t, err, "the administrator still signs in")
+	code, out = runArgsStdin(t, password+"\n", cmdUser, cmdUserAdd, flagLogin, "ada", flagPasswordStdin)
+	require.Equal(t, exitOK, code, out.stderr)
 	code, out = runArgs(t, cmdUser, "disable", "root")
 	require.Equal(t, exitOK, code, out.stderr)
 	code, out = runArgs(t, cmdUser, "enable", "root")
@@ -421,7 +431,7 @@ func TestUserRolesAndBundles(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	code, out = runArgs(t, cmdUser, "role", "alice", roleUser)
 	assert.Equal(t, exitFail, code, out.stderr)
-	assert.Contains(t, out.stderr, "the last admin is not demoted")
+	assert.Contains(t, out.stderr, "the last admin who can sign in is not demoted")
 	// A level is given with the base — at a make, and by `user bundles`, which lists them without a list. The
 	// same list at the same levels again writes no row; a level outside the three is refused by the service at
 	// a make, before the store is asked.

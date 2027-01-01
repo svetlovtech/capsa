@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/httpx"
 )
 
 func newConfigCmd(c *cli) *cobra.Command {
@@ -49,8 +49,9 @@ type setting struct {
 	// value is the effective value, the default included; "" when there is none.
 	value func(c *capsa.Config) string
 	// secret is never shown as its value (set or empty). address is an address — the database's, a
-	// server's, a provider's — whose password is treated like one; dsnList is the table of named
-	// databases, name=address entries apart by commas, each address treated as address is.
+	// server's, a provider's — whose user information is treated like one, the user name with the
+	// password; dsnList is the table of named databases, name=address entries apart by commas, each
+	// address treated as address is.
 	secret  bool
 	address bool
 	dsnList bool
@@ -270,7 +271,7 @@ func oneLine(v string) string {
 	return strings.NewReplacer("\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(v)
 }
 
-// shownValue: a secret as set or empty, a URL with its password masked.
+// shownValue: a secret as set or empty, an address with its user information masked.
 func shownValue(k setting, c *capsa.Config) string {
 	v := k.value(c)
 	switch {
@@ -280,7 +281,7 @@ func shownValue(k setting, c *capsa.Config) string {
 		}
 		return "set"
 	case k.address:
-		masked, _ := maskAddress(v, "***")
+		masked, _ := httpx.MaskUserInfo(v, "***")
 		return masked
 	case k.dsnList:
 		masked, _ := mapAddresses(v, masking("***"))
@@ -305,38 +306,12 @@ func mapAddresses(list string, mask func(address string) (string, bool)) (string
 	return strings.Join(entries, ","), changed
 }
 
-// maskAddress is an address with its password under mark, as it is written; changed says whether there was one to
-// put under. An empty address is nobody's. A URL with a host is the only form that is ever echoed: anything else may
-// hold a password nothing here parses.
-func maskAddress(address, mark string) (out string, changed bool) {
-	if address == "" {
-		return "", false
-	}
-	u, err := url.Parse(address)
-	if err != nil || u.Host == "" {
-		return "(not a URL)", true
-	}
-	if _, set := u.User.Password(); !set {
-		return address, false
-	}
-	info := url.UserPassword(u.User.Username(), mark)
-	u.User = info
-	out = u.String()
-	// url.String escapes what it does not let through. It prints the userinfo after scheme://, after // alone
-	// when there is no scheme, and the password is the end of it: the mark goes in as it is written, nowhere else.
-	start := len(u.Scheme) + len("://")
-	if u.Scheme == "" {
-		start = len("//")
-	}
-	end := start + len(info.String())
-	asPrinted := strings.TrimPrefix(url.UserPassword("", mark).String(), ":")
-	out = out[:end-len(asPrinted)] + mark + out[end:]
-	return strings.ReplaceAll(out, "%2A%2A%2A", "***"), true // the doctor's form
-}
-
-// masking is maskAddress under mark: what a list of addresses takes.
+// masking is httpx.MaskUserInfo under mark: what a list of addresses takes.
 func masking(mark string) func(address string) (string, bool) {
-	return func(address string) (string, bool) { return maskAddress(address, mark) }
+	return func(address string) (string, bool) {
+		shown, changed := httpx.MaskUserInfo(address, mark)
+		return shown, changed
+	}
 }
 
 const (
@@ -346,7 +321,11 @@ const (
 
 // Placeholders of a redacted export: a server handed one refuses to start
 // rather than running with a wrong key or none at all. A secret nobody set
-// is not written at all.
+// is not written at all. The placeholder of an address stands where its whole
+// user information stood, the user name with the password: a key is written
+// as the user name as often as the password, and nothing in an address tells
+// the two apart. Its characters are ones no user information of a parsed URL
+// holds, so the load refuses the address until the real one is put back.
 const (
 	placeholderSet      = "<set>"
 	placeholderPassword = "<password>"
@@ -361,7 +340,7 @@ func placeholders(c *capsa.Config) []string {
 	var names []string
 	for _, k := range configSettings {
 		v := k.value(c)
-		if (k.secret && v == placeholderSet) || ((k.address || k.dsnList) && strings.Contains(v, ":"+placeholderPassword+"@")) {
+		if (k.secret && v == placeholderSet) || ((k.address || k.dsnList) && strings.Contains(v, placeholderPassword+"@")) {
 			names = append(names, k.name)
 		}
 	}
@@ -451,7 +430,7 @@ func printRedacted(text string, sum *exportSummary) error {
 func renderExport(c *capsa.Config, format string, redact bool, madeAt time.Time) (string, exportSummary, error) {
 	note := "use it with ENV_FILE set to the file (or copy it as .env next to the binary), then run `capsa config check` the same way on the other machine; "
 	if redact {
-		note += "the placeholders stand for the secrets — put the real values back before use"
+		note += "the placeholders stand for the secrets and for the user information of an address — put the real values back before use"
 	} else {
 		note += "it holds secrets in clear — never commit it"
 	}
@@ -500,7 +479,7 @@ func exportValue(k setting, c *capsa.Config, redact bool) (value string, placeho
 		}
 		return placeholderSet, true, true
 	case redact && k.address:
-		out, changed := maskAddress(v, placeholderPassword)
+		out, changed := httpx.MaskUserInfo(v, placeholderPassword)
 		return out, changed, true
 	case redact && k.dsnList:
 		out, changed := mapAddresses(v, masking(placeholderPassword))
@@ -523,8 +502,8 @@ func renderEnv(rows []setting, values map[string]string, sum *exportSummary, mad
 		"Made by capsa " + buildVersion() + " on " + madeAt.Format(time.RFC3339) + ".",
 	}
 	if sum.Redacted {
-		header = append(header, "Redacted: "+placeholderSet+" and "+placeholderPassword+" stand for the secrets —",
-			"put the real values back before use; a secret that was not set is not written.")
+		header = append(header, "Redacted: "+placeholderSet+" stands for a secret that is set, and "+placeholderPassword+" for the user information of an address —",
+			"its user name and its password; put the real values back before use. A secret that was not set is not written.")
 	} else {
 		header = append(header, "It holds the database password and the API keys in clear:",
 			"never commit it; keep it readable by its owner alone (0600).")
@@ -572,7 +551,7 @@ type exportAbout struct {
 func renderJSONExport(rows []setting, values map[string]string, sum *exportSummary, madeAt time.Time) (string, exportSummary, error) {
 	warning := "holds the database password and the API keys in clear: never commit it"
 	if sum.Redacted {
-		warning = "redacted: the placeholders stand for the secrets — put the real values back before use"
+		warning = "redacted: the placeholders stand for the secrets and for the user information of an address — put the real values back before use"
 	}
 	doc := jsonExport{
 		Export: exportAbout{Version: buildVersion(), MadeAt: madeAt.Format(time.RFC3339), Redacted: sum.Redacted, LeftOut: sum.LeftOut,
@@ -674,14 +653,14 @@ type checkReport struct {
 	Error string `json:"error,omitempty"`
 }
 
-// checkDatabase is the database that was checked, its password masked.
+// checkDatabase is the database that was checked, its user information masked.
 type checkDatabase struct {
 	URL       string `json:"url"`
 	Reachable bool   `json:"reachable"`
 }
 
-// checkNamed is what one database of the table answered: its address masked, whether it was reached and is
-// ready, or why it could not.
+// checkNamed is what one database of the table answered: its address with its user information masked, whether it
+// was reached and is ready, or why it could not.
 type checkNamed struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
@@ -690,7 +669,7 @@ type checkNamed struct {
 	Error     string `json:"error,omitempty"`
 }
 
-// checkEmbeddings is what this machine would embed with: the address with its password masked.
+// checkEmbeddings is what this machine would embed with: the address with its user information masked.
 type checkEmbeddings struct {
 	BaseURL      string `json:"base_url"`
 	Model        string `json:"model"`
@@ -714,8 +693,8 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 		Short: "Check that this machine can use the configured database and every database of the table",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			home, _ := maskAddress(homeURL(&c.cfg), "***")
-			embeddings, _ := maskAddress(c.cfg.EmbeddingsBaseURL, "***")
+			home, _ := httpx.MaskUserInfo(homeURL(&c.cfg), "***")
+			embeddings, _ := httpx.MaskUserInfo(c.cfg.EmbeddingsBaseURL, "***")
 			r := checkReport{Version: buildVersion(), Warnings: []string{}, IndexesBuilt: []string{},
 				Database: checkDatabase{URL: home},
 				// The address as configured is what this machine embeds with; the document names it masked.
@@ -766,7 +745,7 @@ func homeURL(c *capsa.Config) string {
 // the database's readiness. A migration this binary carries and the database does not hold yet is not ready:
 // `capsa doctor --fix` applies it.
 func (r *checkReport) askNamed(ctx context.Context, db capsa.Database) bool {
-	masked, _ := maskAddress(db.URL, "***")
+	masked, _ := httpx.MaskUserInfo(db.URL, "***")
 	row := checkNamed{Name: db.Name, URL: masked}
 	ready := func() bool {
 		facts, state, err := capsa.InspectDatabase(ctx, db.URL)
