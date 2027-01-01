@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **docs** — the README's cover alt text carries the pitch line, the first paragraph says database as the repository's description and the glossary do, the compose row says the image's pinned tag — the release's, 0.13.0 by default, `CAPSA_IMAGE_TAG` another —, the built files are named built, and the search's answer names ten hits; the word search alone finds 60.0 % (2026-12-12), the Arabic stemmer's stand of 2026-12-25 stands in [docs/benchmark.md](docs/benchmark.md), and the local-embeddings image is pulled at 240 MB in the setup's words, as the README's row says.
+
 - **service** — a token's webhook refuses the addresses `memory_attach` refuses. The rule of a webhook's address was written apart from the fetch's and left out the ranges that are neither private nor public — the shared address space of an overlay network (`100.64.0.0/10`, where a tailnet's addresses are) and IPv6's ways of carrying an address of IPv4 among them (`[64:ff9b::c0a8:0101]` names `192.168.1.1`) — so any console account could name one at a token's mint, and the worker posted the change feed's rows into the server's own network. Both read one rule now, at the mint, at the set and at the dial; what was refused before is refused still, and no setting lifts it for a webhook.
 - **service, mcp** — `memory_changes` with a `path` that names no concept — `/`, `.md`, a space, `//`, every one inside the schema — is refused as an invalid path instead of answering the bundle's whole feed: narrowed to a path, the feed reads one concept's rows or an empty page where the bundle does not hold it, and a path that is no concept's is neither. The same from `since_time`.
 
