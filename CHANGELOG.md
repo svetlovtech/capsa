@@ -35,6 +35,8 @@
 
 ### Fixed
 
+- **mcp** — `memory_search` refuses `open` beside `queries`: the call answered the `groups` as if `open` were absent — a group carries hits and no documents — so an argument a client sent was silently ignored. The refusal comes before any search is made and names the way on: one query with `open`, or the groups' paths through `memory_get`. `open: 0` stays what it is beside `query` — none ([docs/mcp.md](docs/mcp.md) §6).
+
 - **store** — the query statistics count the hybrid search and a reranked one as vector calls: `vector_calls` counted the rows whose mode was `vector` exactly, and the default search is logged `hybrid` while a reranked one is `vector+rerank`, so the console's «Vector calls» stayed at zero where every search asked the vectors. The counters a fold wrote before keep their sum — nothing is counted again.
 
 - **api** — an owner's member and token lines answer one refusal for an account they may not learn: on `PUT` and `DELETE /api/admin/bundles/{slug}/members/{login}` and on `POST /api/admin/tokens` with `for`, an unknown login and an administrator's account answer the same 403 with one text — «that account is not made a member», «no token is made for that account» — where the unknown login was a 404 and the administrator's case named the login: a three-way oracle on the installation's accounts and their roles, read by a session that the members' listing shows its own base's members alone. An administrator's session and a bearer of the admin scope keep today's answers — an unknown login 404, an administrator's account named.
