@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // DefaultQueryCacheEntries is how many query vectors a provider keeps: 4,096 vectors of 1024 dimensions in fp16
@@ -45,6 +46,12 @@ func (c *Cached) Name() string { return c.p.Name() }
 
 // Dim returns the wrapped provider's vector size.
 func (c *Cached) Dim() int { return c.p.Dim() }
+
+// Timeout is how long one of the wrapped provider's requests gets; zero where it names no time.
+func (c *Cached) Timeout() time.Duration {
+	timeout, _ := TimeoutOf(c.p)
+	return timeout
+}
 
 // Inner is the wrapped provider.
 func (c *Cached) Inner() Provider { return c.p }

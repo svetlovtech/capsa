@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 )
 
 // Kind tells a provider which side of a search a text is on; a provider that needs an instruction or an input_type for a query takes it from the kind.
@@ -22,6 +23,24 @@ type Provider interface {
 	Dim() int
 	// Name identifies the provider and model; the service records it with every bundle it indexes.
 	Name() string
+}
+
+// Bounded is a Provider that names how long one of its requests gets — the client's own Timeout, a wrapper's
+// what it wraps — so a caller that must not wait longer than a request asks it first (TimeoutOf).
+type Bounded interface {
+	Provider
+	// Timeout is how long one of this provider's requests gets; zero where it names no time.
+	Timeout() time.Duration
+}
+
+// TimeoutOf answers how long one of p's requests gets, and whether p names one: false for a provider without
+// the door — a test's double — and for one that names no time. A wrapper declares what it wraps.
+func TimeoutOf(p Provider) (time.Duration, bool) {
+	b, ok := p.(Bounded)
+	if !ok || b.Timeout() <= 0 {
+		return 0, false
+	}
+	return b.Timeout(), true
 }
 
 // Modality is what a model takes as an input, a flag set: a provider declares its own, and nobody names it for it.
