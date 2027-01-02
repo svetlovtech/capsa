@@ -29,7 +29,7 @@ import (
 func readHTML(ctx context.Context, _ *Reader, src *source) (*draft, error) {
 	// One pass of the tokenizer counts the page before the parse: its tokens that make a node and the
 	// elements the parser would make for none. Over the bound with them, nothing is made.
-	if _, err := countPage(src.data, maxTreeNodes); err != nil {
+	if _, err := countPage(ctx, src.data, maxTreeNodes); err != nil {
 		return nil, err
 	}
 	doc, err := html.Parse(newParseReader(ctx, src.data))

@@ -117,11 +117,11 @@ func deepest(root *xnode) *xnode {
 func TestAPageIsCountedToTheBound(t *testing.T) {
 	const page = "<p>a<!--c--><br/></p>"
 
-	count, err := countPage([]byte(page), 8)
+	count, err := countPage(t.Context(), []byte(page), 8)
 	require.NoError(t, err, "eight stand at the bound of eight")
 	assert.Equal(t, pageTokens{tokens: 4, rebuilt: 4}, count)
 
-	_, err = countPage([]byte(page), 7)
+	_, err = countPage(t.Context(), []byte(page), 7)
 	var over *treeError
 	require.ErrorAs(t, err, &over)
 	assert.Equal(t, treeError{what: "nodes", got: 8, max: 7}, *over, "the count stops at one over the bound")
@@ -199,7 +199,7 @@ func TestTheRebuiltCountIsNotBelowTheParsers(t *testing.T) {
 	}
 	for _, page := range pages {
 		data := []byte(page)
-		count, err := countPage(data, maxTreeNodes)
+		count, err := countPage(t.Context(), data, maxTreeNodes)
 		require.NoError(t, err)
 		estimate := count.tokens + count.rebuilt
 		doc, err := html.Parse(bytes.NewReader(data))
@@ -233,7 +233,7 @@ func theBrPage(kinds, times int) string {
 // a group a column does not stand under.
 func TestAColumnGroupIsCountedOnce(t *testing.T) {
 	data := []byte(theColumnPage(100))
-	count, err := countPage(data, 150)
+	count, err := countPage(t.Context(), data, 150)
 	require.NoError(t, err, "100 columns in one group: %d tokens, %d implied", count.tokens, count.rebuilt)
 	doc, err := html.Parse(bytes.NewReader(data))
 	require.NoError(t, err)
@@ -242,11 +242,20 @@ func TestAColumnGroupIsCountedOnce(t *testing.T) {
 	assert.Equal(t, made, count.tokens+count.rebuilt, "the group is the parser's one")
 }
 
+// The count asks the caller's context, as the parse does: a page of a hundred thousand tokens, counted
+// under a context that has ended, answers the context's error and not the count.
+func TestTheCountAsksTheCallersContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := countPage(ctx, []byte(strings.Repeat("<div>", 100_000)), maxTreeNodes)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 // The real page stands under the count: the DOM Standard's tokens and its rebuilt elements are under the
 // bound, as its 69,920 nodes are.
 func TestTheRealPageStandsUnderTheCount(t *testing.T) {
 	data := theRealPage(t)
-	count, err := countPage(data, maxTreeNodes)
+	count, err := countPage(t.Context(), data, maxTreeNodes)
 	require.NoError(t, err)
 	t.Logf("the DOM Standard page: %d tokens that make a node, %d elements counted as rebuilt or implied", count.tokens, count.rebuilt)
 	assert.LessOrEqual(t, count.tokens+count.rebuilt, maxTreeNodes)
@@ -300,7 +309,7 @@ func TestANeighbourSAllocationIsNotThePages(t *testing.T) {
 // not the error of a page over its bound.
 func TestAValidPageIsParsedBesideABusyNeighbour(t *testing.T) {
 	data := []byte(strings.Repeat("<p>a paragraph</p>\n", 300_000))
-	count, err := countPage(data, maxTreeNodes)
+	count, err := countPage(t.Context(), data, maxTreeNodes)
 	require.NoError(t, err, "the page is under the bound by its count")
 	require.LessOrEqual(t, count.tokens+count.rebuilt, maxTreeNodes, "and by its rebuilt elements")
 
@@ -357,7 +366,7 @@ func TestTheSeededPagesAreNotBelowTheParsers(t *testing.T) {
 		}
 		page := strings.Join(toks, "")
 		data := []byte(page)
-		count, err := countPage(data, maxTreeNodes)
+		count, err := countPage(t.Context(), data, maxTreeNodes)
 		require.NoErrorf(t, err, "seed %d: %s", seed, page)
 		doc, err := html.Parse(bytes.NewReader(data))
 		require.NoErrorf(t, err, "seed %d: %s", seed, page)

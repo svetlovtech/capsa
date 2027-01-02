@@ -2,6 +2,8 @@ package filetext
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -1071,12 +1073,18 @@ type pageTokens struct {
 }
 
 // countPage makes the pass and stops at limit, one over it: the tokens that make a node are counted as they
-// come, the rebuilt and the implied by the model of the parser's two lists.
-func countPage(data []byte, limit int) (pageTokens, error) {
+// come, the rebuilt and the implied by the model of the parser's two lists. The caller's context is asked
+// every thousand and twenty-fourth token, as parseXML asks it: a count the caller has left ends there.
+func countPage(ctx context.Context, data []byte, limit int) (pageTokens, error) {
 	var t pageTokens
 	l := &htmlList{implied: 4}
 	tk := html.NewTokenizer(bytes.NewReader(data))
-	for {
+	for seen := 0; ; seen++ {
+		if seen&1023 == 0 {
+			if err := ctx.Err(); err != nil {
+				return t, fmt.Errorf("the document was not read: %w", err)
+			}
+		}
 		typ := tk.Next()
 		if typ == html.DoctypeToken {
 			l.doctype = true
