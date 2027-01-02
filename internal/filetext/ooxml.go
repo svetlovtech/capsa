@@ -3,6 +3,7 @@ package filetext
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -55,7 +56,7 @@ func optionalPart(zr *zip.Reader, name string) ([]byte, error) {
 }
 
 // relationships reads a part's relationships: an id and the target it names.
-func relationships(zr *zip.Reader, name string) (map[string]string, error) {
+func relationships(ctx context.Context, zr *zip.Reader, name string) (map[string]string, error) {
 	data, err := optionalPart(zr, name)
 	if err != nil {
 		return nil, err
@@ -63,7 +64,7 @@ func relationships(zr *zip.Reader, name string) (map[string]string, error) {
 	if data == nil {
 		return nil, nil
 	}
-	root, err := parseXML(data)
+	root, err := parseXML(ctx, data)
 	if err != nil {
 		return nil, fmt.Errorf("the relationships of the archive cannot be read: %w", err)
 	}
@@ -89,12 +90,21 @@ type xnode struct {
 // xattr is an attribute: its name — "<namespace>:<name>" when it has one — and its value.
 type xattr struct{ name, val string }
 
-// parseXML reads XML as a tree under one root that is no element of it.
-func parseXML(data []byte) (*xnode, error) {
+// parseXML reads XML as a tree under one root that is no element of it. The tree is bounded as it is
+// made — maxTreeDepth levels, maxTreeNodes elements — and the caller's context is asked between tokens:
+// a document over a bound, or whose caller left, answers before the tree is walked.
+func parseXML(ctx context.Context, data []byte) (*xnode, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	root := &xnode{}
 	stack := []*xnode{root}
+	var nodes, seen int
 	for {
+		if seen&1023 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, fmt.Errorf("the document was not read: %w", err)
+			}
+		}
+		seen++
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
 			return root, nil
@@ -104,6 +114,14 @@ func parseXML(data []byte) (*xnode, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			// An element is as deep as the stack is tall: the root alone makes the first level.
+			if len(stack) > maxTreeDepth {
+				return nil, &treeError{what: "levels", got: len(stack), max: maxTreeDepth}
+			}
+			if nodes == maxTreeNodes {
+				return nil, &treeError{what: "nodes", got: nodes + 1, max: maxTreeNodes}
+			}
+			nodes++
 			n := &xnode{name: t.Name.Local, attrs: attrsOf(t)}
 			p := stack[len(stack)-1]
 			p.kids = append(p.kids, n)
@@ -172,17 +190,30 @@ func (n *xnode) all(name string) []*xnode {
 	return out
 }
 
-// find is the first element of that name in the document, in its order; nil when there is none.
+// find is the first element of that name in the document, in its order; nil when there is none. The
+// walk keeps its own stack, a cursor an open level: one frame whatever the tree's depth.
 func (n *xnode) find(name string) *xnode {
 	if n == nil {
 		return nil
 	}
-	for _, k := range n.kids {
+	type open struct {
+		kids []*xnode
+		next int
+	}
+	st := []open{{kids: n.kids}}
+	for len(st) > 0 {
+		f := &st[len(st)-1]
+		if f.next == len(f.kids) {
+			st = st[:len(st)-1]
+			continue
+		}
+		k := f.kids[f.next]
+		f.next++
 		if k.name == name {
 			return k
 		}
-		if got := k.find(name); got != nil {
-			return got
+		if len(k.kids) > 0 {
+			st = append(st, open{kids: k.kids})
 		}
 	}
 	return nil
@@ -199,12 +230,27 @@ func (n *xnode) words() string {
 	return sb.String()
 }
 
-// writeWords writes the text of an element and of all under it but a phonetic guide.
+// writeWords writes the text of an element and of all under it but a phonetic guide, by a walk that
+// keeps its own stack: an element's text when it is entered, its kids' under it, in order.
 func (n *xnode) writeWords(sb *strings.Builder) {
-	sb.WriteString(n.text.String())
-	for _, k := range n.kids {
+	type open struct {
+		n    *xnode
+		next int
+	}
+	st := []open{{n: n}}
+	for len(st) > 0 {
+		f := &st[len(st)-1]
+		if f.next == 0 {
+			sb.WriteString(f.n.text.String())
+		}
+		if f.next == len(f.n.kids) {
+			st = st[:len(st)-1]
+			continue
+		}
+		k := f.n.kids[f.next]
+		f.next++
 		if k.name != "rPh" {
-			k.writeWords(sb)
+			st = append(st, open{n: k})
 		}
 	}
 }

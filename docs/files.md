@@ -623,7 +623,11 @@ A fetched file → the store (the bytes, by their hash) → the text → the chu
 `CAPSA_TEXT_PDF_COMMAND` names (`pdftotext`), DOCX and XLSX from their XML,
 HTML, a plain text and Markdown, and a picture's type from its bytes — a
 picture gives no text (`internal/filetext/README.md`, `pdf.go`, `docx.go`,
-`html.go`, `format.go`, `text_image.go`). v1 adds no reader: every format the
+`html.go`, `format.go`, `text_image.go`). A reader refuses a document whose tree
+is over its bounds — 256 levels or 1,000,000 nodes (`tree.go`): the tree is made
+from the bytes before any text is cut, and a part of 6 MB names 2,000,000
+elements. The refusal is the reader's, `ErrFileReader`, and nothing is stored.
+v1 adds no reader: every format the
 package takes is taken, and a file of another type is stored with its facts
 alone and its state `read` with no chunk — named in `capsa stats` as
 `assets_unread`. No library is added by the design.
