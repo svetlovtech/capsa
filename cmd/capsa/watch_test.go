@@ -44,6 +44,8 @@ type watchDoor struct {
 	archives [][]string
 	held     []map[string]string
 	queries  []string
+	// asks is every request the door had, by any route: a pass held before it asks nothing.
+	asks int
 	// sources is what the door was asked as a Document's source — files/<sha256> in an archive — under its
 	// name: stored by its hash, and no concept.
 	sources map[string]string
@@ -121,6 +123,13 @@ func (d *watchDoor) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = fmt.Fprintf(w, `{"detail":"the file's door refuses %s with %d"}`, name, status)
+}
+
+// asksOf is how many requests reached the door, by any route.
+func (d *watchDoor) asksOf() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.asks
 }
 
 // filesOf is what the file's door was asked.
@@ -395,6 +404,9 @@ func writeExport(w io.Writer, store map[string]string, head service.ExportHead) 
 
 // serve is the door.
 func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	d.asks++
+	d.mu.Unlock()
 	if r.Method == http.MethodGet {
 		d.storeSide(w, r)
 		return

@@ -376,8 +376,9 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, 
 // what differs and leaves the rest, so the pass's own comparison says only whether to send. The state
 // becomes the walk's snapshot after a pass the door completed — and only then: what was not stored must be
 // sent again. A file gone from the folder is dropped from the state and deprecates nothing, unless
-// --prune asked the door to take it. A file the walk could not read is in no archive: under --prune nothing
-// is sent while one stands (errUnread), for the door would take its concept as gone.
+// --prune asked the door to take it. A file the walk could not read is in no archive: under --prune the
+// pass is held before anything of it goes, store or folder (errUnread), for the door would take its concept
+// as gone.
 func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	started := time.Now()
 	w.trashed = nil // the listing is a pass's own: a refusal of it is not the pass after's
@@ -391,6 +392,15 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	n.took, n.unread = time.Since(started), now.unread
 	if dry {
 		return n, nil
+	}
+	if w.prune && len(now.unread) > 0 {
+		// The archive would stand without a file the walk saw, and the door — asked to prune — would take
+		// its concept to the trash for an absence that is not one. The pass is held before anything of it
+		// goes — the feed's export into the folder, the concept's door, the sources, as the archive — as
+		// the import of a directory is refused on a file it cannot read: a source the file's door stored
+		// would stand in its X.md's place while the archive waits. The state stands and the folder is
+		// walked again.
+		return n, fmt.Errorf("%s: %w", strings.Join(now.unread, ", "), errUnread)
 	}
 	if w.afterWalk != nil {
 		w.afterWalk()
@@ -438,12 +448,6 @@ func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 			return n, errNothingToSend
 		}
 		return n, w.save()
-	}
-	if w.prune && len(now.unread) > 0 {
-		// The archive would stand without a file the walk saw, and the door — asked to prune — would take
-		// its concept to the trash for an absence that is not one. Nothing is sent, as the import of a
-		// directory is refused on a file it cannot read; the state stands and the folder is walked again.
-		return n, fmt.Errorf("%s: %w", strings.Join(now.unread, ", "), errUnread)
 	}
 	st, pack, err := w.post(ctx, now)
 	if err != nil {
@@ -882,8 +886,8 @@ folder goes again and deprecates nothing without --prune.
 
 The archive of a pass is the bytes the walk hashed: a file that moves under the pass — a save in flight —
 sends nothing, and the folder is walked again. A file the walk cannot read is left to the next walk; under
---prune it holds the pass — nothing is sent while it cannot be read, for the door would take its concept
-from the store — and the file is named.
+--prune it holds the pass — nothing is sent and nothing comes from the store while it cannot be read, for
+the door would take its concept from the store — and the file is named.
 
 The other direction, the store → the folder, is the feed first: at each pass the change feed is read
 since the cursor the state keeps, and when it names the watched base one export since the cursor is
