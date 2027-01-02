@@ -904,8 +904,9 @@ func loadGates(gate string, n int) ([]*eval.Gate, error) {
 	return out, nil
 }
 
-// evalArmService opens the service of an arm over a copy of the configuration:
-// no other setting of the process is changed. It mirrors c.wire step by step.
+// evalArmService opens the service of an arm over a copy of the configuration — no other setting of the process is
+// changed — and wires it as every service of the CLI is, through wire: the meter is bound to the store, so the calls
+// the arm makes to the providers are counted.
 func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 	if c.svc != nil {
 		return c.svc, nil
@@ -926,15 +927,10 @@ func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
-	provider, err := cfg.NewProvider()
+	svc, err := c.wire(&cfg, st)
 	if err != nil {
 		_ = st.Close()
-		return nil, fmt.Errorf("embeddings configuration: %w", err)
-	}
-	svc, err := cfg.NewService(st, provider, c.logger)
-	if err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("configuration: %w", err)
+		return nil, err
 	}
 	c.st, c.svc = st, svc
 	return svc, nil

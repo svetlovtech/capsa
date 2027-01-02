@@ -14,10 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/teststore"
+	"github.com/svetlovtech/capsa/internal/usage"
 )
 
 // Command and flag names of `capsa eval`, its two baselines and the search mode.
@@ -345,6 +349,115 @@ func TestEvalRunExitsOneWhenItsRerankerOrderedNothing(t *testing.T) {
 	assert.Contains(t, printed.stderr, "the reranker ordered no answer: made/model; modes: fts 2\n")
 	assert.NotContains(t, printed.stderr, "WHERE DOES")
 	assert.NoFileExists(t, filepath.Join(out, "last.json"), "a figure without what the run asked for is not kept")
+}
+
+// rerankTokens is what the counting reranker's answers report of an exchange.
+const rerankTokens = 7
+
+// countingReranker answers /rerank as a generic endpoint does — every document scored, the first highest, and
+// rerankTokens an exchange — and counts its exchanges and the texts they carried.
+func countingReranker(t *testing.T) (*httptest.Server, *providerCounts) {
+	t.Helper()
+	counts := &providerCounts{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Documents []string `json:"documents"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		counts.mu.Lock()
+		counts.batches++
+		counts.texts += len(req.Documents)
+		counts.mu.Unlock()
+		results := make([]map[string]any, 0, len(req.Documents))
+		for i := range req.Documents {
+			results = append(results, map[string]any{keyIndex: i, "relevance_score": len(req.Documents) - i})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results, "usage": map[string]any{"total_tokens": rerankTokens}})
+	}))
+	t.Cleanup(srv.Close)
+	return srv, counts
+}
+
+// A run's calls are counted as a server's and an import's are: the arm's service is wired as every service of the
+// CLI is — the meter bound to the store — so every exchange with a provider stands on a usage row, one call an
+// exchange, with the texts and the tokens the answer reported. A run that asks no provider grows no row.
+func TestEvalRunGrowsTheUsageRows(t *testing.T) {
+	tests := []struct {
+		name       string
+		mode       string
+		args       []string // beside --corpus, --questions and --mode
+		embeddings bool     // the run stands an embeddings endpoint
+		rerank     bool     // the run stands a rerank endpoint and names its model
+		role       string   // of every row; "" when no provider is asked and no row stands
+		model      string   // of every row
+		kinds      []string // the rows', each once
+		tokens     int64    // an exchange, as the provider's answers report them; zero when they report none
+	}{
+		{name: "the product's vector arm", mode: "vector", embeddings: true, role: "embeddings", model: "bge-m3",
+			kinds: []string{"document", "query"}},
+		{name: "a reranker on every question", mode: modeFTS, args: []string{"--rerank", "made/model"}, rerank: true, role: "rerank",
+			model: "made/model", kinds: []string{"search"}, tokens: rerankTokens},
+		{name: "by the words", mode: modeFTS},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearSettings(t)
+			home, _, dsn := teststore.StoreOnDB(t)
+			t.Setenv(envDatabaseURL, dsn)
+			smoke := smokeBundle(t)  // before the first runArgs: each call changes the working directory
+			var seen *providerCounts // what the provider the run asked was asked for
+			var host string
+			if tt.embeddings {
+				endpoint, counts := countingProvider(t)
+				t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", endpoint.URL+"/v1")
+				t.Setenv(envEmbeddingsModel, tt.model)
+				t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
+				seen, host = counts, usage.HostOf(endpoint.URL)
+			}
+			if tt.rerank {
+				endpoint, counts := countingReranker(t)
+				t.Setenv("CAPSA_RERANK_BASE_URL", endpoint.URL+"/v1")
+				seen, host = counts, usage.HostOf(endpoint.URL)
+			}
+			code, printed := runArgs(t, slices.Concat([]string{cmdEval, cmdEvalRun, flagCorpus, smoke, flagQuestions, evalQuestions(t), flagMode, tt.mode}, tt.args)...)
+			require.Equal(t, exitOK, code, printed.stderr)
+
+			rows, err := home.UsageRows(t.Context(), time.Now().Add(-24*time.Hour), 100)
+			require.NoError(t, err)
+			if tt.role == "" {
+				assert.Empty(t, rows, "no provider was asked: no row stands")
+				return
+			}
+			seen.mu.Lock()
+			batches, texts := seen.batches, seen.texts
+			seen.mu.Unlock()
+			require.Positive(t, batches, "the provider was asked")
+			var calls, carried int64
+			kinds := map[string]bool{}
+			for _, row := range rows {
+				assert.Equal(t, tt.role, row.Role, "%+v", row)
+				assert.Equal(t, tt.model, row.Model, "%+v", row)
+				assert.Equal(t, host, row.Host, "the endpoint's host alone, never the address: %+v", row)
+				assert.Zero(t, row.Errors, "%+v", row)
+				assert.Equal(t, row.Calls*tt.tokens, row.Tokens, "the tokens the answers reported: %+v", row)
+				if tt.tokens == 0 {
+					assert.Equal(t, row.Calls, row.NoUsage, "an answer that reports no tokens is counted under no_usage: %+v", row)
+				} else {
+					assert.Zero(t, row.NoUsage, "%+v", row)
+				}
+				kinds[row.Kind] = true
+				calls += row.Calls
+				carried += row.Texts
+			}
+			assert.Len(t, rows, len(tt.kinds))
+			for _, kind := range tt.kinds {
+				assert.True(t, kinds[kind], "a row of the %s kind", kind)
+			}
+			assert.EqualValues(t, batches, calls, "one call an exchange the provider saw")
+			assert.EqualValues(t, texts, carried, "the texts the exchanges carried")
+		})
+	}
 }
 
 // An arm of the words is refused where the normalisation is off, before the import writes the corpus: the store
