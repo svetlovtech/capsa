@@ -60,10 +60,10 @@ type htmlList struct {
 	// slots is, for each tag and namespace — HTML, or foreign, in SVG or MathML —, the slots of its
 	// elements on the stack, the top last; special and blockers are the slots of the special elements —
 	// the second, of those that are not an address, a div or a paragraph —; runStarts is the lowest slot
-	// of each foreign run. A cut takes the cut slots off their key's slots at once, and the other three
-	// stacks drop their stale tops at a lookup — at or above the open elements' length: each element is
-	// noted once and dropped once. A lookup is no walk of the stack: on forty thousand unclosed divs the walks took
-	// fifteen seconds (2027-01-02).
+	// of each foreign run. A cut takes the cut slots off their key's slots, and the three stacks of
+	// their tops, at once: each element is noted once and taken off once, and no stale entry stays to
+	// read as a new element's. A lookup is no walk of the stack: on forty thousand unclosed divs the
+	// walks took fifteen seconds (2027-01-02).
 	slots                        map[int][]int
 	special, blockers, runStarts []int
 	// keys is, for each slot, its key in slots: a cut takes the cut slots off their key's slots at once.
@@ -233,6 +233,10 @@ func (l *htmlList) cut(n int) {
 		l.slots[k] = l.slots[k][:len(l.slots[k])-1]
 	}
 	l.oe, l.foreignRun, l.keys = l.oe[:n], l.foreignRun[:n], l.keys[:n]
+	// The three stacks are in the slots' order: the cut slots are their tops. A lazy drop at a lookup
+	// would let a stale entry below a regrown stack read as the new element's (seeds 2172, 29352, 31668
+	// of the seeded pages, 2027-01-02).
+	l.special, l.blockers, l.runStarts = offTheStack(l.special, n), offTheStack(l.blockers, n), offTheStack(l.runStarts, n)
 	for i := range l.afe {
 		if !l.afe[i].mark && l.afe[i].on >= n {
 			l.afe[i].on = off
@@ -248,10 +252,10 @@ func key(tag atom.Atom, foreign bool) int {
 	return int(tag) * 2
 }
 
-// live drops the stale tops of a stack of slots — at or above the open elements' length — and answers
-// the rest.
-func (l *htmlList) live(s []int) []int {
-	for len(s) > 0 && s[len(s)-1] >= len(l.oe) {
+// offTheStack takes the slots at or above n off a stack of slots and answers the rest: the stacks are
+// in the slots' order, so the cut slots are their tops, each noted once and taken off once.
+func offTheStack(s []int, n int) []int {
+	for len(s) > 0 && s[len(s)-1] >= n {
 		s = s[:len(s)-1]
 	}
 	return s
@@ -339,7 +343,6 @@ func (l *htmlList) foreign() int {
 	default:
 		// Foreign content: the top's run began at the topmost live run start.
 	}
-	l.runStarts = l.live(l.runStarts)
 	return max(topOf(l.runStarts), 0)
 }
 
@@ -501,7 +504,6 @@ func (l *htmlList) popScoped(stops []atom.Atom, tags ...atom.Atom) bool {
 // element stands above it — the parser's walk stops at a special element and ignores the tag — and it says
 // whether there was one.
 func (l *htmlList) endOther(tag atom.Atom) {
-	l.special = l.live(l.special)
 	if t := l.top(tag, false); t >= 0 && t >= topOf(l.special) {
 		l.cut(t)
 	}
@@ -978,7 +980,6 @@ func (l *htmlList) onTop(tag atom.Atom) bool {
 // topmost element of the tags, unless a special element that is not an address, a div or a paragraph
 // stands above it — there the parser stops and closes nothing.
 func (l *htmlList) popKind(tags ...atom.Atom) {
-	l.blockers = l.live(l.blockers)
 	if t := l.topOfTags(tags...); t >= 0 && t >= topOf(l.blockers) {
 		l.cut(t)
 	}

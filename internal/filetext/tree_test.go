@@ -418,6 +418,28 @@ var soupPieces = []string{
 	"x", " ", "\n", "<!--c-->", "<!doctype html>", "<b/>", "<p/>", "<div/>",
 }
 
+// A stack of slots takes its cut tops off at the cut, not lazily at the lookup: once the open elements
+// have grown past a cut, a stale entry below their top reads as the new element's — of the special
+// elements in an end tag's walk, of the blockers above a list item's, or of a run of SVG or MathML —
+// and the tag closes what the parser does not, or leaves what it closes. Of 400,000 pages of ten to
+// thirty tokens the two models' counts differ on 95, and the lazy drop is below the parser's on 13;
+// the two shortest of those stand here: the parser made 19 and 20 nodes for them, the lazy drop
+// allowed 17 for each (2027-01-02).
+func TestAClosedElementLeavesTheStacksOfSlots(t *testing.T) {
+	for _, page := range []string{
+		"</span><h1><li><svg><input><th><em><svg><!--c--><em></i><li></svg><select><b class=2></u><i>",
+		"<b/><dd><b/></marquee><h2></em><hr></h1><rt><b class=2></select><code><i></pre></table><p/><dd>x<tfoot>",
+	} {
+		data := []byte(page)
+		count, err := countPage(t.Context(), data, maxTreeNodes)
+		require.NoErrorf(t, err, "%s", page)
+		doc, err := html.Parse(bytes.NewReader(data))
+		require.NoErrorf(t, err, "%s", page)
+		made, _ := htmlBounds(doc)
+		assert.LessOrEqualf(t, made, count.tokens+count.rebuilt, "%s: the parser made %d nodes, the count allows %d", page, made, count.tokens+count.rebuilt)
+	}
+}
+
 // The count is not below the parser's on seeded pages: 40,000 pages of at most sixty tokens, each from its
 // own seed over soupPieces — a nest, a misnest, a table in a template, a select in SVG, a doctype or none —
 // are read by the parser and by the pass, and the nodes the parser makes stand at or under the count. The
