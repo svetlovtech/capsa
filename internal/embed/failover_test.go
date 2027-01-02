@@ -2,8 +2,10 @@ package embed
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -294,4 +296,76 @@ func TestADownEndpointKeepsItsAddress(t *testing.T) {
 	assert.Equal(t, 1, calls, "the fallback is asked once")
 	assert.Equal(t, "Bearer mirror-key", keys, "under its own key")
 	assert.Equal(t, []string{"mirror.example"}, *told, "the log line's identifier is the host")
+}
+
+// hanging is an endpoint that takes every request and answers nothing: it holds the connection until the client
+// goes away — a provider that hangs, ended by a time alone. The request's body is read to its end first: the
+// server watches for the client's end from there, and a body left unread keeps the request's context alive.
+func hanging(t *testing.T) *endpoint {
+	t.Helper()
+	e := &endpoint{}
+	e.Server = httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		e.mu.Lock()
+		e.calls++
+		e.mu.Unlock()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(e.Close)
+	return e
+}
+
+// timedClients builds the two clients of a failover at one request's time, the way the configuration does, with
+// the second's single attempt and a short backoff.
+func timedClients(t *testing.T, primary, secondary *endpoint, timeout time.Duration) (fo *Failover, told *[]string) {
+	t.Helper()
+	first, err := NewOpenAI(&OpenAIConfig{BaseURL: primary.URL, APIKey: "primary-key", Model: modelTheModel, Dim: 3, Timeout: timeout})
+	require.NoError(t, err)
+	first.backoff = time.Millisecond
+	second, err := NewOpenAI(&OpenAIConfig{BaseURL: secondary.URL, APIKey: "mirror-key", Model: modelTheModel, Dim: 3, Timeout: timeout, Attempts: 1})
+	require.NoError(t, err)
+	second.backoff = time.Millisecond
+	fo = NewFailover(first, second, "mirror.example")
+	told = &[]string{}
+	fo.OnFallback = func(host string) { *told = append(*told, host) }
+	return fo, told
+}
+
+// A primary that hangs leaves the fallback its time. A caller that bounds its call at the failover's own Timeout —
+// as a write's embedding does — gives the first one request's time and the second the other: the primary spends
+// its whole time in it and the mirror still answers, so the call is no failure of the provider's. A caller that
+// names no deadline hands the primary the caller's context as it is, and the client's own bound ends the hang. The
+// times are short only to keep the test quick: nothing of an interval is measured.
+func TestAHangingPrimaryLeavesTheFallbackItsTime(t *testing.T) {
+	const timeout = 250 * time.Millisecond
+	t.Run("under a caller bounded at the failover's time the mirror answers", func(t *testing.T) {
+		stuck := hanging(t)
+		mirror := newEndpoint(t, 0)
+		fo, told := timedClients(t, stuck, mirror, timeout)
+		ctx, cancel := context.WithTimeout(t.Context(), fo.Timeout())
+		defer cancel()
+
+		vecs, err := fo.Embed(ctx, []string{textOne, "two"}, Document)
+		require.NoError(t, err)
+		require.Len(t, vecs, 2)
+		calls, models, keys := mirror.asked()
+		assert.Equal(t, 1, calls, "the fallback answered once")
+		assert.Equal(t, modelTheModel, models)
+		assert.Equal(t, "Bearer mirror-key", keys)
+		assert.Equal(t, []string{"mirror.example"}, *told)
+		calls, _, _ = stuck.asked()
+		assert.NotZero(t, calls, "the primary was asked first, under its share")
+	})
+	t.Run("a caller that names no deadline gives the primary the context as it is", func(t *testing.T) {
+		stuck := hanging(t)
+		mirror := newEndpoint(t, 0)
+		fo, told := timedClients(t, stuck, mirror, timeout)
+
+		vecs, err := fo.Embed(t.Context(), []string{textOne, "two"}, Document)
+		require.NoError(t, err)
+		require.Len(t, vecs, 2)
+		calls, _, _ := mirror.asked()
+		assert.Equal(t, 1, calls, "the fallback answered once")
+		assert.Equal(t, []string{"mirror.example"}, *told)
+	})
 }

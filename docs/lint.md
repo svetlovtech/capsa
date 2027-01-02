@@ -214,7 +214,7 @@ three times, interleaved).
 | `CAPSA-W008` | In the bundle root's index.md: `x-capsa-links` not a mapping of a frontmatter field to an edge kind, or `x-capsa-write` not `read_only` or `writable`, or `x-capsa-required` not a mapping of a type's name to a list of field names. A field, a kind, a type's name and a required field are a non-empty name of letters, digits, `-` and `_`. |
 | `CAPSA-I015` | A current concept with no link in and no link out. An edge is a body link that resolves to a concept of the bundle; a path field, an index entry or a link to itself makes none. |
 | `CAPSA-I016` | A title of one field after trimming. No title at all is `OKF-I001`. |
-| `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each. |
+| `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each, and a group is named once — by the finding on its first concept in path order, every other finding of the group saying how many other concepts carry the title. |
 | `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is none of `x-capsa-links`, `x-capsa-write` and `x-capsa-required`. |
 | `OKF-W024` | A deprecated concept whose `superseded_by` reaches no current concept — itself, or a chain that closes on itself. It counts under `supersession_loops`: one finding on each deprecated concept whose chain reaches a loop, a concept that only leads into the loop among them — one concept leading into a loop of two counts three. |
 | `OKF-I015` | A current concept's link or mapped field that resolves to a deprecated one. It counts under `links_to_deprecated`, one finding on the current concept. |

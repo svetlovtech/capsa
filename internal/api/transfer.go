@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -330,7 +329,7 @@ func (h *Handler) exportBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	// The answer has begun: there is no status to give now, and an archive that ends early must not read as
 	// a whole one — the connection ends with it.
-	slog.Warn("capsa: an export over HTTP was cut", "bundle", slug, "error", err)
+	h.log().Warn("capsa: an export over HTTP was cut", "bundle", slug, "error", err)
 	panic(http.ErrAbortHandler)
 }
 

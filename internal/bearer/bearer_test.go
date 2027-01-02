@@ -57,7 +57,7 @@ func TestWrapRejects(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var reached bool
 			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
-			rec := call(t, Wrap(svc.Tokens(), tt.scope, next), tt.header)
+			rec := call(t, Wrap(svc.Tokens(), tt.scope, next, nil), tt.header)
 			assert.False(t, reached, "the wrapped handler must not run")
 			assertRefusal(t, rec, tt.wantStatus, tt.wantDetail)
 		})
@@ -87,7 +87,7 @@ func TestWrapAccepts(t *testing.T) {
 				got = From(r.Context())
 				_, _ = io.WriteString(w, "through")
 			})
-			rec := call(t, Wrap(svc.Tokens(), tt.scope, next), tt.header)
+			rec := call(t, Wrap(svc.Tokens(), tt.scope, next, nil), tt.header)
 			require.NotNil(t, got, "the wrapped handler ran, with the token in the context")
 			assert.Equal(t, tt.want.token.ID, got.ID)
 			assert.Equal(t, tt.want.token.Name, got.Name)
@@ -116,13 +116,13 @@ func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
 	var through *store.Token
 	h := Wrap(svc.Tokens(), store.ScopeWrite, http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 		through = From(req.Context())
-	}))
+	}), nil)
 	rec := call(t, h, "Bearer "+plaintext)
 	require.NotNil(t, through, "its other scopes hold")
 	assert.Equal(t, http.StatusOK, rec.Code)
 	none := Wrap(svc.Tokens(), store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("a scope the token never had is refused")
-	}))
+	}), nil)
 	assertRefusal(t, call(t, none, "Bearer "+plaintext), http.StatusForbidden, `this token (legacy) has no "admin" scope`)
 }
 
@@ -146,7 +146,7 @@ func TestWrapAdmitsAStoredTokenWhateverItsPrefix(t *testing.T) {
 	var through *store.Token
 	h := Wrap(svc.Tokens(), store.ScopeRead, http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 		through = From(req.Context())
-	}))
+	}), nil)
 	for _, s := range stored {
 		rec := call(t, h, "Bearer "+s.plaintext)
 		require.Equal(t, http.StatusOK, rec.Code, "%s: a stored value is admitted whatever its prefix", s.prefix)
@@ -170,7 +170,7 @@ func TestWrapStoreUnavailable(t *testing.T) {
 
 	var reached bool
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
-	rec := call(t, Wrap(dead.Tokens(), store.ScopeWrite, next), "Bearer "+writer.plaintext)
+	rec := call(t, Wrap(dead.Tokens(), store.ScopeWrite, next, nil), "Bearer "+writer.plaintext)
 	assert.False(t, reached)
 	assertRefusal(t, rec, http.StatusServiceUnavailable, "Token storage is unavailable, try again later")
 }
