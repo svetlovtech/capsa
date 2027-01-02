@@ -447,8 +447,10 @@ it comes).
   one peer, inside a minute is 429 for the rest of the minute, the right
   password included. An attempt is counted when it starts, not when it ends:
   a burst of logins sent together runs no more than four verifications of the
-  password at once under one name or from one peer, and the rest is refused
-  before the password is hashed. The refusals are one audit row a window:
+  password at once under one name or from one peer inside one window, and the
+  rest is refused before the password is hashed. A new window does not wait for
+  the old one's verifications to end: the ones still running at a window's edge
+  stand beside the new window's four. The refusals are one audit row a window:
   the first of a key's window writes it, and the attempts after it write none
   until the minute ends. The count holds 4,096 names and peers at most, and
   it fails closed: while it is full, a name or a peer that is not in it is
