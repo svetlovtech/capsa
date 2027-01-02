@@ -57,6 +57,17 @@ type htmlList struct {
 	// it leaves the paragraph to be closed, which counts more.
 	quirks  bool
 	doctype bool
+	// slots is, for each tag and namespace — HTML, or foreign, in SVG or MathML —, the slots of its
+	// elements on the stack, the top last; special and blockers are the slots of the special elements —
+	// the second, of those that are not an address, a div or a paragraph —; runStarts is the lowest slot
+	// of each foreign run. A cut takes the cut slots off their key's slots at once, and the other three
+	// stacks drop their stale tops at a lookup — at or above the open elements' length: each element is
+	// noted once and dropped once. A lookup is no walk of the stack: on forty thousand unclosed divs the walks took
+	// fifteen seconds (2027-01-02).
+	slots                        map[int][]int
+	special, blockers, runStarts []int
+	// keys is, for each slot, its key in slots: a cut takes the cut slots off their key's slots at once.
+	keys []int
 }
 
 // The modes of a template's rules.
@@ -216,7 +227,12 @@ func (l *htmlList) cut(n int) {
 			l.templates = l.templates[:len(l.templates)-1]
 		}
 	}
-	l.oe, l.foreignRun = l.oe[:n], l.foreignRun[:n]
+	for i := n; i < len(l.oe); i++ {
+		// The slot is the top of its key's slots: pushed last of them.
+		k := l.keys[i]
+		l.slots[k] = l.slots[k][:len(l.slots[k])-1]
+	}
+	l.oe, l.foreignRun, l.keys = l.oe[:n], l.foreignRun[:n], l.keys[:n]
 	for i := range l.afe {
 		if !l.afe[i].mark && l.afe[i].on >= n {
 			l.afe[i].on = off
@@ -224,34 +240,76 @@ func (l *htmlList) cut(n int) {
 	}
 }
 
-// above is the topmost slot of a tag with none of stop above it, or -1.
-func (l *htmlList) above(tag atom.Atom) int {
-	for i, at := range slices.Backward(l.oe) {
-		if at == tag {
-			return i
-		}
+// key is the slots' key of a tag in its namespace: HTML, or foreign.
+func key(tag atom.Atom, foreign bool) int {
+	if foreign {
+		return int(tag)*2 + 1
 	}
-	return -1
+	return int(tag) * 2
 }
 
-// topmost is the slot of the topmost of the tags, or -1.
-func (l *htmlList) topmost(tags ...atom.Atom) int {
-	for i, at := range slices.Backward(l.oe) {
-		if slices.Contains(tags, at) {
-			return i
-		}
+// live drops the stale tops of a stack of slots — at or above the open elements' length — and answers
+// the rest.
+func (l *htmlList) live(s []int) []int {
+	for len(s) > 0 && s[len(s)-1] >= len(l.oe) {
+		s = s[:len(s)-1]
 	}
-	return -1
+	return s
+}
+
+// topOf is the top of a stack of slots, or -1.
+func topOf(s []int) int {
+	if len(s) == 0 {
+		return -1
+	}
+	return s[len(s)-1]
+}
+
+// top is the topmost slot of the tag in its namespace, or -1.
+func (l *htmlList) top(tag atom.Atom, foreign bool) int {
+	return topOf(l.slots[key(tag, foreign)])
+}
+
+// topAny is the topmost slot of the tag in either namespace, or -1.
+func (l *htmlList) topAny(tag atom.Atom) int {
+	return max(l.top(tag, false), l.top(tag, true))
+}
+
+// topOfTags is the topmost slot of the tags in either namespace, or -1.
+func (l *htmlList) topOfTags(tags ...atom.Atom) int {
+	t := -1
+	for _, tag := range tags {
+		t = max(t, l.topAny(tag))
+	}
+	return t
+}
+
+// topOfStops is the topmost slot of an HTML element among the stops — a foreign one ends no scope —,
+// or -1.
+func (l *htmlList) topOfStops(stops []atom.Atom) int {
+	t := -1
+	for _, stop := range stops {
+		t = max(t, l.top(stop, false))
+	}
+	return t
+}
+
+// above is the topmost slot of a tag, in either namespace, or -1.
+func (l *htmlList) above(tag atom.Atom) int {
+	return l.topAny(tag)
+}
+
+// topmost is the slot of the topmost of the tags, in either namespace, or -1.
+func (l *htmlList) topmost(tags ...atom.Atom) int {
+	return l.topOfTags(tags...)
 }
 
 // popTo takes the stack of open elements down to and including the topmost of the tags; it says whether
 // there was one. The formatting elements the page left open stay on the list, off the stack, to be rebuilt.
 func (l *htmlList) popTo(tags ...atom.Atom) bool {
-	for i, at := range slices.Backward(l.oe) {
-		if slices.Contains(tags, at) {
-			l.cut(i)
-			return true
-		}
+	if i := l.topOfTags(tags...); i >= 0 {
+		l.cut(i)
+		return true
 	}
 	return false
 }
@@ -260,18 +318,9 @@ func (l *htmlList) popTo(tags ...atom.Atom) bool {
 // the top table or template go off the stack, and the list is cleared to its marker. With none, nothing
 // moves.
 func (l *htmlList) popCell() {
-	for i, at := range slices.Backward(l.oe) {
-		switch at {
-		case atom.Table, atom.Template:
-			// The table's scope: a cell below it is not the one to close.
-			return
-		case atom.Td, atom.Th, atom.Caption:
-			l.cut(i)
-			l.clearToMarker()
-			return
-		default:
-			// Above the cell: off with it.
-		}
+	if c := l.topOfTags(atom.Td, atom.Th, atom.Caption); c > l.topOfTags(atom.Table, atom.Template) {
+		l.cut(c)
+		l.clearToMarker()
 	}
 }
 
@@ -288,13 +337,10 @@ func (l *htmlList) foreign() int {
 		// An integration point: the HTML rules hold inside it.
 		return -1
 	default:
-		// Foreign content.
+		// Foreign content: the top's run began at the topmost live run start.
 	}
-	f := top
-	for f > 0 && l.foreignRun[f-1] {
-		f--
-	}
-	return f
+	l.runStarts = l.live(l.runStarts)
+	return max(topOf(l.runStarts), 0)
 }
 
 // The ends of the scopes an end tag or a start tag's close looks for its element in: the default one, and
@@ -361,12 +407,7 @@ func (l *htmlList) addFormatting(tag atom.Atom, key string) {
 
 // scopeEndAbove says whether an HTML element that ends the body's scope stands above the slot.
 func (l *htmlList) scopeEndAbove(slot int) bool {
-	for i := slot + 1; i < len(l.oe); i++ {
-		if l.endsScope(i, scopeStops) {
-			return true
-		}
-	}
-	return false
+	return l.topOfStops(scopeStops) > slot
 }
 
 // between is the count of formatting elements on the list whose slots are from a up to b, none of it.
@@ -441,50 +482,28 @@ func (l *htmlList) endFormatting(tag atom.Atom) {
 
 // inScopeOf says whether an element of the tag is open with no end of a scope above it.
 func (l *htmlList) inScopeOf(tag atom.Atom) bool {
-	for i, at := range slices.Backward(l.oe) {
-		if at == tag && !l.foreignRun[i] {
-			return true
-		}
-		if l.endsScope(i, scopeStops) {
-			return false
-		}
-	}
-	return false
+	t := l.top(tag, false)
+	return t >= 0 && t >= l.topOfStops(scopeStops)
 }
 
 // popScoped takes the stack of open elements down to and including the topmost of the tags that has no
 // end of the scope above it — stops are the scope's ends; it says whether there was one.
 func (l *htmlList) popScoped(stops []atom.Atom, tags ...atom.Atom) bool {
-	for i, at := range slices.Backward(l.oe) {
-		if slices.Contains(tags, at) {
-			l.cut(i)
-			return true
-		}
-		if l.endsScope(i, stops) {
-			return false
-		}
+	// An element that is both the tag and a stop is found first, as the walk from the top read it.
+	if t := l.topOfTags(tags...); t >= 0 && t >= l.topOfStops(stops) {
+		l.cut(t)
+		return true
 	}
 	return false
-}
-
-// endsScope says whether the element at the slot is an HTML element that ends the scope: a foreign
-// element of the same name ends none.
-func (l *htmlList) endsScope(i int, stops []atom.Atom) bool {
-	return !l.foreignRun[i] && slices.Contains(stops, l.oe[i])
 }
 
 // endOther is any other end tag: the stack goes down to the topmost element of the tag when no special
 // element stands above it — the parser's walk stops at a special element and ignores the tag — and it says
 // whether there was one.
 func (l *htmlList) endOther(tag atom.Atom) {
-	for i, at := range slices.Backward(l.oe) {
-		if at == tag && !l.foreignRun[i] {
-			l.cut(i)
-			return
-		}
-		if specialTags[at] {
-			return
-		}
+	l.special = l.live(l.special)
+	if t := l.top(tag, false); t >= 0 && t >= topOf(l.special) {
+		l.cut(t)
 	}
 }
 
@@ -500,7 +519,7 @@ func (l *htmlList) endMarker(tag atom.Atom) {
 // tableRoot is the slot of the table the table's insertion modes hold for — inside a template, of the
 // template, where they hold with it for the table — or -1 where they hold for none.
 func (l *htmlList) tableRoot() int {
-	return max(l.above(atom.Table), l.above(atom.Template))
+	return l.topOfTags(atom.Table, atom.Template)
 }
 
 // tableTag is a start tag of the table's insertion modes: the elements above the table go off the
@@ -642,15 +661,8 @@ func (l *htmlList) closeColumnGroup(text []byte) {
 // inTableScope says whether an element of the tag is open inside the table's scope: no template and no
 // table above it but itself.
 func (l *htmlList) inTableScope(tag atom.Atom) bool {
-	for i, at := range slices.Backward(l.oe) {
-		if at == tag && !l.foreignRun[i] {
-			return true
-		}
-		if l.endsScope(i, tableStops) {
-			return false
-		}
-	}
-	return false
+	t := l.top(tag, false)
+	return t >= 0 && t >= l.topOfStops(tableStops)
 }
 
 // tableRulesHold says whether the table's rules are the parser's: a table is open, or a template is and
@@ -802,7 +814,7 @@ func (l *htmlList) token(tk *html.Tokenizer, typ html.TokenType) atom.Atom {
 		l.push(tag, false)
 		if tag == atom.Math || tag == atom.Svg {
 			// A root of foreign content, from this element up.
-			l.foreignRun[len(l.foreignRun)-1] = true
+			l.goForeign()
 		}
 		// A formatting element or a marker goes on the list only where the body's rules hold: inside
 		// SVG or MathML the element is a foreign one, and neither does.
@@ -917,10 +929,44 @@ func (l *htmlList) token(tk *html.Tokenizer, typ html.TokenType) atom.Atom {
 	return started
 }
 
-// push puts an element on the stack of open elements, foreign — in SVG or MathML — or of HTML.
+// push puts an element on the stack of open elements, foreign — in SVG or MathML — or of HTML, and
+// notes its slot where the lookups read it.
 func (l *htmlList) push(tag atom.Atom, foreign bool) {
 	l.oe = append(l.oe, tag)
 	l.foreignRun = append(l.foreignRun, foreign)
+	slot := len(l.oe) - 1
+	k := key(tag, foreign)
+	l.keys = append(l.keys, k)
+	l.slots[k] = append(l.slots[k], slot)
+	if specialTags[tag] {
+		l.special = append(l.special, slot)
+		if tag != atom.Address && tag != atom.Div && tag != atom.P {
+			l.blockers = append(l.blockers, slot)
+		}
+	}
+	if foreign {
+		l.runStart(slot)
+	}
+}
+
+// runStart notes that the foreign element at the slot begins a foreign run when the element below it
+// is not of one; else the element is of the run below.
+
+func (l *htmlList) runStart(slot int) {
+	if slot == 0 || !l.foreignRun[slot-1] {
+		l.runStarts = append(l.runStarts, slot)
+	}
+}
+
+// goForeign makes the element on the top of the stack a foreign one — a root of SVG or MathML, from
+// this element up.
+func (l *htmlList) goForeign() {
+	top := len(l.oe) - 1
+	l.foreignRun[top] = true
+	l.slots[l.keys[top]] = l.slots[l.keys[top]][:len(l.slots[l.keys[top]])-1]
+	l.keys[top] = key(l.oe[top], true)
+	l.slots[l.keys[top]] = append(l.slots[l.keys[top]], top)
+	l.runStart(top)
 }
 
 // onTop says whether the element on the top of the stack is of the tag.
@@ -932,16 +978,9 @@ func (l *htmlList) onTop(tag atom.Atom) bool {
 // topmost element of the tags, unless a special element that is not an address, a div or a paragraph
 // stands above it — there the parser stops and closes nothing.
 func (l *htmlList) popKind(tags ...atom.Atom) {
-	for i, at := range slices.Backward(l.oe) {
-		switch {
-		case slices.Contains(tags, at):
-			l.cut(i)
-			return
-		case at == atom.Address, at == atom.Div, at == atom.P:
-			// Gone through.
-		case specialTags[at]:
-			return
-		}
+	l.blockers = l.live(l.blockers)
+	if t := l.topOfTags(tags...); t >= 0 && t >= topOf(l.blockers) {
+		l.cut(t)
 	}
 }
 
@@ -1078,7 +1117,7 @@ type pageTokens struct {
 // every thousand and twenty-fourth token, as parseXML asks it: a count the caller has left ends there.
 func countPage(ctx context.Context, data []byte, limit int) (pageTokens, error) {
 	var t pageTokens
-	l := &htmlList{implied: 4}
+	l := &htmlList{implied: 4, slots: make(map[int][]int)}
 	tk := html.NewTokenizer(bytes.NewReader(data))
 	for seen := 0; ; seen++ {
 		if seen&1023 == 0 {

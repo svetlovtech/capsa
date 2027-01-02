@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -249,6 +250,40 @@ func TestTheCountAsksTheCallersContext(t *testing.T) {
 	cancel()
 	_, err := countPage(ctx, []byte(strings.Repeat("<div>", 100_000)), maxTreeNodes)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// The count's lookups are no walk of the stack: a page of forty thousand unclosed divs took fifteen
+// seconds while every token scanned the stack, and a thousand nested forms — where the model's stack is
+// taller than the parser's, and no limit of its own refuses it — are counted in under two seconds. On
+// deeper pages than the seeded ones the count stays at or above the parser's: three thousand pages of
+// up to six hundred tokens, those the parser refuses past its own limit aside.
+func TestTheCountIsNoWalkOfTheStack(t *testing.T) {
+	for _, page := range []string{strings.Repeat("<div>", 40_000), strings.Repeat("<form>", 1_000)} {
+		started := time.Now()
+		count, err := countPage(t.Context(), []byte(page), maxTreeNodes)
+		require.NoError(t, err)
+		took := time.Since(started)
+		t.Logf("%d tokens and %d counted as rebuilt, in %s", count.tokens, count.rebuilt, took)
+		assert.Less(t, took, 2*time.Second)
+	}
+	for seed := range 3_000 {
+		r := rand.New(rand.NewPCG(uint64(seed), 7))
+		toks := make([]string, 1+r.IntN(600))
+		for i := range toks {
+			toks[i] = soupPieces[r.IntN(len(soupPieces))]
+		}
+		data := []byte(strings.Join(toks, ""))
+		count, err := countPage(t.Context(), data, maxTreeNodes)
+		if err != nil {
+			continue
+		}
+		doc, err := html.Parse(bytes.NewReader(data))
+		if err != nil {
+			continue
+		}
+		made, _ := htmlBounds(doc)
+		assert.LessOrEqualf(t, made, count.tokens+count.rebuilt, "seed %d: the parser made %d nodes, the count allows %d", seed, made, count.tokens+count.rebuilt)
+	}
 }
 
 // The real page stands under the count: the DOM Standard's tokens and its rebuilt elements are under the
