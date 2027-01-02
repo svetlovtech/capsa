@@ -136,7 +136,8 @@ func TestCLIOpenStore(t *testing.T) {
 func TestRootListsEachCommandOnce(t *testing.T) {
 	clearSettings(t)
 	seen := map[string]bool{}
-	for _, c := range newRootCmd().Commands() {
+	root, _ := newRootCmd()
+	for _, c := range root.Commands() {
 		assert.False(t, seen[c.Name()], "the command %q is added to the root twice", c.Name())
 		seen[c.Name()] = true
 	}
