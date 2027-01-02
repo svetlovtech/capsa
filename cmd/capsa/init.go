@@ -353,9 +353,9 @@ func initProject(home string) string {
 	}, base) + "-" + hex.EncodeToString(sum[:4])
 }
 
-// initMaskURL is the database's address as capsa shows it: its user information — the user name with the
-// password — is ***, and a value that is not an http(s) or postgres URL with a host is not echoed at all. The
-// env file alone holds the address as it was given.
+// initMaskURL is the database's address as capsa shows it: by its scheme and its host — the user information,
+// the user name with the password, is ***, and a path and a query are not shown — and a value that is not an
+// http(s) or postgres URL with a host is not echoed at all. The env file alone holds the address as it was given.
 func initMaskURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != httpScheme && u.Scheme != httpsScheme && u.Scheme != "postgres" && u.Scheme != "postgresql") {

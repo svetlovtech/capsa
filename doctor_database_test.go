@@ -331,7 +331,7 @@ func TestDoctorDatabaseSaysADatabaseThatDoesNotAnswer(t *testing.T) {
 	assert.Equal(t, StatusFailed, server.Status)
 	assert.Contains(t, server.Detail, "did not answer")
 	assert.Contains(t, server.Fix, envDatabaseURL)
-	assert.Equal(t, "postgres://***@127.0.0.1:1/capsa", report.URL, "the user information, the role with the password, is masked")
+	assert.Equal(t, "postgres://***@127.0.0.1:1", report.URL, "by its scheme and its host: the user information, the role with the password, is masked, and the path is not quoted")
 	assert.NotContains(t, report.URL, "door-password")
 	for _, check := range report.Checks {
 		assert.NotContains(t, check.Detail+check.Fix, "door-password")

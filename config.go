@@ -1564,9 +1564,11 @@ func (c *Config) width() int {
 	return c.EmbeddingsDim
 }
 
-// maskURL is a URL as an error, a log line or a report quotes it: its user
-// information — the user name with the password — under ***. A value that is
-// not a URL with a host is not echoed at all.
+// maskURL is a URL as an error, a log line or a report quotes it: its scheme
+// and its host, the user information — the user name with the password —
+// under ***, and never a path or a query, where a key travels as it does in
+// the user information. A value that is not a URL with a host is not echoed
+// at all.
 func maskURL(raw string) string {
 	shown, _ := httpx.MaskUserInfo(raw, "***")
 	return shown

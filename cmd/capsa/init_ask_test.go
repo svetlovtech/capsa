@@ -213,7 +213,7 @@ func TestInitSetupPrintsASCIIAndAsksInOrder(t *testing.T) {
 	password, set := u.User.Password()
 	require.True(t, set)
 	assert.Equal(t, askSecret, password, "as it was typed: escaped in the address and read back whole")
-	assert.Equal(t, "postgres://***@127.0.0.1:5432/postgres?sslmode=disable", initMaskURL(in.database))
+	assert.Equal(t, "postgres://***@127.0.0.1:5432", initMaskURL(in.database), "by its scheme and its host: no user information, no path, no query")
 	assert.Equal(t, initFreePort(t.Context(), initHTTPPort), in.httpPort, "a new home takes the first free port after the one that is taken")
 	assert.False(t, in.yes)
 	assert.Empty(t, in.clients, "Enter: no client")

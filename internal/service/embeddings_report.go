@@ -3,6 +3,8 @@ package service
 import (
 	"net/url"
 	"strings"
+
+	"github.com/svetlovtech/capsa/internal/httpx"
 )
 
 // EmbeddingsNone is the note of an import's document when no embeddings endpoint is set.
@@ -35,18 +37,17 @@ type EmbeddingsReport struct {
 	Note string `json:"note,omitempty"`
 }
 
-// ShowEndpoint is an address as an answer names it: the scheme and the host, the userinfo — where the
-// address carries one — ***, and never the path or the query, where a key may travel. A value that is not an
-// http(s) URL with a host is not echoed at all: ok is false and shown is "".
+// ShowEndpoint is an address as an answer names it: the scheme and the host, by the one rule of every door
+// (httpx.MaskUserInfo) — the user information, where the address carries one, ***, and never the path or the query,
+// where a key may travel. A value that is not an http(s) URL with a host is not echoed at all: ok is false and shown
+// is "".
 func ShowEndpoint(raw string) (shown string, ok bool) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return "", false
 	}
-	if u.User == nil {
-		return u.Scheme + "://" + u.Host, true
-	}
-	return u.Scheme + "://***@" + u.Host, true
+	shown, _ = httpx.MaskUserInfo(raw, "***")
+	return shown, true
 }
 
 // EmbeddingsOf is the `embeddings` object of a run of this service: the endpoint as an answer names it and
