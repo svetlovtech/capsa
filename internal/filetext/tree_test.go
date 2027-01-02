@@ -261,6 +261,37 @@ func TestTheRealPageStandsUnderTheCount(t *testing.T) {
 	assert.LessOrEqual(t, count.tokens+count.rebuilt, maxTreeNodes)
 }
 
+// theChargingPage is a page that keeps kinds formatting elements open on the list and on the stack —
+// nested — and then remakes one element times times: an emphas is closed by its paragraph's end tag,
+// and the text after the tag remakes it. The remake is the emphas alone.
+func theChargingPage(kinds, times int) string {
+	var b strings.Builder
+	for i := range kinds {
+		fmt.Fprintf(&b, "<font size=%d>", i+1)
+	}
+	b.WriteString(strings.Repeat("<p><em>x</p>y</em>", times))
+	return b.String()
+}
+
+// A remake counts the elements the parser clones — the off-stack suffix of the list — and not the open
+// ancestors before it: forty open fonts under 25,000 remade emphas were charged as 1,000,034 nodes, and
+// a page of 450 KB — 125,044 nodes by the parser — was refused. The small shape is counted at the
+// parser's, and the page is read.
+func TestARemakeCountsTheOffStackSuffixAlone(t *testing.T) {
+	data := []byte(theChargingPage(40, 200))
+	count, err := countPage(t.Context(), data, maxTreeNodes)
+	require.NoError(t, err)
+	doc, err := html.Parse(bytes.NewReader(data))
+	require.NoError(t, err)
+	made, _ := htmlBounds(doc)
+	assert.LessOrEqual(t, made, count.tokens+count.rebuilt, "the count is not below the parser's %d", made)
+	assert.LessOrEqual(t, count.tokens+count.rebuilt, made, "and the open fonts are not charged at every remake: %d nodes allowed", count.tokens+count.rebuilt)
+
+	page := theChargingPage(40, 25_000)
+	_, err = New(Options{}).Read(t.Context(), "x.html", "text/html", strings.NewReader(page), int64(len(page)))
+	require.NoError(t, err, "forty open fonts under 25,000 remade emphas are read")
+}
+
 // aNeighbourAllocates makes the bytes the process has allocated grow by n, as a busy neighbour does: in
 // chunks dropped as they are made, so nothing is held.
 func aNeighbourAllocates(n uint64) {

@@ -22,14 +22,16 @@ import (
 //
 // The model follows the parser's rules for where an element is pushed, where it is popped and in what
 // scope, where the list is cleared to its marker, and the Noah's Ark clause of three alike. Its state is
-// the parser's; the margin is in the count alone — a remake counts the whole open tail of the list, and a
-// run of the agency every formatting element above its element. On pages of ordinary tags the count is
+// the parser's, and a remake counts what the parser clones — the elements off the stack —; the margin
+// the count has is in the elements made for no token: a body for every row, and a run of the agency for
+// every special element and every formatting element between. On pages of ordinary tags the count is
 // not below the parser's (TestTheSeededPagesAreNotBelowTheParsers). On long pages of shuffled tags — a
 // table in a caption in a template, formatting under a column group — it can be below by a few nodes in
-// some hundreds: of 40,000 such pages 14 to 78 are below the parser, by at most 35 nodes on a page, in
-// the worst case by 1.94 times on one page and by 1.23 or less on the others, and the gap does not grow
-// with the page (2027-01-02). The tree that stands is measured exactly before any walk (readHTML); what
-// the count misses is held for the length of one parse.
+// some hundreds: of 300,000 pages of at most 120 tokens 64 are below the parser, by at most 33 nodes on
+// a page, in the worst case by 1.97 times (2027-01-02); the whole tail after the marker, once counted for
+// a remake, was below on 54 of them — the open ancestors charged again made the model no truer. The tree
+// that stands is measured exactly before any walk (readHTML); what the count misses is held for the
+// length of one parse.
 type htmlList struct {
 	// oe is the open elements, the top last.
 	oe []atom.Atom
@@ -331,14 +333,13 @@ func (l *htmlList) reconstruct() {
 	for i > 0 && !l.afe[i].mark && l.afe[i-1].on >= len(l.oe) {
 		i--
 	}
+	// The count is the suffix the parser clones — the elements off the stack — and not the open ones
+	// before it: charged as the whole tail after the marker, forty open fonts under 25,000 remade
+	// emphas refused a page of 125,044 nodes at 1,000,034 (2027-01-02).
+	l.rebuilt += n - i
 	for ; i < n; i++ {
 		l.afe[i].on = len(l.oe)
 		l.push(l.afe[i].tag, false)
-	}
-	// The count is the whole tail after the last marker: a remake the model's lists do not see — a
-	// shape their rules do not follow — is one of these, and the state stays the parser's.
-	for j := n - 1; j >= 0 && !l.afe[j].mark; j-- {
-		l.rebuilt++
 	}
 }
 
