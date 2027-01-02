@@ -627,6 +627,10 @@ func (l *linter) islands() {
 }
 
 // sharedTitles reports current concepts that share a title once case and whitespace are normalised (CAPSA-I017).
+// The finding is on each concept of a group, and the group is named once: by the finding on its first concept in
+// path order, which names the others. Every other finding says how many other concepts carry the title — a finding
+// that named the rest of its group would write the group's paths once a concept, and a title that many concepts
+// share would grow the report with the square of their count.
 func (l *linter) sharedTitles() {
 	groups := map[string][]*conceptSummary{}
 	for _, id := range l.conceptIDs() {
@@ -639,14 +643,23 @@ func (l *linter) sharedTitles() {
 		if len(g) < 2 {
 			continue
 		}
-		for _, c := range g {
-			var others []string
-			for _, o := range g {
-				if o != c {
-					others = append(others, o.id+".md")
-				}
+		// The group follows its paths, the order the report sorts by: an id's order is not its path's — "a"
+		// sorts under "a-", and "a.md" over "a-.md".
+		slices.SortFunc(g, func(a, b *conceptSummary) int { return strings.Compare(a.id+".md", b.id+".md") })
+		paths := make([]string, len(g))
+		for i, c := range g {
+			paths[i] = c.id + ".md"
+		}
+		noun := "concepts"
+		if len(g) == 2 {
+			noun = "concept"
+		}
+		for i, c := range g {
+			who := fmt.Sprintf("%d other %s", len(g)-1, noun)
+			if i == 0 {
+				who = quoteList(paths[1:])
 			}
-			l.emitf("CAPSA-I017", c.id+".md", c.titleLine, "the title %q is also the title of %s: a title shared is not distinctive in search and the console", c.title, quoteList(others))
+			l.emitf("CAPSA-I017", paths[i], c.titleLine, "the title %q is also the title of %s: a title shared is not distinctive in search and the console", c.title, who)
 		}
 	}
 }

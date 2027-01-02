@@ -222,6 +222,10 @@ The writes, the optional reranker stage and the indexing worker are in
     a write. An agent stores while the session lives — `memory_store`, a draft
     when its place is unsure, a task through `task_create` — and nothing waits for
     a later pass. Knowledge that must be found later goes through `memory_store`.
+    A write's own embedding waits one request's time for each request its chunks
+    take — of each endpoint, where a fallback is configured, the fallback's time
+    kept for it — and no longer: past it the concept is stored, its chunks wait
+    for the worker's pass, and the breaker counts the provider's timeout.
 
 ### Near edges
 

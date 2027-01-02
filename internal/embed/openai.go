@@ -329,6 +329,12 @@ func (e *transportError) Error() string {
 
 func (e *transportError) Unwrap() error { return e.err }
 
+// TimedOut marks a call that ran out of the time its caller gave it in the place of a request's — the provider
+// had a request's time and answered nothing in it — so that it reads as a request's own timeout does: the class
+// timeout, down as one, the cause in its chain. A caller gives it only while its own context stands: a call the
+// caller's end cut is not the provider's failure.
+func TimedOut(cause error) error { return &transportError{err: cause, timeout: true} }
+
 // timedOut says whether an exchange ran out of its time: the client's own bound or a deadline in the chain.
 func timedOut(err error) bool {
 	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {

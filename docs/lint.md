@@ -140,7 +140,16 @@ links of its body — is asked once, eight at a time, by `HEAD` and on 405 or 50
 by `GET`, ten seconds an ask. A 401, a 403, a 429 and a redirect that ends well
 are answers; a 404, a 410, a 5xx and a URL that does not answer are findings, on
 every line the URL is written on, with the URL's query and fragment left out. The
-URLs are asked from the machine the command runs on, whatever host they name.
+URLs are asked from the machine the command runs on, through the door
+`memory_attach` fetches by: an address that is not on the public Internet — a
+loopback, a private range, link-local, a name that resolves to one — is refused
+before a connection is made and is a finding, a URL that cannot be reached; a
+redirect is asked by the same rule, three at the most; and `CAPSA_FETCH_ALLOW`
+lifts the refusal, read as every door reads it — the env files in their order,
+then the environment — and on its own: no other setting is read for a
+directory's lint, so one that does not load does not hide it; a
+`CAPSA_FETCH_ALLOW` that does not load is the command's error, not a URL that
+cannot be reached.
 Without the flag the linter makes no network call, and a stored bundle is never
 asked for: the service has no such door.
 
@@ -205,7 +214,7 @@ three times, interleaved).
 | `CAPSA-W008` | In the bundle root's index.md: `x-capsa-links` not a mapping of a frontmatter field to an edge kind, or `x-capsa-write` not `read_only` or `writable`, or `x-capsa-required` not a mapping of a type's name to a list of field names. A field, a kind, a type's name and a required field are a non-empty name of letters, digits, `-` and `_`. |
 | `CAPSA-I015` | A current concept with no link in and no link out. An edge is a body link that resolves to a concept of the bundle; a path field, an index entry or a link to itself makes none. |
 | `CAPSA-I016` | A title of one field after trimming. No title at all is `OKF-I001`. |
-| `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each. |
+| `CAPSA-I017` | Two current concepts with the same title once case and whitespace are normalised; the finding is on each, and a group is named once — by the finding on its first concept in path order, every other finding of the group saying how many other concepts carry the title. |
 | `CAPSA-I018` | A key under `x-capsa-` in the bundle root's index.md that is none of `x-capsa-links`, `x-capsa-write` and `x-capsa-required`. |
 | `OKF-W024` | A deprecated concept whose `superseded_by` reaches no current concept — itself, or a chain that closes on itself. It counts under `supersession_loops`: one finding on each deprecated concept whose chain reaches a loop, a concept that only leads into the loop among them — one concept leading into a loop of two counts three. |
 | `OKF-I015` | A current concept's link or mapped field that resolves to a deprecated one. It counts under `links_to_deprecated`, one finding on the current concept. |

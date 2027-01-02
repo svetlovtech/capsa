@@ -171,6 +171,34 @@ func TestDoctorDatabaseBuildsTheIndexAtTheWidth(t *testing.T) {
 	assert.Contains(t, vectorIndexDefinition(t, db), "vector(16)", "and the index that stands is left")
 }
 
+// A width means a provider configured, and the rows after the `index` check still read the database: the
+// index's store wraps the pool the doctor holds and closes nothing — the doctor closes it once, at its end.
+// The users, the plugins and, under an identity, the vectors are answered as the database says, never as a
+// closed pool answers.
+func TestDoctorDatabaseWithAWidthStillReadsTheRowsAfterTheIndex(t *testing.T) {
+	p := doorDatabase(t)
+
+	report := mustDoctorDatabase(t, p.URL, WithVectorWidth(8))
+	assert.True(t, report.Ready, "%+v", report.Checks)
+	index := doctorCheck(report, "index")
+	require.NotNil(t, index)
+	assert.Equal(t, StatusOK, index.Status)
+	users := doctorCheck(report, "users")
+	require.NotNil(t, users)
+	assert.Equal(t, "no user can sign in to the console", users.Detail,
+		"the empty database's own answer, not a closed pool's")
+	plugins := doctorCheck(report, "plugins")
+	require.NotNil(t, plugins)
+	assert.Equal(t, StatusOK, plugins.Status, plugins.Detail)
+	assert.Equal(t, "on: tasks", plugins.Detail, "the console's rows are read")
+
+	again := mustDoctorDatabase(t, p.URL, WithVectorWidth(8), WithVectorIdentity("m@v2"))
+	assert.True(t, again.Ready, "%+v", again.Checks)
+	vectors := doctorCheck(again, "vectors")
+	require.NotNil(t, vectors)
+	assert.Equal(t, StatusOK, vectors.Status, vectors.Detail)
+}
+
 // The `index` check builds the index in the form the setting names and says which stands: over halfvec when the
 // option is on, over vector when it is off — and over halfvec above 2,000 dimensions whatever the setting says.
 func TestDoctorNamesTheFormOfTheIndex(t *testing.T) {

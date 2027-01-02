@@ -169,12 +169,14 @@ func TestV1Routes(t *testing.T) {
 			t.Fatalf("%s %s: an error body on a success: %s", rt.method, rt.pattern, r.raw)
 		}
 
-		// The version check: 0 creates only, n must match, absent is no check.
+		// The version check: 0 creates only, n must match, absent is no check. Each file is a concept, and
+		// another one than the stored: the service judges the file before the write asks the version, so
+		// the version is what refuses here.
 		if rt.pattern == "/bundles/{slug}/concepts/{path...}" && rt.method == http.MethodPut {
 			fresh := v1Prefix + "/bundles/ops/concepts/howto/new"
 			assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", fresh, f.full, `{"content":"---\ntype: How-to\n---\nНовый\n"}`).status)
-			assert.Equal(t, http.StatusConflict, call(t, f.h, "PUT", fresh, f.full, `{"content":"x","expected_version":0}`).status, "0 creates only")
-			assert.Equal(t, http.StatusConflict, call(t, f.h, "PUT", fresh, f.full, `{"content":"x","expected_version":7}`).status, "n must match")
+			assert.Equal(t, http.StatusConflict, call(t, f.h, "PUT", fresh, f.full, `{"content":"---\ntype: How-to\n---\nДругой\n","expected_version":0}`).status, "0 creates only")
+			assert.Equal(t, http.StatusConflict, call(t, f.h, "PUT", fresh, f.full, `{"content":"---\ntype: How-to\n---\nДругой\n","expected_version":7}`).status, "n must match")
 			assert.Equal(t, http.StatusOK, call(t, f.h, "PUT", fresh, f.full, `{"content":"---\ntype: How-to\n---\nНовый\n"}`).status, "unchanged content is a success")
 			assert.Equal(t, http.StatusNotFound, call(t, f.h, "PUT", v1Prefix+"/bundles/ghost/concepts/a", f.full, `{"content":"x"}`).status, "the admin API's rule: no bundle is created here")
 		}

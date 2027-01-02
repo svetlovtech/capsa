@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
+	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -387,6 +390,96 @@ func TestLintFixDirectory(t *testing.T) {
 	assert.NotContains(t, out, "would fix")
 }
 
+// A fix is written whole or not at all: the bytes go to a temporary file beside the original and a
+// rename moves them over, so a write that fails midway leaves the person's file byte for byte as
+// it was, and no temporary file is left beside it — whichever file the failed write was.
+func TestAFailedFixWriteLeavesTheFileWhole(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	before := treeOf(t, root)
+	require.Len(t, before, 3)
+
+	orig := writeFixed
+	writeFixed = func(f *os.File, content []byte) (int, error) {
+		n, _ := f.Write(content[:min(4, len(content))]) // the first bytes go through; then the disk gives out
+		return n, io.ErrShortWrite
+	}
+	defer func() { writeFixed = orig }()
+
+	_, err := cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.Error(t, err, "the failed write is answered")
+	assert.Contains(t, err.Error(), "lint: write")
+	assert.Equal(t, before, treeOf(t, root), "the bundle holds what it held: every file byte for byte, no temporary file")
+}
+
+// A fix that succeeds lands whole and with the file's mode: the fixed bytes are renamed over the
+// original, whose mode is set on the temporary file after the creation, which the umask cuts. The mode
+// compared is the one the filesystem gave the file, read back after the chmod: Windows keeps one bit of
+// a mode, whether the file is writable, and reports the rest as 0666.
+func TestAFixKeepsTheFilesMode(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	indexInfo, err := os.Stat(filepath.Join(root, "index.md"))
+	require.NoError(t, err)
+	a := filepath.Join(root, "concepts", "a.md")
+	require.NoError(t, os.Chmod(a, 0o640))
+	aInfo, err := os.Stat(a)
+	require.NoError(t, err)
+
+	_, err = cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.NoError(t, err, "the fixed bundle lints without errors")
+
+	assert.Contains(t, readFixture(t, root, "concepts/a.md"), "title: A heading, to become the title\n")
+	for p, want := range map[string]fs.FileMode{"concepts/a.md": aInfo.Mode().Perm(), "index.md": indexInfo.Mode().Perm()} {
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(p)))
+		require.NoError(t, err)
+		assert.Equal(t, want, info.Mode().Perm(), "%s keeps its mode", p)
+	}
+}
+
+// A temporary file's name is this write's alone: a file of the bundle's own that is named as one, or
+// ends as one, is not taken for a leftover and removed when the file beside it is fixed.
+func TestAFixLeavesAFileNamedLikeItsTemporaryAlone(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	const own = "the person's own file, named as a leftover\n"
+	named := map[string]string{
+		"a.md" + lintTempSuffix:                      own,
+		lintTempPrefix + "00000000" + lintTempSuffix: own, // a temporary file's exact name
+	}
+	for n, content := range named {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "concepts", n), []byte(content), 0o644))
+	}
+
+	_, err := cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.NoError(t, err, "the fixed bundle lints without errors")
+
+	assert.Contains(t, readFixture(t, root, "concepts/a.md"), "title: A heading, to become the title\n")
+	for n := range named {
+		assert.Equal(t, own, readFixture(t, root, "concepts/"+n), "%s is the person's still", n)
+	}
+}
+
+// A fix reaches a file whose name is as long as the filesystem admits: the temporary file's name is
+// fixed and short, not grown from the original's. Ext4, APFS and NTFS give a name 255 bytes at most;
+// a temporary name twenty bytes longer than a 240-byte original was refused as too long, and the fix
+// of that file failed before a byte was written.
+func TestAFixReachesAFileWhoseNameFillsTheLimit(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	long := strings.Repeat("a", 236) + ".md" // 240 bytes
+	require.NoError(t, os.Rename(filepath.Join(root, "concepts", "a.md"), filepath.Join(root, "concepts", long)))
+	index, err := os.ReadFile(filepath.Join(root, "index.md"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "index.md"), bytes.Replace(index, []byte("concepts/a.md"), []byte("concepts/"+long), 1), 0o644))
+
+	_, err = cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.NoError(t, err, "the fixed bundle lints without errors")
+
+	assert.Contains(t, readFixture(t, root, "concepts/"+long), "title: A heading, to become the title\n")
+	assert.Len(t, treeOf(t, root), 3, "no temporary file is left beside it")
+}
+
 func readFixture(t *testing.T, root, p string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
@@ -711,7 +804,8 @@ func requireCaseSensitive(t *testing.T) {
 }
 
 // --check-urls turns on CAPSA-W010 for a directory alone: without it the linter asks nothing, and a stored
-// bundle's lint never does.
+// bundle's lint never does. A URL is never outside: the fixture is a server of the test's own on the loopback,
+// which the door refuses — so its address is named in CAPSA_FETCH_ALLOW, as an administrator would.
 func TestLintCheckURLs(t *testing.T) {
 	_, err := cliRun(t, cmdLint, flagSlug, "kb", "--check-urls")
 	assert.Equal(t, 2, exitCode(err))
@@ -723,6 +817,10 @@ func TestLintCheckURLs(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(srv.Close)
+	// The flag reads the configuration for the door's setting: the env files are left out here, and the setting
+	// stands in the environment.
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+	t.Setenv("CAPSA_FETCH_ALLOW", fixtureHost(t, srv))
 	dir := t.TempDir()
 	doc := "---\ntype: Note\ntitle: A note\ndescription: What it says.\ngenerated: { by: human:bob, at: \"2026-06-20T00:00:00Z\" }\n---\n# A note\n\nSee [it](" + srv.URL + "/x?token=abc).\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte(doc), 0o644))
@@ -744,6 +842,102 @@ func TestLintCheckURLs(t *testing.T) {
 
 	out, _ = cliRun(t, cmdLint, "--help")
 	assert.Contains(t, out, "--check-urls")
+}
+
+// fixtureHost is a server's host alone, as CAPSA_FETCH_ALLOW names an address.
+func fixtureHost(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	host, _, err := net.SplitHostPort(srv.Listener.Addr().String())
+	require.NoError(t, err)
+	return host
+}
+
+// noteWithResource is a concept whose frontmatter names a URL as its resource.
+func noteWithResource(u string) string {
+	return "---\ntype: Note\ntitle: A note\ndescription: What it says.\ngenerated: { by: human:bob, at: \"2026-06-20T00:00:00Z\" }\nresource: " +
+		u + "\n---\n# A note\n"
+}
+
+// lintNote lints a directory of one concept, in a directory of its own.
+func lintNote(t *testing.T, doc string, args ...string) string {
+	t.Helper()
+	out, err := cliRun(t, append([]string{cmdLint, flagDir, dirOfNote(t, doc)}, args...)...)
+	require.NoError(t, err, out, "a warning is not a failure")
+	return out
+}
+
+// --check-urls asks through the door memory_attach fetches by: an address that is not on the public Internet is
+// refused before a connection is made, and the URL is a finding — one that cannot be reached. The fixture is a
+// server of the test's own on the loopback: through a bare client the loopback reaches it. The IPv6 loopback is
+// named as the rule refuses it; in IPv6's dress it is the address the fixture stands on, so a dial of it is seen.
+func TestLintCheckURLsRefuseWhatIsNotPublic(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	require.NoError(t, err)
+	cases := []struct{ name, url string }{
+		{"the loopback", "http://127.0.0.1:" + port + "/"},
+		{"the IPv6 loopback", "http://[::1]:" + port + "/"},
+		{"the loopback in IPv6's dress", "http://[::ffff:127.0.0.1]:" + port + "/"},
+		{"a cloud's metadata address", "http://169.254.169.254/"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hits.Store(0)
+			out := lintNote(t, noteWithResource(tc.url), "--check-urls")
+			assert.Zero(t, hits.Load(), "a refused address is never connected to")
+			assert.Equal(t, 1, strings.Count(out, "CAPSA-W010"), out)
+			assert.Contains(t, out, "`resource` "+tc.url+" cannot be reached")
+		})
+	}
+
+	// The door's setting lifts the refusal, read as every door reads it — here from an env file: the address it
+	// names is asked, and answering 200 is no finding. No database is named: a directory's lint needs none.
+	envFile := filepath.Join(t.TempDir(), "lint.env")
+	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_FETCH_ALLOW="+fixtureHost(t, srv)+"\n"), 0o600))
+	t.Setenv("ENV_FILE", envFile)
+	hits.Store(0)
+	out := lintNote(t, noteWithResource("http://127.0.0.1:"+port+"/"), "--check-urls")
+	assert.EqualValues(t, 1, hits.Load(), "the address the setting names is asked")
+	assert.NotContains(t, out, "CAPSA-W010")
+
+	// The setting is read on its own. A setting of another kind in the same file that does not load — one the
+	// whole configuration stops at — hides it no more: the address is asked and under --strict the lint passes.
+	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_FETCH_ALLOW="+fixtureHost(t, srv)+"\nCAPSA_EMBEDDINGS_DIM=invalid\n"), 0o600))
+	hits.Store(0)
+	out, err = cliRun(t, cmdLint, flagDir, dirOfNote(t, noteWithResource("http://127.0.0.1:"+port+"/")), "--check-urls", "--strict")
+	require.NoError(t, err, out)
+	assert.EqualValues(t, 1, hits.Load(), "the address the setting names is asked")
+	assert.NotContains(t, out, "CAPSA-W010")
+
+	// A fault of the setting's own, and a file that does not parse, are the command's error, named: never a
+	// refusal passed off as a URL that cannot be reached.
+	for name, tc := range map[string]struct{ text, want string }{
+		"a setting that does not load": {"CAPSA_FETCH_ALLOW=not-an-address\n", "lint: CAPSA_FETCH_ALLOW: "},
+		"a file that does not parse":   {"CAPSA_FETCH_ALLOW\n", "lint: env file " + envFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(envFile, []byte(tc.text), 0o600))
+			hits.Store(0)
+			_, err := cliRun(t, cmdLint, flagDir, dirOfNote(t, noteWithResource("http://127.0.0.1:"+port+"/")), "--check-urls")
+			require.ErrorContains(t, err, tc.want)
+			assert.Zero(t, hits.Load(), "nothing is asked")
+		})
+	}
+}
+
+// dirOfNote is a directory of one file, a.md, holding the document.
+func dirOfNote(t *testing.T, doc string) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte(doc), 0o644))
+	return dir
 }
 
 // `x-capsa-required` in the root index.md: `--dir` reads it through the scan, `--slug` through the
