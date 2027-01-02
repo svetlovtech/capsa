@@ -213,8 +213,9 @@ func TestExportSinceWritesAConceptBroughtBack(t *testing.T) {
 }
 
 // An unchecked write of a path in the trash makes the concept live again, as the store's lanes do: the write's
-// read meets the row in the trash and carries its version. A creation alone is still refused, and a read of the
-// path still answers as an unknown one.
+// read meets the row in the trash and carries its version. A creation alone is still refused, so is a write that
+// names the version the concept was deleted at — as over one that is not there — and a read of the path still
+// answers as an unknown one.
 func TestAWriteOfAPathInTheTrashMakesItLive(t *testing.T) {
 	f := newServiceFixture(t)
 	reader := token(t, f.svc, store.ScopeRead)
@@ -243,6 +244,16 @@ func TestAWriteOfAPathInTheTrashMakesItLive(t *testing.T) {
 	assert.ErrorAs(t, err, &conflict, "a creation alone")
 	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(0))
 	assert.ErrorIs(t, err, store.ErrNotFound, "still in the trash")
+
+	// The version it was deleted at, named: not the concept the caller read. The write is refused as over one that
+	// is not there — the store judges it inside the write — and nothing brings the concept back.
+	_, _, err = f.svc.PutConcept(t.Context(), writer, "kb", notePath(0), noteAt(0), ExpectVersion(2))
+	var missing *store.VersionConflictError
+	require.ErrorAs(t, err, &missing)
+	assert.Zero(t, missing.Stored, "the answer is the one of a concept that is not there")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(0))
+	assert.ErrorIs(t, err, store.ErrNotFound, "a write that names the version brings nothing back")
 }
 
 // A source rewritten while its target was in the trash loses the edge, which its file still names: the restore

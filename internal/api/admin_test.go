@@ -712,8 +712,8 @@ func TestAdminPutConcept(t *testing.T) {
 		status                   int
 	}{
 		{"stale editor", path, fmt.Sprintf(`{"content":%q,"expected_version":1}`, second+"\n"), "is at version 2", http.StatusConflict},
-		{"expected a new concept", path, fmt.Sprintf(`{"content":%q,"expected_version":0}`, second), "is at version 2", http.StatusConflict},
-		{"expected an existing concept", "/api/admin/bundles/ops/concepts/howto/missing", fmt.Sprintf(`{"content":%q,"expected_version":1}`, second), "does not exist", http.StatusConflict},
+		{"expected a new concept", path, fmt.Sprintf(`{"content":%q,"expected_version":0}`, second), "exists, at version 2", http.StatusConflict},
+		{"expected an existing concept", "/api/admin/bundles/ops/concepts/howto/missing", fmt.Sprintf(`{"content":%q,"expected_version":1}`, second), "does not exist", http.StatusNotFound},
 		{"not a concept", path, `{"content":"no frontmatter here"}`, "", http.StatusBadRequest},
 		{"reserved path", "/api/admin/bundles/ops/concepts/index", fmt.Sprintf(`{"content":%q}`, second), "", http.StatusBadRequest},
 		{"a task's addressee with an upper-case letter", "/api/admin/bundles/ops/concepts/tasks/assigned", `{"content":"---\ntype: Task\nstatus: open\nx-capsa-assign: Ada\n---\ndo it\n"}`, "addressee", http.StatusBadRequest},
@@ -777,6 +777,162 @@ func TestAdminPutConceptBundleRestriction(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, "PUT", "/api/admin/bundles/ghost/concepts/howto/deploy", restricted, body).status)
 	r := call(t, h, methodGET, "/api/admin/bundles/beta/concepts", admin, "")
 	assert.Empty(t, r.obj()["concepts"], "the refused write stored nothing")
+}
+
+// preReadDoor is the store as a write's own pre-read meets another request's write: the read of one
+// concept as it stands under its path (StoredConceptOf on store.Store — the pre-read a write makes
+// by itself, before its one request) runs a step of the test's own once the row is read, and answers
+// that row. Every other request goes to the store itself, so the step's own write lands whole.
+type preReadDoor struct {
+	store.Store
+	path string
+	step func()
+}
+
+func (d *preReadDoor) StoredConceptOf(ctx context.Context, b *store.Bundle, path string) (*store.Concept, error) {
+	c, err := d.Store.StoredConceptOf(ctx, b, path)
+	if err == nil && path == d.path && d.step != nil {
+		step := d.step
+		d.step = nil
+		step()
+	}
+	return c, err
+}
+
+// The editor's write is not written over a write that landed after the editor read its version:
+// expected_version is the write's own condition — the service's, as on every door — so the store
+// refuses a PUT whose concept moved on under it (409, naming the two versions), and the later write
+// stands.
+func TestAPutsExpectedVersionIsTheWritesCondition(t *testing.T) {
+	door := &preReadDoor{Store: teststore.Store(t), path: "howto/deploy"}
+	svc, h, admin := adminOver(t, door)
+	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	path := "/api/admin/bundles/ops/concepts/howto/deploy"
+	require.Equal(t, http.StatusCreated, call(t, h, "PUT", path, admin, `{"content":"---\ntype: How-to\n---\nДеплой\n"}`).status)
+	agent, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "agent", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	writer, err := svc.Tokens().Authenticate(t.Context(), agent)
+	require.NoError(t, err)
+
+	// The other hand: an agent's write of the concept lands once the PUT has read the concept for its
+	// own write — the version the editor opened was the stored one until then.
+	const edited = "---\ntype: How-to\n---\nДеплой\nAn agent's line.\n"
+	door.step = func() {
+		_, _, err := svc.PutConcept(t.Context(), writer, slugOps, "howto/deploy", edited)
+		require.NoError(t, err)
+	}
+	r := call(t, h, "PUT", path, admin, `{"content":"---\ntype: How-to\n---\nДеплой\nThe editor's line.\n","expected_version":1}`)
+	assert.Equal(t, http.StatusConflict, r.status, "the write met the concept at another version: %s", r.raw)
+	assert.Contains(t, r.obj()["detail"], "is at version 2, not 1", "the refusal names the two versions")
+	assert.Nil(t, door.step, "the step ran once")
+
+	r = call(t, h, methodGET, path, admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, edited, r.obj()["content"], "the agent's text stands")
+	assert.InDelta(t, float64(2), r.obj()["version"], 0, "and no version was written over it")
+}
+
+// expected_version on a PUT is the service's one rule, the write carrying it, as on memory_store and
+// on the edit: a negative version is 400; a version that moved is 409, and 0 over a path where a
+// concept stands — in the trash too — is the store's refusal, which leaves it there; a version named
+// for a path where nothing stands is 404, as a concept not there is on every route — the conflict of
+// a missing concept is a not-found too (store.VersionConflictError) — and so is the version a concept
+// in the trash was deleted at: the trash keeps the version, and the write that names it is refused
+// inside the write itself, with other content or the same; 0 on a free path creates (201); absent,
+// nothing is checked. The file is judged before the write asks the version: one that is not a
+// concept is 400, whatever the version says. An unknown bundle is 404, before the body is read.
+func TestAPutsExpectedVersionMeansWhatItMeansOnEveryDoor(t *testing.T) {
+	_, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	const base = "/api/admin/bundles/ops/concepts/howto/"
+	first := "---\ntype: How-to\n---\nДеплой\n"
+	second := "---\ntype: How-to\ntitle: Deploy\n---\nДеплой canary first\n"
+	third := "---\ntype: How-to\ntitle: Deploy\n---\nДеплой canary first\n\nAnd a line.\n"
+	require.Equal(t, http.StatusCreated, call(t, h, "PUT", base+"deploy", admin, fmt.Sprintf(`{"content":%q,"expected_version":0}`, first)).status)
+	require.Equal(t, http.StatusOK, call(t, h, "PUT", base+"deploy", admin, fmt.Sprintf(`{"content":%q,"expected_version":1}`, second)).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "PUT", base+"gone", admin, fmt.Sprintf(`{"content":%q}`, first)).status)
+	require.Equal(t, http.StatusNoContent, call(t, h, "DELETE", base+"gone", admin, "").status, "a concept in the trash")
+
+	for _, c := range []struct {
+		name, path, body, detail string
+		status                   int
+	}{
+		{"a negative version", base + "deploy", fmt.Sprintf(`{"content":%q,"expected_version":-1}`, third), "invalid expected_version", http.StatusBadRequest},
+		{"a version that moved", base + "deploy", fmt.Sprintf(`{"content":%q,"expected_version":1}`, third), "is at version 2, not 1", http.StatusConflict},
+		{"0 over a concept that is there", base + "deploy", fmt.Sprintf(`{"content":%q,"expected_version":0}`, third), "exists, at version 2", http.StatusConflict},
+		{"0 over a concept in the trash", base + "gone", fmt.Sprintf(`{"content":%q,"expected_version":0}`, third), "exists, at version 1", http.StatusConflict},
+		{"the version a concept in the trash was deleted at, with other content", base + "gone", fmt.Sprintf(`{"content":%q,"expected_version":1}`, third), "does not exist", http.StatusNotFound},
+		{"the version a concept in the trash was deleted at, with its own content", base + "gone", fmt.Sprintf(`{"content":%q,"expected_version":1}`, first), "does not exist", http.StatusNotFound},
+		{"a version named for a path where nothing stands", base + "missing", fmt.Sprintf(`{"content":%q,"expected_version":1}`, third), "does not exist", http.StatusNotFound},
+		{"a file that is not a concept, whatever the version", base + "deploy", `{"content":"no frontmatter here","expected_version":7}`, "", http.StatusBadRequest},
+		{"an unknown bundle", "/api/admin/bundles/ghost/concepts/howto/x", fmt.Sprintf(`{"content":%q,"expected_version":0}`, third), "", http.StatusNotFound},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := call(t, h, "PUT", c.path, admin, c.body)
+			assert.Equal(t, c.status, r.status, r.raw)
+			if c.detail != "" {
+				assert.Contains(t, r.obj()["detail"], c.detail)
+			}
+		})
+	}
+	r := call(t, h, methodGET, base+"deploy", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, second, r.obj()["content"], "a refused write changed nothing")
+	assert.InDelta(t, float64(2), r.obj()["version"], 0)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, base+"gone", admin, "").status, "the concept in the trash stays there: 0 creates only, and a named version brings nothing back")
+
+	r = call(t, h, "PUT", base+"fresh", admin, fmt.Sprintf(`{"content":%q,"expected_version":0}`, first))
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	assert.Equal(t, true, r.obj()["created"], "0 on a free path creates it")
+	r = call(t, h, "PUT", base+"deploy", admin, fmt.Sprintf(`{"content":%q}`, third))
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.InDelta(t, float64(3), r.obj()["version"], 0, "absent is no check")
+}
+
+// The trash keeps the version a concept was deleted at, and a concept in the trash answers as an unknown one on
+// every read: a PUT that names that version is refused as over a concept that is not there — 404, with other
+// content or the concept's own — and nothing brings it back. The write itself judges it, where a delete that lands
+// after any read is seen too. A version that differs answers as it does for a live concept (409, naming the two
+// versions), and a PUT with no expected_version makes the concept live: the way back besides the restore.
+func TestAPutsNamedVersionNeverRestoresADeletedConcept(t *testing.T) {
+	_, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	const base = "/api/admin/bundles/ops/concepts/howto/"
+	own := "---\ntype: How-to\n---\nДеплой\n"
+	other := "---\ntype: How-to\ntitle: Deploy\n---\nДеплой canary first\n"
+	for _, c := range []struct {
+		file, name, body, detail string
+		status                   int
+		live                     bool
+	}{
+		{"a", "the version it was deleted at, other content", fmt.Sprintf(`{"content":%q,"expected_version":1}`, other), "does not exist", http.StatusNotFound, false},
+		{"b", "the version it was deleted at, its own content", fmt.Sprintf(`{"content":%q,"expected_version":1}`, own), "does not exist", http.StatusNotFound, false},
+		{"c", "a version that differs", fmt.Sprintf(`{"content":%q,"expected_version":2}`, other), "is at version 1, not 2", http.StatusConflict, false},
+		{"d", "no expected_version", fmt.Sprintf(`{"content":%q}`, other), "", http.StatusOK, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := base + c.file
+			require.Equal(t, http.StatusCreated, call(t, h, "PUT", path, admin, fmt.Sprintf(`{"content":%q}`, own)).status, "made, version 1")
+			require.Equal(t, http.StatusNoContent, call(t, h, "DELETE", path, admin, "").status, "in the trash")
+
+			r := call(t, h, "PUT", path, admin, c.body)
+			assert.Equal(t, c.status, r.status, r.raw)
+			if c.detail != "" {
+				assert.Contains(t, r.obj()["detail"], c.detail)
+			}
+			r = call(t, h, methodGET, path, admin, "")
+			if c.live {
+				require.Equal(t, http.StatusOK, r.status, r.raw)
+				assert.Equal(t, other, r.obj()["content"], "live again, with the PUT's content")
+				assert.InDelta(t, float64(2), r.obj()["version"], 0)
+				return
+			}
+			assert.Equal(t, http.StatusNotFound, r.status, "it answers as an unknown one")
+			trash := call(t, h, methodGET, "/api/admin/bundles/ops/trash", admin, "")
+			require.Equal(t, http.StatusOK, trash.status, trash.raw)
+			assert.Contains(t, pathsOf(trash.obj()["concepts"]), "howto/"+c.file, "still in the trash")
+		})
+	}
 }
 
 // The status route is what the console's first screen reads: is vector search available, and how

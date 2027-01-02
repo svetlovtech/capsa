@@ -224,7 +224,9 @@ func (s *Service) metConcept(ctx context.Context, repo store.Concepts, b *store.
 		stored, err = repo.GetConcept(ctx, b.ID, p)
 	default:
 		// A write meets a concept in the trash too: a write of its path makes it live again, and an unchecked
-		// write must reach the store with the row's version — a creation alone is still refused there.
+		// write must reach the store with the row's version — a creation alone is still refused there, and so is
+		// the write whose caller named the version: the store judges the trash inside the write itself, where a
+		// delete that lands after this read is seen too.
 		stored, err = repo.StoredConceptOf(ctx, b, p)
 	}
 	switch {
