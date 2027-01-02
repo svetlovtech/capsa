@@ -737,6 +737,12 @@ func TestACountAndARelinkThatWaitedForABaseMoveAnswerMoved(t *testing.T) {
 // A count in flight holds its share of the registry's row — here one that wrote nothing yet, waiting for a table a
 // transaction of the test's own holds — and the move waits at the row for that count alone; the count ends, and its
 // row is in the copy. After the move the home grows no count of the base and relinks none of its sources.
+//
+// The count is in flight before the move is sent, told by the server's locks and never by a sleep. Sent together,
+// the two would reach the row in whatever order a loaded machine gives them, and mirrored — the count waits at the
+// row for the move while the move waits for the table, at its delete that cascades into the count's — they read
+// alike to the waiting asked for below: the table would be let for a count that came after, which answers ErrMoved
+// where the count that began before lands in the home.
 func TestAMoveWaitsForACountThatBeganBeforeItAndCarriesIt(t *testing.T) {
 	s, db, dsn, name, open := migrateFixture(t)
 	ctx := t.Context()
@@ -748,6 +754,9 @@ func TestAMoveWaitsForACountThatBeganBeforeItAndCarriesIt(t *testing.T) {
 
 	counted := make(chan error, 1)
 	go func() { counted <- s.GrowReads(ctx, []store.ReadDelta{{ConceptID: 7, Opened: 3}}, weekOfReads) }()
+	// The count's share of the row stands and its insert waits for the table: the one session of the home that
+	// waits on a lock is the count's, still before its insert.
+	waitForWaiters(t, db, 1)
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
