@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/printer"
@@ -13,8 +14,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,7 +153,7 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 	t.Run("a success forgets the count of its keys", func(t *testing.T) {
 		th, _ := newTh()
 		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
-		th.forget(loginKeys(fixtureAlice, "10.0.0.1")...)
+		th.forget(loginAttempt{keys: loginKeys(fixtureAlice, "10.0.0.1")})
 		require.False(t, spentKeys(th, "login:alice"))
 		require.False(t, spentKeys(th, "peer:10.0.0.1"))
 	})
@@ -313,7 +316,7 @@ func TestLoginThrottleAnswersTheFirstRefusalOfAWindow(t *testing.T) {
 		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
 		_, first := th.refused(loginKeys(fixtureAlice, "10.0.0.1")...)
 		require.True(t, first)
-		th.forget(loginKeys(fixtureAlice, "10.0.0.1")...)
+		th.forget(loginAttempt{keys: loginKeys(fixtureAlice, "10.0.0.1")})
 		spent, _ := th.refused(loginKeys(fixtureAlice, "10.0.0.1")...)
 		require.False(t, spent)
 		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
@@ -353,6 +356,99 @@ func TestLoginThrottleAnswersTheFirstRefusalOfAWindow(t *testing.T) {
 		require.True(t, first, "a new minute writes its row")
 	})
 }
+
+// What an attempt took is its own until it ends: its end touches the window it was counted in and no
+// other, a failure is never lost for ending late, and a success beside attempts still being verified
+// does not open the rule for them.
+func TestAnAttemptGivesBackOnlyWhatItTook(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	newTh := func() (*loginThrottle, *fakeClock) {
+		th := newLoginThrottle()
+		clock := &fakeClock{at: start}
+		th.now = clock.now
+		return th, clock
+	}
+	admit := func(t *testing.T, th *loginThrottle, keys ...string) loginAttempt {
+		t.Helper()
+		spent, _, a := th.begin(keys...)
+		require.False(t, spent)
+		return a
+	}
+	t.Run("an attempt that outlived its window takes nothing from the next one", func(t *testing.T) {
+		th, clock := newTh()
+		keys := loginKeys(fixtureAlice, "10.0.0.1")
+		late := admit(t, th, keys...) // begun in the first window, still waiting for the store
+		clock.at = clock.at.Add(loginWindow)
+		burst := make([]loginAttempt, 0, loginFailures)
+		for range loginFailures {
+			burst = append(burst, admit(t, th, keys...))
+		}
+		spent, _, _ := th.begin(keys...)
+		require.True(t, spent, "the next window is spent by its own four")
+		th.release(late)
+		spent, _, _ = th.begin(keys...)
+		require.True(t, spent, "the late attempt gives back to its window, which ended: the next one keeps its four")
+		th.release(burst[0])
+		admit(t, th, keys...) // a place the burst gave back is a place
+	})
+	t.Run("a failure that ends after its window ended is counted where it happens", func(t *testing.T) {
+		th, clock := newTh()
+		late := admit(t, th, "login:alice")
+		clock.at = clock.at.Add(loginWindow)
+		th.failed(late)
+		require.Equal(t, 1, th.size())
+		for range loginFailures - 1 {
+			admit(t, th, "login:alice")
+		}
+		require.True(t, spentKeys(th, "login:alice"), "the late failure is not lost")
+	})
+	t.Run("a late failure is counted in a map full of ended windows", func(t *testing.T) {
+		th, clock := newTh()
+		late := admit(t, th, "login:alice")
+		// The map grows to the sweep's size while the attempt waits, and the windows end.
+		for i := range throttleSweep - 1 {
+			th.fail("login:fill-" + time.Duration(i).String())
+		}
+		clock.at = clock.at.Add(loginWindow)
+		// A later attempt sweeps the ended windows out — the key of the first among them — and live
+		// ones fill the map to its cap again.
+		spent, _, _ := th.begin("login:another")
+		require.False(t, spent)
+		require.Equal(t, 1, th.size(), "the sweep took the ended windows out, the attempt's key with them")
+		fillTheCap(th)
+		require.Equal(t, throttleCap, th.size())
+		// The windows end with no door between them and the failure: the map is full of ended windows.
+		clock.at = clock.at.Add(loginWindow)
+		th.failed(late)
+		require.Equal(t, 1, th.size(), "the ended windows were swept, and the failure went in")
+		for range loginFailures - 1 {
+			admit(t, th, "login:alice")
+		}
+		require.True(t, spentKeys(th, "login:alice"), "the late failure is not lost: the window is spent by its four")
+	})
+	t.Run("a success forgets the failures and its own count, and the attempts in flight keep theirs", func(t *testing.T) {
+		th, _ := newTh()
+		keys := loginKeys(fixtureAlice, "10.0.0.1")
+		inflight := make([]loginAttempt, 0, loginFailures)
+		for range loginFailures {
+			inflight = append(inflight, admit(t, th, keys...))
+		}
+		th.forget(inflight[0]) // the right password, answered first
+		require.False(t, spentKeys(th, "login:alice"), "the success gives back its own")
+		one := admit(t, th, keys...) // the rule's number again: three still verified and this one
+		require.True(t, spentKeys(th, "login:alice"), "a fifth beside the three still verified is refused")
+		require.True(t, spentKeys(th, "peer:10.0.0.1"), "under the peer too")
+		for _, a := range inflight[1:] {
+			th.failed(a) // the wrong passwords, answered after the success
+		}
+		th.release(one)
+		require.False(t, spentKeys(th, "login:alice"), "three failures stand: one short of the rule")
+		next := admit(t, th, keys...)
+		require.True(t, spentKeys(th, "login:alice"), "the fourth beside three failures is the last admitted")
+		th.failed(next)
+		require.True(t, spentKeys(th, "login:alice"), "and its failure spends the window")
+	})
+}
 func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	svc, _ := newService(t, nil)
 	addUser(t, svc, fixtureAlice)
@@ -385,6 +481,128 @@ func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	// Newest first: two logins, one refusal by the throttle, four failures.
 	require.Equal(t, []string{"", "", "throttled", fixturePassword, fixturePassword, fixturePassword, fixturePassword}, reasonsOf(t, rows)[:7])
 	assertNoPassword(t, rows, append(tokens, testPassword, "wrong password")...)
+}
+
+// holdingUsers is the users' family of the store behind a gate, for a burst: every read of a user by its
+// login stands at the gate until the test opens it, and the reads that went through are counted. A login
+// refused by the throttle never comes to it: it is refused before the store is asked.
+type holdingUsers struct {
+	store.Users
+	once  sync.Once
+	gate  chan struct{}
+	burst int // the reads that open the gate by themselves: the whole burst, standing in the read
+	mu    sync.Mutex
+	held  int // the reads that came to the gate
+	reads int // the reads that went through it
+}
+
+func newHoldingUsers(users store.Users, burst int) *holdingUsers {
+	return &holdingUsers{Users: users, gate: make(chan struct{}), burst: burst}
+}
+
+// GetUserByLogin stands at the gate before the store is asked: the burst is held in one place until the
+// test opens the gate — or until the whole of it stands there, which opens the gate by itself.
+func (h *holdingUsers) GetUserByLogin(ctx context.Context, login string) (*store.User, error) {
+	h.mu.Lock()
+	h.held++
+	whole := h.held == h.burst
+	h.mu.Unlock()
+	if whole {
+		h.open()
+	}
+	<-h.gate
+	h.mu.Lock()
+	h.reads++
+	h.mu.Unlock()
+	return h.Users.GetUserByLogin(ctx, login)
+}
+
+// open lets the reads at the gate go through; open again, it is open still.
+func (h *holdingUsers) open() { h.once.Do(func() { close(h.gate) }) }
+
+// through is how many reads went through the gate to the store.
+func (h *holdingUsers) through() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.reads
+}
+
+// A burst is bounded by the rule. The count of an attempt is taken when the attempt starts, not when its
+// refusal is decided: twenty logins begun together put no more than the rule's number of verifications of a
+// password in flight — under one name, or from one peer — and the rest of the burst is refused by the
+// throttle before the store is asked for the user and the password is hashed. The gate holds every read of
+// the store until the burst stands whole in it, so what reached the hash is not the scheduler's.
+func TestTheThrottleBoundsTheVerificationsInFlight(t *testing.T) {
+	const attempts, peer = 20, "10.0.0.1"
+	nobody := make([]string, attempts)
+	for i := range nobody {
+		nobody[i] = "nobody-" + strconv.Itoa(i+1)
+	}
+	for _, tc := range []struct {
+		name   string
+		logins []string
+	}{
+		{"one name, from one peer", slices.Repeat([]string{fixtureAlice}, attempts)},
+		{"names the installation has not, from one peer", nobody},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newService(t, nil)
+			addUser(t, svc, fixtureAlice)
+			clock := throttled(t, svc)
+			ctx := t.Context()
+			users := newHoldingUsers(svc.console.repo, len(tc.logins))
+			svc.console.repo = users
+
+			// The burst: every attempt begun together, behind one start.
+			errs := make(chan error, attempts)
+			start := make(chan struct{})
+			for _, login := range tc.logins {
+				go func() {
+					<-start
+					_, _, err := svc.console.Login(ctx, login, "wrong password", peer)
+					errs <- err
+				}()
+			}
+			close(start)
+			var refused, failed int
+			for range attempts {
+				var err error
+				select {
+				case err = <-errs:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the burst did not answer: a read of the store stands at the gate")
+				}
+				switch {
+				case errors.Is(err, ErrLoginThrottled):
+					refused++
+					// A refusal by the throttle asks no store and answers first: once the rest of the burst is
+					// refused, the gate opens for the rule's number that stand in the read.
+					if refused == attempts-loginFailures {
+						users.open()
+					}
+				case errors.Is(err, ErrBadLogin):
+					failed++
+				default:
+					t.Fatalf("the answer of an attempt of the burst is neither a refusal nor a throttling: %v", err)
+				}
+			}
+			require.Equal(t, loginFailures, users.through(), "the reads of the store: the rule's number, not the burst's")
+			require.Equal(t, loginFailures, failed, "the failures: the rule's number")
+			require.Equal(t, attempts-loginFailures, refused, "the rest of the burst is refused by the throttle")
+
+			// What the burst spent holds the window: the right password is refused while the window lives and
+			// signs in when the clock has left it; and inside the rule it signs in, one failure old.
+			_, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, peer)
+			require.ErrorIs(t, err, ErrLoginThrottled, "the window holds what the burst spent")
+			clock.at = clock.at.Add(loginWindow)
+			_, _, err = svc.console.Login(ctx, fixtureAlice, testPassword, peer)
+			require.NoError(t, err, "the clock's injection releases the window, as before")
+			_, _, err = svc.console.Login(ctx, fixtureAlice, "wrong password", peer)
+			require.ErrorIs(t, err, ErrBadLogin)
+			_, _, err = svc.console.Login(ctx, fixtureAlice, testPassword, peer)
+			require.NoError(t, err, "a correct login inside the rule signs in, as before")
+		})
+	}
 }
 
 // A login refused by the throttle writes one audit row a window: the first refusal of a key's window,

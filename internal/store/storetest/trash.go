@@ -24,6 +24,9 @@ func Trash(t *testing.T, newStore factory) {
 		aRestoreOfALivePathIsTheWritesConflict(t, newStore)
 	})
 	t.Run("a write of a path in the trash makes it live", func(t *testing.T) { aWriteOfAPathInTheTrashMakesItLive(t, newStore) })
+	t.Run("a write that names the version leaves a concept in the trash there", func(t *testing.T) {
+		aWriteThatNamesTheVersionLeavesATrashedConceptThere(t, newStore)
+	})
 	t.Run("an import's write of what a trashed concept holds leaves it there", func(t *testing.T) {
 		anImportsWriteOfWhatATrashedConceptHoldsLeavesItThere(t, newStore)
 	})
@@ -337,6 +340,63 @@ func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore factory) {
 	require.ErrorAs(t, err, &conflict, "a creation alone")
 	_, err = r.GetConcept(ctx, b.ID, "notes/a")
 	assert.ErrorIs(t, err, store.ErrNotFound, "the refused write left it in the trash")
+}
+
+// A write whose caller names the version it read is refused over a concept in the trash, as over one that is not
+// there: the conflict's Stored is 0, and it is ErrNotFound too. The concept stays in the trash at the version it was
+// deleted at, and nothing is written — whether the write holds what the concept held or other content. A version that
+// differs answers the version's conflict, as a live concept does. Without the option the write makes it live, as the
+// case before says.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aWriteThatNamesTheVersionLeavesATrashedConceptThere(t *testing.T, newStore factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	_, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/kept", "kept"), b, "agent", store.WriteOptions{})
+	require.NoError(t, err)
+	// A door's delete: the concept's row stays, at the version it was deleted at.
+	_, err = r.TrashConcept(ctx, b.ID, "notes/a", store.WriteOptions{}, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	page, err := r.ListTrash(ctx, b.ID, store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	before := page.Rows[0]
+	entries, err := r.AuditAfter(ctx, 0, 100)
+	require.NoError(t, err)
+
+	for _, tc := range []struct{ name, text string }{{"what the concept holds", "one"}, {"other content", "two"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", tc.text), b, "agent", store.WriteOptions{
+				ExpectedVersion: before.Version, RefusesTrashed: true, Audit: &store.AuditRow{Actor: "agent:ada", Action: store.ActionConceptPut}})
+			var conflict *store.VersionConflictError
+			require.ErrorAs(t, err, &conflict)
+			assert.Equal(t, before.Version, conflict.Expected)
+			assert.Zero(t, conflict.Stored, "the answer is the one of a concept that is not there")
+			assert.ErrorIs(t, err, store.ErrNotFound)
+			_, err = r.GetConcept(ctx, b.ID, "notes/a")
+			assert.ErrorIs(t, err, store.ErrNotFound, "still in the trash")
+		})
+	}
+	// A version that differs is the conflict a live concept answers, and leaves it there as well: the version is
+	// judged before the trash.
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "two"), b, "agent", store.WriteOptions{
+		ExpectedVersion: before.Version + 1, RefusesTrashed: true, Audit: &store.AuditRow{Actor: "agent:ada", Action: store.ActionConceptPut}})
+	var conflict *store.VersionConflictError
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, before.Version, conflict.Stored, "a version that differs names the two versions")
+	assert.Equal(t, before.Version+1, conflict.Expected)
+	_, err = r.GetConcept(ctx, b.ID, "notes/a")
+	assert.ErrorIs(t, err, store.ErrNotFound, "still in the trash")
+	page, err = r.ListTrash(ctx, b.ID, store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	assert.Equal(t, before.Version, page.Rows[0].Version, "no version is added")
+	after, err := r.AuditAfter(ctx, 0, 100)
+	require.NoError(t, err)
+	assert.Equal(t, entries, after, "no row: the audit log stands as it was")
 }
 
 // An import's write of what a concept in the trash holds leaves it there: nothing is written — the row of the

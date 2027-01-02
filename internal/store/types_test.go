@@ -14,10 +14,12 @@ import (
 // write of what a trashed concept holds leaves it there and says so.
 // WriteOptions' last is the handoff's: a write may carry one, and its
 // result names the note it wrote. An asset's row rides a write too,
-// before the handoff's field.
+// before the handoff's field. After Imported comes RefusesTrashed: a
+// write whose caller named the version meets a concept in the trash as
+// one that is not there, where the import's leaves it there and says so.
 func TestFrozenTypesKeepTheirFields(t *testing.T) {
 	assert.Equal(t, []string{"ID", "Changed", "Version", "Created", "BundleCreated", "Note", "LeftTrashed"}, fieldNames[UpsertConceptResult]())
-	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Imported", "Chunks", "Links", "Audit", "Asset", "Handoff"}, fieldNames[WriteOptions]())
+	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Imported", "RefusesTrashed", "Chunks", "Links", "Audit", "Asset", "Handoff"}, fieldNames[WriteOptions]())
 	assert.Equal(t, []string{"Kind", "Path"}, fieldNames[LinkInput]())
 }
 

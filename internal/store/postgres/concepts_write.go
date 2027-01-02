@@ -322,6 +322,12 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			return res, read, false, nil
 		case o.ExpectedVersion > 0 && read != o.ExpectedVersion:
 			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
+		case stored.Trashed && refusesTrashed(o):
+			// The caller names the version of a concept it read, and it is the row's: the row is in the trash — a
+			// concept that answers as an unknown one on every read — so the write is refused as over one that is not
+			// there, and no lane below brings it back. A version that differs was the conflict above, as for a live
+			// concept: the version is judged first, the trash under it.
+			return res, read, false, &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
 		case stored.Trashed && stored.ContentHash == c.ContentHash && o.Asset != nil && o.Asset.State == store.AssetGone:
 			// A gone-write over a concept in the trash that holds the gone body already: another replica's deletion
 			// landed whole. Answered as a write that changes nothing — no liveAgain, no row — so it is never brought
@@ -337,10 +343,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read, LeftTrashed: true}
 			return res, read, false, nil
 		case stored.Trashed && stored.ContentHash == c.ContentHash:
-			// A write of what a concept in the trash holds makes it live again — the house rule of memory_store, of
-			// PUT and of the restore; an import's write is the exception, the lane above. The version grows, the
-			// chunks, the links and the near edges stand as they were, and the row is written as of a changed write
-			// where its facts moved — a row gone comes back pending — and marked elsewhere.
+			// A write of what a concept in the trash holds makes it live again — the house rule of memory_store, of PUT
+			// and of the restore; an import's write is the exception, the lane above, and a write whose caller named
+			// the version never comes this far. The version grows, the chunks, the links and the near edges stand as
+			// they were, and the row is written as of a changed write where its facts moved — a row gone comes back
+			// pending — and marked elsewhere.
 			if err := liveAgain(ctx, tx, stored, o); err != nil {
 				return res, read, false, err
 			}
@@ -553,7 +560,8 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 // changeConcept is the changed lane: the concept's row under its guards — the version the write read and the lease
 // rule — the near edges of both ends dropped and their ends queued again, the chunks, and what hangs under the
 // concept written anew. A concept that moved on since the read answers errWriteAgain; one everything else passed and
-// the lease rule refused answers ErrLeaseHeld.
+// the lease rule refused answers ErrLeaseHeld; one put in the trash since the read answers, under RefusesTrashed, the
+// conflict of a concept that is not there.
 //
 // The order of the locks is this function's: the concept's row first, then what hangs under it — the concepts whose
 // near edge reaches it, the chunks, the links' targets and the tags, each under FOR KEY SHARE. An adoption takes
@@ -574,7 +582,9 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 	// another type carries no rank, whatever it carried as a task.
 	// The addressee follows the file: named, it is the task's; named empty, the task is addressed to nobody from now on.
 	args := []any{c.Type, c.Status, c.ContentHash, stored.Version + 1, key, raw, isTask, rank, stored.CreatedAt.UnixMilli(), stored.ID, stored.Version, assignee}
-	// A changed write of a path in the trash makes the concept live again: the column is cleared with the rest.
+	// A changed write of a path in the trash makes the concept live again: the column is cleared with the rest —
+	// except for a write whose caller named the version: a delete that lands after the read keeps the version, so
+	// the statement asks that the concept stand live as the read saw it, and a row in the trash answers below.
 	query := `UPDATE concepts SET type = $1, status = $2, content_hash = $3, version = $4, near_queued = $5, updated_at = now(), data = $6::jsonb,
 		deleted_at = NULL,
 		rank = CASE WHEN NOT $7 THEN NULL WHEN $8::bigint IS NOT NULL THEN $8::bigint ELSE COALESCE(rank, $9::bigint) END,
@@ -589,17 +599,21 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 		//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 		query += ` AND ` + rule
 	}
+	if refusesTrashed(o) {
+		query += ` AND deleted_at IS NULL`
+	}
 	written, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("upsert concept: %w", mapErr(err))
 	}
 	if n, err := written.RowsAffected(); err != nil || n == 0 {
-		// Nothing was written: the concept moved on since the read, or the lease rule refused the write. The rule
-		// is written again at its place in the diagnostic: its parameter is the diagnostic's second.
+		// Nothing was written: the concept moved on since the read, the lease rule refused the write, or a delete
+		// put it in the trash meanwhile. The rule is written again at its place in the diagnostic: its parameter is
+		// the diagnostic's second.
 		var version int
-		var passes bool
+		var passes, trashed bool
 		diagnostic, _, _ := leaseRule(o, 2)
-		err := tx.QueryRowContext(ctx, `SELECT version, `+diagnostic+` FROM concepts WHERE id = $1`, why...).Scan(&version, &passes)
+		err := tx.QueryRowContext(ctx, `SELECT version, `+diagnostic+`, deleted_at IS NOT NULL FROM concepts WHERE id = $1`, why...).Scan(&version, &passes, &trashed)
 		switch {
 		case errors.Is(err, sql.ErrNoRows) && o.ExpectedVersion > 0:
 			return &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
@@ -609,6 +623,8 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 			return fmt.Errorf("upsert concept: %w", mapErr(err))
 		case !passes:
 			return store.ErrLeaseHeld
+		case trashed && refusesTrashed(o):
+			return &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
 		}
 		return errWriteAgain
 	}
@@ -714,6 +730,16 @@ func leaseRule(o store.WriteOptions, n int) (rule string, token any, guarded boo
 		return `(lease_token IS NULL OR lease_token = $` + strconv.Itoa(n) + `)`, o.ExceptLeaseOf, true
 	}
 	return `true`, nil, false
+}
+
+// refusesTrashed says the write names the version its caller read and meets a concept in the trash as one that is
+// not there (WriteOptions.RefusesTrashed): judged where the lanes are chosen, once the version is — a version that
+// differs is the conflict a live concept answers — and asked again by the statement when a delete lands between the
+// read and it: the trash keeps the version, so the statement's guard on the version alone would let the write through.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func refusesTrashed(o store.WriteOptions) bool {
+	return o.RefusesTrashed && o.ExpectedVersion > 0
 }
 
 // writeDetail is the audit row's detail of a concept write: what the write did — created, changed, at which version,

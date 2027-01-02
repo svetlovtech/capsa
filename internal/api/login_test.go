@@ -483,11 +483,9 @@ func (r *secretStore) DeleteSession(ctx context.Context, hash string, audit *sto
 // carry the login's name and the hashes alone.
 func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
 
-	h := NewHandler(service.New(deadStore(t), nil, slog.New(slog.DiscardHandler), service.Config{}))
+	h := NewHandler(service.New(deadStore(t), nil, slog.New(slog.DiscardHandler), service.Config{})).LoggingTo(logger)
 	mux := http.NewServeMux()
 	h.Register(mux)
 
@@ -522,7 +520,7 @@ func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 	secrets = append(secrets, issued)
 	sum = sha256.Sum256([]byte(issued))
 	secrets = append(secrets, hex.EncodeToString(sum[:]))
-	h = NewHandler(live)
+	h = NewHandler(live).LoggingTo(logger)
 	mux = http.NewServeMux()
 	h.Register(mux)
 
