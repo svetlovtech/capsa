@@ -98,19 +98,16 @@ var tableTags = map[atom.Atom]bool{
 	atom.Thead: true, atom.Tr: true, atom.Td: true, atom.Th: true,
 }
 
-// cellTags are the elements a cell's close takes off the stack.
-var cellTags = []atom.Atom{atom.Td, atom.Th, atom.Caption}
-
 // push puts an element on the stack of open elements.
 func (l *htmlList) push(tag atom.Atom) { l.oe = append(l.oe, tag) }
 
 // above is the topmost slot of a tag with none of stop above it, or -1.
 func (l *htmlList) above(tag atom.Atom, stop ...atom.Atom) int {
-	for i := len(l.oe) - 1; i >= 0; i-- {
-		if slices.Contains(stop, l.oe[i]) {
+	for i, at := range slices.Backward(l.oe) {
+		if slices.Contains(stop, at) {
 			return -1
 		}
-		if l.oe[i] == tag {
+		if at == tag {
 			return i
 		}
 	}
@@ -120,8 +117,8 @@ func (l *htmlList) above(tag atom.Atom, stop ...atom.Atom) int {
 // popTo takes the stack of open elements down to and including the topmost of the tags; it says whether
 // there was one. The formatting elements the page left open stay on the list, off the stack, to be rebuilt.
 func (l *htmlList) popTo(tags ...atom.Atom) bool {
-	for i := len(l.oe) - 1; i >= 0; i-- {
-		if slices.Contains(tags, l.oe[i]) {
+	for i, at := range slices.Backward(l.oe) {
+		if slices.Contains(tags, at) {
 			l.oe = l.oe[:i]
 			return true
 		}
@@ -130,26 +127,27 @@ func (l *htmlList) popTo(tags ...atom.Atom) bool {
 }
 
 // popCell closes a cell: the elements down to and including the topmost cell or caption above the top
-// table go off the stack, and the list is cleared to its marker. It says whether there was one.
-func (l *htmlList) popCell() bool {
-	for i := len(l.oe) - 1; i >= 0; i-- {
-		switch l.oe[i] {
+// table go off the stack, and the list is cleared to its marker. With none, nothing moves.
+func (l *htmlList) popCell() {
+	for i, at := range slices.Backward(l.oe) {
+		switch at {
 		case atom.Table:
-			return false
+			return
 		case atom.Td, atom.Th, atom.Caption:
 			l.oe = l.oe[:i]
 			l.clearToMarker()
-			return true
+			return
+		default:
+			// Above the cell: off with it.
 		}
 	}
-	return false
 }
 
 // clearToMarker takes the list of active formatting elements off up to and including its last marker;
 // with no marker, the whole list goes.
 func (l *htmlList) clearToMarker() {
-	for i := len(l.afe) - 1; i >= 0; i-- {
-		if l.afe[i].mark {
+	for i, it := range slices.Backward(l.afe) {
+		if it.mark {
 			l.afe = l.afe[:i]
 			return
 		}
@@ -282,6 +280,8 @@ func (l *htmlList) tableTag(tag atom.Atom) {
 // token is one token of the page.
 func (l *htmlList) token(tk *html.Tokenizer, typ html.TokenType) {
 	switch typ {
+	case html.ErrorToken, html.CommentToken, html.DoctypeToken:
+		// Nothing is made of them here.
 	case html.TextToken:
 		l.reconstruct()
 	case html.StartTagToken, html.SelfClosingTagToken:
@@ -303,6 +303,8 @@ func (l *htmlList) token(tk *html.Tokenizer, typ html.TokenType) {
 			l.popTo(atom.P)
 			l.push(tag)
 			return
+		default:
+			// An ordinary element: what follows.
 		}
 		if closesPTags[tag] {
 			l.popTo(atom.P)
@@ -325,6 +327,8 @@ func (l *htmlList) token(tk *html.Tokenizer, typ html.TokenType) {
 			l.endFormatting(atom.Nobr)
 		case atom.A:
 			l.endFormatting(atom.A)
+		default:
+			// Nothing to close first.
 		}
 		if voidTags[tag] {
 			return
@@ -410,6 +414,8 @@ func rebuiltHTML(data []byte, room int) int {
 		switch typ := tk.Next(); typ {
 		case html.ErrorToken:
 			return l.rebuilt + l.implied
+		case html.CommentToken, html.DoctypeToken:
+			// Neither makes an element.
 		case html.StartTagToken, html.SelfClosingTagToken, html.EndTagToken, html.TextToken:
 			l.token(tk, typ)
 			if l.rebuilt+l.implied > room {

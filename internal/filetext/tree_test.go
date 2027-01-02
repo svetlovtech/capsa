@@ -183,8 +183,10 @@ func TestAReaderAsksTheCallersContextAsItReads(t *testing.T) {
 // the count may count more than the parser makes, never fewer, or a page would pass the door and be
 // left to the allocation.
 func TestTheRebuiltCountIsNotBelowTheParsers(t *testing.T) {
-	pages := []string{"<table><tr><td>a</td><td>b<tr><td>c", "<table><tbody><tr><td>a</td></tr><tr><td>b</table>"}
-	for _, c := range []struct{ k, m int }{{3, 50}, {10, 50}, {3, 3}, {1, 20}, {1, 0}} {
+	reopening := []struct{ k, m int }{{3, 50}, {10, 50}, {3, 3}, {1, 20}, {1, 0}}
+	pages := make([]string, 0, 2+len(reopening))
+	pages = append(pages, "<table><tr><td>a</td><td>b<tr><td>c", "<table><tbody><tr><td>a</td></tr><tr><td>b</table>")
+	for _, c := range reopening {
 		pages = append(pages, theReopeningPage(c.k, c.m))
 	}
 	for _, page := range pages {
@@ -258,6 +260,7 @@ func TestANeighbourSAllocationIsNotThePages(t *testing.T) {
 // read and the reader asks it between the parser's reads; on the second ask — inside the parse, where
 // the reader measures the process — it allocates its bytes.
 type allocatingContext struct {
+	//nolint:containedctx // a context that stands for a neighbour is the reader's only door into its parse
 	context.Context
 	bytes uint64
 	spent uint64
