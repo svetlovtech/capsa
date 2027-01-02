@@ -543,6 +543,11 @@ func (l *htmlList) tableTag(tag atom.Atom) {
 			l.templates[len(l.templates)-1] = templateInTable
 		}
 	}
+	// A column goes into the group that is open: the group's rules answer a column alone, and the group
+	// stays open under it; every other tag of the table's modes closes the group first.
+	if tag == atom.Col && l.onTop(atom.Colgroup) {
+		return
+	}
 	l.cut(t + 1)
 	switch tag {
 	case atom.Tr:
@@ -565,7 +570,8 @@ func (l *htmlList) tableTag(tag atom.Atom) {
 		l.push(tag, false)
 		l.afe = append(l.afe, afeItem{mark: true})
 	case atom.Col:
-		// The parser makes a column group for a column, and the group stays open under the column.
+		// The parser makes a column group for a column that comes without one; a column under an open
+		// group stays in it, as above.
 		l.implied++
 		l.push(atom.Colgroup, false)
 	default:
@@ -817,9 +823,17 @@ func (l *htmlList) token(tk *html.Tokenizer, typ html.TokenType) atom.Atom {
 		if tag == atom.Image {
 			tag = atom.Img
 		}
-		if voidTags[tag] && l.foreign() < 0 {
-			// An end tag of an element that cannot be open: the parser makes a br of </br> alone.
+		if voidTags[tag] && (l.foreign() < 0 || tag == atom.Br) {
+			// An end tag of an element that cannot be open: the parser makes a br of </br> alone, as of a
+			// br's start tag — in SVG or MathML it takes the parser out of the run first — and before that
+			// br a column group is closed and the open formatting elements remade, as before any element
+			// that is not a block.
+			if f := l.foreign(); f >= 0 {
+				l.cut(f)
+			}
 			if tag == atom.Br {
+				l.closeColumnGroup(nil)
+				l.reconstruct()
 				l.implied++
 			}
 			return 0

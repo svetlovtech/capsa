@@ -192,7 +192,8 @@ func TestAReaderAsksTheCallersContextAsItReads(t *testing.T) {
 func TestTheRebuiltCountIsNotBelowTheParsers(t *testing.T) {
 	reopening := []struct{ k, m int }{{3, 50}, {10, 50}, {3, 3}, {1, 20}, {1, 0}}
 	pages := make([]string, 0, 2+len(reopening))
-	pages = append(pages, "<table><tr><td>a</td><td>b<tr><td>c", "<table><tbody><tr><td>a</td></tr><tr><td>b</table>")
+	pages = append(pages, "<table><tr><td>a</td><td>b<tr><td>c", "<table><tbody><tr><td>a</td></tr><tr><td>b</table>",
+		theColumnPage(100), theBrPage(20, 100), theBrPage(3, 5))
 	for _, c := range reopening {
 		pages = append(pages, theReopeningPage(c.k, c.m))
 	}
@@ -206,6 +207,39 @@ func TestTheRebuiltCountIsNotBelowTheParsers(t *testing.T) {
 		made, _ := htmlBounds(doc)
 		assert.LessOrEqual(t, made, estimate, "a page of %d bytes: the parser made %d nodes, the count allows %d", len(page), made, estimate)
 	}
+}
+
+// theColumnPage is a table whose one column group holds n columns, each under the group it found open.
+func theColumnPage(n int) string {
+	return "<table><colgroup>" + strings.Repeat("<col>", n) + "</colgroup></table>"
+}
+
+// theBrPage is a table that gathers kinds formatting elements on its list, off the stack — one before each
+// of kinds rows — and then makes the parser remake them all times times: </br> is taken as a br's start
+// tag, which remakes the open formatting elements before anything else.
+func theBrPage(kinds, times int) string {
+	var b strings.Builder
+	b.WriteString("<table>")
+	for i := range kinds {
+		fmt.Fprintf(&b, "<font color=%d><tr>", i)
+	}
+	b.WriteString(strings.Repeat("</br><tr>", times))
+	return b.String()
+}
+
+// A column group is counted once, whatever the columns under it: the parser keeps the group open for
+// every column in it — 600,000 columns made 600,006 nodes — where a group counted for each column refused
+// the page at twice its nodes. A page of 100 columns is counted at the parser's 106, under a limit that
+// a group a column does not stand under.
+func TestAColumnGroupIsCountedOnce(t *testing.T) {
+	data := []byte(theColumnPage(100))
+	count, err := countPage(data, 150)
+	require.NoError(t, err, "100 columns in one group: %d tokens, %d implied", count.tokens, count.rebuilt)
+	doc, err := html.Parse(bytes.NewReader(data))
+	require.NoError(t, err)
+	made, _ := htmlBounds(doc)
+	assert.Equal(t, 106, made)
+	assert.Equal(t, made, count.tokens+count.rebuilt, "the group is the parser's one")
 }
 
 // The real page stands under the count: the DOM Standard's tokens and its rebuilt elements are under the
@@ -302,7 +336,7 @@ var soupPieces = []string{
 	"<a href=x>", "<a href=y>", "</a>", "<nobr>", "</nobr>", "<code>", "</code>", "<b class=1>", "<b class=2>",
 	"<p>", "</p>", "<div>", "</div>", "<span>", "</span>", "<ul>", "</ul>", "<li>", "<ol>", "<dl>", "<dt>", "<dd>",
 	"<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "<th>", "<tbody>", "<tfoot>", "<thead>", "<caption>", "</caption>", "<colgroup>", "<col>",
-	"<select>", "</select>", "<option>", "<optgroup>", "<button>", "</button>", "<form>", "</form>", "<input>", "<hr>", "<br>", "<img>", "<plaintext>",
+	"<select>", "</select>", "<option>", "<optgroup>", "<button>", "</button>", "<form>", "</form>", "<input>", "<hr>", "<br>", "</br>", "<img>", "<plaintext>",
 	"<template>", "</template>", "<object>", "</object>", "<applet>", "</applet>", "<marquee>", "</marquee>",
 	"<h1>", "</h1>", "<h2>", "</h2>", "<pre>", "</pre>", "<blockquote>", "</blockquote>", "<html>", "<head>", "<body>", "</body>", "</html>", "<frameset>",
 	"<script>", "</script>", "<style>", "</style>", "<title>", "<svg>", "</svg>", "<math>", "<textarea>", "<rt>", "<rp>", "<ruby>", "<fieldset>", "<legend>",
