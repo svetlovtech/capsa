@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -95,6 +96,8 @@ func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, to
 // state of a write without a provider, and the worker's pass makes them once the breaker closes; the outcome is
 // the breaker's — a failure that can change opens it, a success closes it. The vectors are stored under the version
 // the chunks were cut from: a write that moved the concept on while the provider answered makes them a no-op.
+// It waits one request's time for each request the chunks take (embedBounded), and no longer: a provider that
+// answers nothing in it is the breaker's failure, and the chunks stay pending as they do without a provider.
 // It runs on the store the concept was written to (repo): a concept's id is its database's alone.
 func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID int64) error {
 	if s.embed == nil {
@@ -116,7 +119,9 @@ func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID 
 	if skip != nil {
 		return fmt.Errorf("index concept: %w", skip)
 	}
-	vecs, err := s.embed.Embed(ctx, texts, embed.Document)
+	vecs, err := s.embedBounded(ctx, len(texts), func(ctx context.Context) ([][]float32, error) {
+		return s.embed.Embed(ctx, texts, embed.Document)
+	})
 	s.breakers().record(err)
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
@@ -124,6 +129,36 @@ func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID 
 	_, _, err = s.storeVectors(ctx, repo, pending, vecs)
 	return wrap("index concept", err)
 }
+
+// embedBounded asks the provider for vectors under one request's time for each request the texts take — a
+// request takes WarmChunk, the client's own batch — and names whose end a failed call had. A write waits no
+// longer than that for its vectors, and a text the pass asks alone as long: the chunks a call did not answer
+// stay pending for the worker. A provider that names no time is asked under the caller's context alone. A call
+// that ran out of the time while the caller's context stands is the provider's failure — a request had its whole
+// time and nothing came back in it — and reads as a request's own timeout (embed.TimedOut); a call the caller's
+// own end cut is the caller's, as it was.
+func (s *Service) embedBounded(ctx context.Context, texts int, ask func(context.Context) ([][]float32, error)) ([][]float32, error) {
+	timeout, ok := embed.TimeoutOf(s.embed)
+	if !ok {
+		return ask(ctx)
+	}
+	requests := max(1, (texts+WarmChunk-1)/WarmChunk)
+	bounded, cancel := context.WithTimeout(ctx, timeout*time.Duration(requests))
+	defer cancel()
+	vecs, err := ask(bounded)
+	if err != nil && bounded.Err() != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, outOfTimeError{err: embed.TimedOut(err)}
+	}
+	return vecs, err
+}
+
+// outOfTimeError is a call that ran out of the time the service gave it in a request's place, kept under the
+// indexing's own hand: its text is the provider's timeout's own, and the breaker and the classes read through it.
+type outOfTimeError struct{ err error }
+
+func (e outOfTimeError) Error() string { return e.err.Error() }
+
+func (e outOfTimeError) Unwrap() error { return e.err }
 
 // indexProbe is how many chunks one by one a failed batch is retried before the provider is taken for
 // down: it tells one text a model cannot take from a model that cannot take any.
@@ -349,6 +384,9 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 	// the decision is the ask's own, won by its compare-and-swap, and nothing records a probe but the path that
 	// won it.
 	step.result.Sent = len(pending) // the batch's chunks, once: asked for alone below, they are not counted again
+	// The batch is asked with no bound of the service's own: the client's split is how a chunk the model cannot
+	// take is told from the rest — it halves a batch that ran out of the time until the chunk stands alone — and
+	// it needs the requests of its leftmost path, each a request's time. A text asked alone has the bound (embedChunk).
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
 		// The provider answered: its success is the breaker's record, once — a failure of the store after it is no
@@ -432,10 +470,13 @@ func (s *Service) embedAlone(ctx context.Context, repo store.Store, pending []st
 	return nil
 }
 
-// embedChunk asks the provider for one chunk alone and stores its vector; a chunk the provider
-// refuses is counted as refused, and the step goes on.
+// embedChunk asks the provider for one chunk alone — under one request's time (embedBounded), with no attempt
+// beyond it — and stores its vector; a chunk the provider refuses, or does not answer in the time, is counted as
+// refused, and the step goes on.
 func (s *Service) embedChunk(ctx context.Context, repo store.Store, chunk *store.PendingChunk, text string, step *indexStep) error {
-	one, err := s.embed.Embed(ctx, []string{text}, embed.Document)
+	one, err := s.embedBounded(ctx, 1, func(ctx context.Context) ([][]float32, error) {
+		return s.embed.Embed(ctx, []string{text}, embed.Document)
+	})
 	if ctx.Err() != nil {
 		return fmt.Errorf("embed pending chunks: %w", ctx.Err())
 	}

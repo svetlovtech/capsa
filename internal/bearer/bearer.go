@@ -34,9 +34,11 @@ type sessions interface {
 
 // Wrap requires a valid bearer token on every request and, when scope is not empty, that the token carries it.
 // A token store that fails answers 503, not "invalid token": the latter made agents re-issue perfectly good tokens.
-func Wrap(tokens authenticator, scope string, next http.Handler) http.Handler {
+// The gate's line — a store that fails — goes to logger; none given, to slog's default.
+func Wrap(tokens authenticator, scope string, next http.Handler, logger *slog.Logger) http.Handler {
+	logger = logOf(logger)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tok, ok := authenticate(tokens, w, r)
+		tok, ok := authenticate(tokens, logger, w, r)
 		if !ok {
 			return
 		}
@@ -44,9 +46,17 @@ func Wrap(tokens authenticator, scope string, next http.Handler) http.Handler {
 	})
 }
 
+// logOf is the logger a gate was given: none, and its lines go to slog's default.
+func logOf(logger *slog.Logger) *slog.Logger {
+	if logger == nil {
+		return slog.Default()
+	}
+	return logger
+}
+
 // authenticate reads the bearer token of r. False is a refusal already written: 401 without a bearer header,
-// 403 for a token that is unknown or inactive, 503 for a store that fails.
-func authenticate(tokens authenticator, w http.ResponseWriter, r *http.Request) (*store.Token, bool) {
+// 403 for a token that is unknown or inactive, 503 for a store that fails — one line at warn, to logger.
+func authenticate(tokens authenticator, logger *slog.Logger, w http.ResponseWriter, r *http.Request) (*store.Token, bool) {
 	auth := r.Header.Get("Authorization")
 	if !strings.HasPrefix(strings.ToLower(auth), "bearer ") {
 		writeError(w, http.StatusUnauthorized, "Missing or invalid Authorization header")
@@ -59,7 +69,7 @@ func authenticate(tokens authenticator, w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusForbidden, "Invalid or inactive bearer token")
 		return nil, false
 	default:
-		slog.Warn("capsa: token store unavailable", "error", err)
+		logger.Warn("capsa: token store unavailable", "error", err)
 		writeError(w, http.StatusServiceUnavailable, "Token storage is unavailable, try again later")
 		return nil, false
 	}

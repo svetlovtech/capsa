@@ -227,7 +227,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		transport.ServeHTTP(w, r.WithContext(service.WithCaller(r.Context(), headerCaller(r))))
 	}))
-	return bearer.Wrap(s.svc.Tokens(), "", gate)
+	return bearer.Wrap(s.svc.Tokens(), "", gate, s.opts.Logger)
 }
 
 // Serve runs the tools over t as tok until the stream ends or ctx does: a

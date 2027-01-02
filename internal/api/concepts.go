@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -146,10 +145,12 @@ func queryInspect(w http.ResponseWriter, r *http.Request) (inspect, ok bool) {
 // putConcept stores a concept's whole file, the way the console's editor
 // does. The bundle must exist: memory_store would create it on first use, but
 // here bundles are made through POST /bundles, which audits. expected_version,
-// when sent, is the version the editor opened: a concept that changed since
-// (or, with 0, one that exists already) answers 409 and is left alone. The
-// check is a read before the write, not an atomic compare-and-set: it catches
-// a stale editor, not a write that lands between the two.
+// when sent, is the version the editor opened, and it is the write's own
+// condition (expectedVersionOption): absent is no check, 0 creates only, and n
+// must be the stored version — a concept that moved on since, by any hand and
+// until the write itself, answers 409 and is left alone. The service judges
+// the file before the write asks the version: one that is not a concept is
+// 400, whatever expected_version says.
 func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 	slug, conceptPath := r.PathValue("slug"), r.PathValue("path")
 	if err := h.existingBundle(r, slug); err != nil {
@@ -161,26 +162,14 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	tok := adminToken(r)
-	if req.ExpectedVersion != nil {
-		current, err := h.svc.GetConcept(r.Context(), tok, slug, conceptPath)
-		switch {
-		case errors.Is(err, service.ErrNoBundle), errors.Is(err, service.ErrNotFound):
-			if *req.ExpectedVersion != 0 {
-				httpx.WriteError(w, http.StatusConflict, fmt.Sprintf("concept %s does not exist; the editor expected version %d", conceptPath, *req.ExpectedVersion))
-				return
-			}
-		case err != nil:
-			respond(w, nil, err)
-			return
-		case current.Version != *req.ExpectedVersion:
-			httpx.WriteError(w, http.StatusConflict, fmt.Sprintf("concept %s is at version %d; the editor opened version %d", conceptPath, current.Version, *req.ExpectedVersion))
-			return
-		}
+	opts, err := expectedVersionOption(req.ExpectedVersion)
+	if err != nil {
+		respond(w, nil, err)
+		return
 	}
 	// The service audits and signs under the token's name; through the admin
 	// API that is "admin:<name>", like every other write here.
-	v, created, err := h.svc.PutConcept(r.Context(), actorToken(r), slug, conceptPath, req.Content)
+	v, created, err := h.svc.PutConcept(r.Context(), actorToken(r), slug, conceptPath, req.Content, opts...)
 	if err != nil {
 		respond(w, nil, err)
 		return

@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
@@ -28,6 +29,9 @@ const prefix = "/api/admin"
 // Handler holds the admin handlers.
 type Handler struct {
 	svc *service.Service
+	// logger takes the handler's own lines — a session that cannot be ended or read, an export cut — and the
+	// lines of the gates it mounts. Nil until LoggingTo names one: slog's default then.
+	logger *slog.Logger
 	// onRefusal is told of every request the gate of a loopback-only route
 	// refuses — the login's three. Nil until RefusalsTo names it.
 	onRefusal bearer.Observer
@@ -50,6 +54,23 @@ type Handler struct {
 
 // NewHandler creates the handler.
 func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
+
+// LoggingTo names the logger of the handler's own lines — a session that
+// cannot be ended or read, an export cut — and of the gates it mounts: the
+// process's, that CAPSA_LOG_LEVEL and CAPSA_LOG_FORMAT configure. It is set
+// before Register; a handler told nothing logs to slog's default.
+func (h *Handler) LoggingTo(logger *slog.Logger) *Handler {
+	h.logger = logger
+	return h
+}
+
+// log is the handler's logger: the one LoggingTo named, else slog's default.
+func (h *Handler) log() *slog.Logger {
+	if h.logger == nil {
+		return slog.Default()
+	}
+	return h.logger
+}
 
 // RefusalsTo names who is told of every request the loopback gate of the
 // login's routes refuses (bearer.Refusal). It is set before Register.
@@ -91,7 +112,7 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates, h.measure)
 	index := journaled(h.svc, "GET "+v1Prefix, false, false, http.HandlerFunc(h.v1Index))
-	mux.Handle("GET "+v1Prefix, h.wrapped(httpx.NoStore(bearer.Wrap(h.svc.Tokens(), "", throughV1(index)))))
+	mux.Handle("GET "+v1Prefix, h.wrapped(httpx.NoStore(bearer.Wrap(h.svc.Tokens(), "", throughV1(index), h.log()))))
 	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
 	h.registerLogin(mux)   // the login's three routes, outside the bearer
 }
@@ -173,10 +194,10 @@ func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 		if rt.console {
 			gate = bearer.WrapAdminEither // the line's own scope for a token, or the admin scope
 		}
-		onAdmin = gate(h.svc.Tokens(), h.svc.Console(), rt.bearerScope(), rt.sessionScope(), h.recorder(prefix, rt, held))
+		onAdmin = gate(h.svc.Tokens(), h.svc.Console(), rt.bearerScope(), rt.sessionScope(), h.recorder(prefix, rt, held), h.log())
 	}
 	if rt.v1 {
-		onAPI = bearer.Wrap(h.svc.Tokens(), rt.scope, throughV1(h.recorder(v1Prefix, rt, held)))
+		onAPI = bearer.Wrap(h.svc.Tokens(), rt.scope, throughV1(h.recorder(v1Prefix, rt, held)), h.log())
 	}
 	return onAdmin, onAPI
 }
