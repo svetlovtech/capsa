@@ -17,6 +17,10 @@ import (
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
+// newRoot is the root a run executes, with the cli that run closes: a test swaps it for a root of its own, to
+// reach that cli.
+var newRoot = newRootCmd
+
 // cli carries the configuration and the logger, loaded once, and the service,
 // opened lazily by the commands that touch the database.
 type cli struct {
@@ -29,7 +33,8 @@ type cli struct {
 	st store.Store
 }
 
-func newRootCmd() *cobra.Command {
+// newRootCmd builds the root with its cli: the commands are given the one cli, and run closes it at the end.
+func newRootCmd() (*cobra.Command, *cli) {
 	c := &cli{}
 	root := &cobra.Command{
 		Use:   serverName,
@@ -51,9 +56,6 @@ func newRootCmd() *cobra.Command {
 			}
 			return c.load()
 		},
-		PersistentPostRun: func(_ *cobra.Command, _ []string) {
-			c.close()
-		},
 	}
 	root.AddCommand(
 		newServeCmd(c), newReadyCmd(c), newDoctorCmd(c), newTokenCmd(c), newImportCmd(c), newExportCmd(c),
@@ -62,7 +64,7 @@ func newRootCmd() *cobra.Command {
 		newUserCmd(c), newInitCmd(c), newHookCmd(c),
 		newBackupCmd(c), newRestoreCmd(c), newExampleCmd(c), newMigrateBasesCmd(c), newWatchCmd(c), newPluginCmd(c),
 	)
-	return root
+	return root, c
 }
 
 // load reads the configuration. LoadConfigFrom finds the env file: the one ENV_FILE names, else .env of the

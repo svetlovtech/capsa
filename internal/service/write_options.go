@@ -53,6 +53,10 @@ type resolved struct {
 // ExpectVersion makes the write conditional on the concept's version, the way an agent read it:
 // n == 0 creates only, and any other n must be the stored version. Without the option nothing is checked.
 // A refused write stores nothing (ErrVersionConflict; StoredVersion reads the two versions out of the error).
+// A concept in the trash answers as an unknown one: with n above 0, a write that names the version it was deleted
+// at is refused as over a concept that does not exist — the same error, ErrNotFound too — and the concept stays in
+// the trash; a version that differs is the conflict of a live concept. Without the option, a write of its path
+// makes it live again.
 func ExpectVersion(n int) WriteOption {
 	return func(o *writeOptions) { o.expectedVersion, o.versionChecked = n, true }
 }
@@ -153,7 +157,10 @@ func (o *writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 	detail := o.detail
 	so := store.WriteOptions{
 		ExpectedVersion: o.expectedVersion, MustNotExist: o.versionChecked && o.expectedVersion == 0,
-		ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
+		// The caller's own n: a concept put in the trash since it read is not the one it names, and the store
+		// refuses the write as over one that is not there. Absent, the write meets the trash as it always did.
+		RefusesTrashed: o.versionChecked && o.expectedVersion > 0,
+		ExceptLeaseOf:  o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
 		Audit: &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: o.action, Extra: detail},
 	}
 	if o.handoff != nil {

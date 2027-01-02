@@ -636,6 +636,22 @@ func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 	return cfg, file, nil
 }
 
+// LoadFetchAllowFrom reads CAPSA_FETCH_ALLOW alone: the env file by the order every load reads it (readEnvFile),
+// then the setting. No other setting is read, so one that does not load neither hides this one nor is named;
+// the caller is a command that asks the fetch's door and no server — `capsa lint --dir --check-urls`. An env
+// file that cannot be parsed and a setting that is invalid are the error, named as a load names them.
+func LoadFetchAllowFrom(envFile string) (httpx.TrustedProxies, EnvFile, error) {
+	file, err := readEnvFile(envFile)
+	if err != nil {
+		return httpx.TrustedProxies{}, file, err
+	}
+	var cfg Config
+	if err := cfg.readFetchAllow(); err != nil {
+		return httpx.TrustedProxies{}, file, err
+	}
+	return cfg.FetchAllow, file, nil
+}
+
 // defaultConfig: every default, with the settings the environment names read into it.
 func defaultConfig() Config {
 	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
