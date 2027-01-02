@@ -379,7 +379,7 @@ func TestAnAttemptGivesBackOnlyWhatItTook(t *testing.T) {
 		keys := loginKeys(fixtureAlice, "10.0.0.1")
 		late := admit(t, th, keys...) // begun in the first window, still waiting for the store
 		clock.at = clock.at.Add(loginWindow)
-		var burst []loginAttempt
+		burst := make([]loginAttempt, 0, loginFailures)
 		for range loginFailures {
 			burst = append(burst, admit(t, th, keys...))
 		}
@@ -405,7 +405,7 @@ func TestAnAttemptGivesBackOnlyWhatItTook(t *testing.T) {
 	t.Run("a success forgets the failures and its own count, and the attempts in flight keep theirs", func(t *testing.T) {
 		th, _ := newTh()
 		keys := loginKeys(fixtureAlice, "10.0.0.1")
-		var inflight []loginAttempt
+		inflight := make([]loginAttempt, 0, loginFailures)
 		for range loginFailures {
 			inflight = append(inflight, admit(t, th, keys...))
 		}

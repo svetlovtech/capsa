@@ -123,7 +123,7 @@ func (t *loginThrottle) begin(keys ...string) (spent, first bool, a loginAttempt
 func (t *loginThrottle) own(now time.Time, a loginAttempt, i int) (loginFailure, bool) {
 	k := a.keys[i]
 	f, ok := t.fails[k]
-	if !ok || k == "" || f.since != a.window(i) || !t.live(now, f) {
+	if !ok || k == "" || !f.since.Equal(a.window(i)) || !t.live(now, f) {
 		return loginFailure{}, false
 	}
 	return f, true
@@ -283,7 +283,7 @@ func (t *loginThrottle) forget(a loginAttempt) {
 			continue
 		}
 		f.n, f.refused = 0, false
-		if f.since == a.window(i) {
+		if f.since.Equal(a.window(i)) {
 			t.drop(k, f)
 			continue
 		}
