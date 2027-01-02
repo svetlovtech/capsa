@@ -37,7 +37,7 @@ func syncSetup(t *testing.T) *watchStand {
 	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
 	require.Equal(t, exitOK, code, out.stderr)
 	st.door.mu.Lock()
-	st.door.feeds, st.door.exports, st.door.hits = nil, nil, 0
+	st.door.feeds, st.door.exports, st.door.hits, st.door.asks = nil, nil, 0, 0
 	st.door.mu.Unlock()
 	return st
 }

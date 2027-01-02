@@ -44,6 +44,8 @@ type watchDoor struct {
 	archives [][]string
 	held     []map[string]string
 	queries  []string
+	// asks is every request the door had, by any route: a pass held before it asks nothing.
+	asks int
 	// sources is what the door was asked as a Document's source — files/<sha256> in an archive — under its
 	// name: stored by its hash, and no concept.
 	sources map[string]string
@@ -124,6 +126,13 @@ func (d *watchDoor) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = fmt.Fprintf(w, `{"detail":"the file's door refuses %s with %d"}`, name, status)
+}
+
+// asksOf is how many requests reached the door, by any route.
+func (d *watchDoor) asksOf() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.asks
 }
 
 // filesOf is what the file's door was asked.
@@ -404,6 +413,9 @@ func writeExport(w io.Writer, store map[string]string, head service.ExportHead) 
 
 // serve is the door.
 func (d *watchDoor) serve(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	d.asks++
+	d.mu.Unlock()
 	if r.Method == http.MethodGet {
 		d.storeSide(w, r)
 		return
@@ -488,6 +500,20 @@ func (d *watchDoor) kept() (hits int, archives [][]string, queries []string) {
 	return d.hits, d.archives, d.queries
 }
 
+// prunedFor says whether the door was asked to take a path from the store: an archive that did not carry
+// it came with prune=true — the ask the door acts on, as `capsa import --prune` does. An archive the door
+// could not read carried nothing, so it asks for every path.
+func (d *watchDoor) prunedFor(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i, names := range d.archives {
+		if i < len(d.queries) && d.queries[i] == keyPrune+"=true" && !slices.Contains(names, name) {
+			return true
+		}
+	}
+	return false
+}
+
 var watchToken = "mem_not_a_token"
 
 // watchFiles is a vault as a person has it: two notes and what capsa never takes — among the pictures,
@@ -543,6 +569,24 @@ func (st *watchStand) put(t *testing.T, files map[string]string) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
 		require.NoError(t, os.WriteFile(file, []byte(data), 0o600))
 	}
+}
+
+// unreadable makes a file of the folder one the walk cannot read. Root reads a file of no permission, and
+// a filesystem may keep none: where the file still reads, the test is skipped — it could pin nothing.
+func (st *watchStand) unreadable(t *testing.T, name string) {
+	t.Helper()
+	file := filepath.Join(st.dir, filepath.FromSlash(name))
+	require.NoError(t, os.Chmod(file, 0))
+	t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
+	if data, err := os.ReadFile(file); err == nil {
+		t.Skipf("the file made unreadable still reads here (%d bytes): the filesystem keeps no read permission", len(data))
+	}
+}
+
+// readable gives a file made unreadable its mode back.
+func (st *watchStand) readable(t *testing.T, name string) {
+	t.Helper()
+	require.NoError(t, os.Chmod(filepath.Join(st.dir, filepath.FromSlash(name)), 0o600))
 }
 
 // statePath is the state file of the slug.
@@ -696,6 +740,70 @@ func TestWatchPruneAsksTheDoorForWhatTheFolderLost(t *testing.T) {
 	_, archives, queries := st.door.kept()
 	assert.Equal(t, []string{"", "prune=true"}, queries)
 	assert.Equal(t, [][]string{{"a.md", "notes/b.md"}, {"a.md"}}, archives)
+	assert.True(t, st.door.prunedFor("notes/b.md"), "the door was asked to take what the folder lost")
+	assert.False(t, st.door.prunedFor("a.md"), "and nothing for a file the archive carried")
+}
+
+// A file the walk could not read is left out of the archive of a pass. Without --prune the plain way is as
+// it stands: nothing is asked of the door for the file, and the next walk reads it. Under --prune the
+// archive would stand without the file and the door would take its concept to the trash for an absence that
+// is not one — so the pass sends nothing while the file cannot be read: the line names the file, the state
+// stands and --once exits 1. The Obsidian way converts the whole vault at the pack, and its scan refuses a
+// note it cannot read: the pass ends there, with --prune and without. Readable again, the file goes with
+// the next archive, and the door may prune by that one.
+func TestWatchPrunesNothingForAFileItCouldNotRead(t *testing.T) {
+	saved := "---\ntype: Document\n---\n# B\n\nThe second note, saved again.\n"
+	for _, from := range []string{"", service.FromObsidian} {
+		for _, prune := range []bool{false, true} {
+			way := map[bool]string{true: "the Obsidian way", false: "the plain way"}[from != ""]
+			t.Run(fmt.Sprintf("%s under %s", map[bool]string{true: "--prune", false: "no prune"}[prune], way), func(t *testing.T) {
+				st := watchSetup(t)
+				args := []string{"watch", "--dir", st.dir, "--slug", "kb", "--once"}
+				if from != "" {
+					args = append(args, "--from", from)
+				}
+				code, out := runArgs(t, args...)
+				require.Equal(t, exitOK, code, out.stderr)
+				before, stood := stateOf(t, st.statePath())
+				require.True(t, stood, "the first pass wrote its state")
+
+				st.unreadable(t, "a.md")
+				st.put(t, map[string]string{"notes/b.md": saved}) // a save: the pass has something to send
+				asked := slices.Clone(args)
+				wantCode, wantHits := exitFail, 1
+				if prune {
+					asked = append(asked, "--prune")
+				}
+				if from == "" && !prune {
+					wantCode, wantHits = exitOK, 2 // the plain way leaves the file to the next walk, and the rest goes
+				}
+				code, out = runArgs(t, asked...)
+				assert.Equal(t, wantCode, code, out.stderr)
+				hits, _, _ := st.door.kept()
+				assert.Equal(t, wantHits, hits, "the door is asked once only when the pass sends")
+				assert.False(t, st.door.prunedFor("a.md"), "the door was asked to take nothing for a file the walk could not read")
+				if wantCode == exitFail {
+					assert.Contains(t, out.stderr, "a.md", "the file is named")
+					after, _ := stateOf(t, st.statePath())
+					assert.Equal(t, before, after, "the state stands: the pass is taken again")
+				}
+				if from == "" && prune {
+					assert.Contains(t, out.stderr, "watch kb: a.md: was not read", "the file is named, with what was held")
+					assert.NotContains(t, out.stderr, " sent, ", "and said alone: no counts of a send that did not happen")
+				}
+
+				// Readable again: the next pass carries it, and the door may prune by that archive.
+				st.readable(t, "a.md")
+				code, out = runArgs(t, append(slices.Clone(args), "--prune")...)
+				require.Equal(t, exitOK, code, out.stderr)
+				_, archives, queries := st.door.kept()
+				require.Len(t, archives, wantHits+1)
+				assert.Equal(t, "prune=true", queries[len(queries)-1])
+				assert.Contains(t, archives[len(archives)-1], "a.md", "readable again, the file is in the archive the door may prune by")
+				assert.False(t, st.door.prunedFor("a.md"))
+			})
+		}
+	}
 }
 
 // The watch is a client alone and its flags are answered first: no server named is a usage error naming

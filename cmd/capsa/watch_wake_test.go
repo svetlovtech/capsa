@@ -308,3 +308,41 @@ func TestWatchTakesThePassAgainWhileTheServerIsDown(t *testing.T) {
 	assert.Equal(t, map[string]string{"a.md": st.sumOf(t, "a.md"), "notes/b.md": st.sumOf(t, "notes/b.md")}, state.Files)
 	assert.NotContains(t, r.out.String(), "Saved while the server was down.", "no content reaches a line")
 }
+
+// Under --prune a running watch holds its send while a file of the folder cannot be read: the pass names the
+// file, asks the door nothing, and is taken again after the backoff — the state stands, so nothing is
+// pruned for an absence that is not one. Readable again, the next pass carries the folder whole, and the
+// door is asked to prune by that archive.
+func TestWatchHoldsItsSendUnderPruneWhileAFileCannotBeRead(t *testing.T) {
+	st := watchSetup(t)
+	r := st.runWatch(t, watchNoInterval, true)
+	r.waitPass(t)
+	st.holds(t, 1, map[string]string{"a.md": watchFiles["a.md"], "notes/b.md": watchFiles["notes/b.md"]})
+	before, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+
+	st.unreadable(t, "a.md")
+	saved := "---\ntype: Document\n---\n# B\n\nSaved while a note could not be read.\n"
+	st.put(t, map[string]string{"notes/b.md": saved})
+	r.step(t)
+	hits, _, _ := st.door.kept()
+	assert.Equal(t, 1, hits, "nothing was asked of the door while the file could not be read")
+	assert.False(t, st.door.prunedFor("a.md"), "the door was asked to take nothing for a file the walk could not read")
+	after, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+	assert.Equal(t, before, after, "the state stands: the pass is taken again")
+	out := r.out.String()
+	assert.Contains(t, out, "watch kb: a.md: was not read", "the file is named, with what was held")
+	assert.Contains(t, out, "the pass is taken again in 1s", "the pass is taken again after the backoff")
+	assert.Equal(t, 1, strings.Count(out, " sent, "), "the held pass is said alone: no counts of a send that did not happen")
+	assert.NotContains(t, out, "Saved while a note could not be read.", "no content reaches a line")
+
+	// Readable again: the backoff ends the wait, and the pass sends the folder whole.
+	st.readable(t, "a.md")
+	r.step(t)
+	st.holds(t, 2, map[string]string{"a.md": watchFiles["a.md"], "notes/b.md": saved})
+	_, _, queries := st.door.kept()
+	assert.Equal(t, []string{"prune=true", "prune=true"}, queries)
+	assert.False(t, st.door.prunedFor("a.md"), "the archive carries the file: the door is asked to take nothing for it")
+	r.stop()
+}
