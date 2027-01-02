@@ -16,27 +16,23 @@ import (
 // read. An element no Markdown holds — a frame, a control of a form, a drawing —
 // is counted, and said once.
 //
-// The page's tree is bounded as any document's (tree.go): its tokens are counted
-// before a node is made, and so are the elements the parser would rebuild — from
-// the tokens alone, by a model of the parser's open elements and of its list of
-// active formatting elements; a page whose tree is over the bound with them is
-// refused before its parse, and no allocation elsewhere in the process is its
-// measure. What the parse allocates is the host's last line, at backstopAt trees
-// at the bound, for a shape the model does not follow; the tree that stands is
-// measured — nodes and depth — before a walk of this file goes into it. The
-// walks recurse a level; none goes deeper than maxTreeDepth, and the text a nest
-// of inline elements rebuilds a level is bounded with it.
+// The page's tree is bounded as any document's (tree.go): one pass of the
+// tokenizer, before a node is made, counts its tokens and the elements the
+// parser would make for none — rebuilt and implied, by a model of the parser's
+// open elements and of its list of active formatting elements (htmllist.go); a
+// page over the bound with them is refused before its parse. The count is the
+// page's own: nothing of the process — its allocation, its load — is its
+// measure, and ErrTreeBound is the answer of a page over a bound alone. The
+// tree that stands is measured — nodes and depth — before a walk of this file
+// goes into it. The walks recurse a level; none goes deeper than maxTreeDepth,
+// and the text a nest of inline elements rebuilds a level is bounded with it.
 func readHTML(ctx context.Context, _ *Reader, src *source) (*draft, error) {
-	tokens, err := countHTML(src.data, maxTreeNodes)
-	if err != nil {
+	// One pass of the tokenizer counts the page before the parse: its tokens that make a node and the
+	// elements the parser would make for none. Over the bound with them, nothing is made.
+	if _, err := countPage(src.data, maxTreeNodes); err != nil {
 		return nil, err
 	}
-	// The elements the parser would rebuild are counted before the parse, from the tokens: with them the
-	// tree is over its bound, and nothing is made.
-	if room := maxTreeNodes - tokens.nodes; rebuiltHTML(src.data, room) > room {
-		return nil, &treeError{what: "nodes", max: maxTreeNodes}
-	}
-	doc, err := html.Parse(newParseReader(ctx, src.data, tokens.longest))
+	doc, err := html.Parse(newParseReader(ctx, src.data))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("the document was not read: %w", ctx.Err())

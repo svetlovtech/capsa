@@ -12,16 +12,22 @@ import (
 // A pass of the tokenizer models the two lists the parser keeps beside the tree — the open elements and
 // the active formatting elements — and counts the elements the parser makes for no token of its own:
 // before a text or an element that is not a block the parser remakes every formatting element the page
-// left open and has since closed, and a remake is a node no count of tokens sees; the document and its
-// html, head and body, and a table's body and row are made where no token names them. The model follows
-// the parser's rules for the common shapes — where an element is pushed, where it is popped, where the
-// list is cleared to its marker, and the Noah's Ark clause of three alike — and errs towards the larger
-// count where it does not: a pop the model makes that the parser does not leaves more elements off the
-// stack to be rebuilt, and a remake counts every element after the last marker, the most the parser
-// remakes, which stops at the nearest one still open. The count is an upper bound of those shapes; a
-// shape the model does not follow — a table nested in a cell, the contents of a select — can rebuild more
-// than it counts (a cell outside a row puts no marker on the list, as in the parser), and that is what
-// the reader's last line is for (parseReader).
+// left open and has since closed; at the end tag of a formatting element its adoption agency remakes it
+// once for each block above it, and every formatting element between; and the document and its html, head
+// and body, a table's body, row and column group are made where no token names them. Each is a node no
+// count of tokens sees, and the remake is the one work of a page that grows with the page's shape and
+// not with its size: half a megabyte of reopened elements made ten millions of nodes (2027-01-01).
+//
+// The model follows the parser's rules for where an element is pushed, where it is popped and in what
+// scope, where the list is cleared to its marker, and the Noah's Ark clause of three alike. Its state is
+// the parser's; the margin is in the count alone — a remake counts the whole open tail of the list, and a
+// run of the agency every formatting element above its element. On pages of ordinary tags the count is
+// not below the parser's (TestTheSeededPagesAreNotBelowTheParsers). On long pages of shuffled tags — a
+// table in a caption in a template, formatting under a column group — it can be below by a few nodes in
+// some hundreds: of 40,000 such pages 14 to 78 are below the parser, by at most 35 nodes on a page, in
+// the worst case by 1.94 times on one page and by 1.23 or less on the others, and the gap does not grow
+// with the page (2027-01-02). The tree that stands is measured exactly before any walk (readHTML); what
+// the count misses is held for the length of one parse.
 type htmlList struct {
 	// oe is the open elements, the top last.
 	oe []atom.Atom
@@ -33,7 +39,28 @@ type htmlList struct {
 	// (four, the most a page's own tokens for them add up to with them), and the table's body and row it
 	// makes for a cell or a row that comes without one.
 	implied int
+	// templates is, for each template open on the stack, the mode its rules left the parser in: fresh
+	// (templateFresh), where a table's tag sets a table's mode for it and nothing is made before the tag;
+	// the body's (templateBody), set by a token of another kind, where a table's tag is ignored; and a
+	// table's (templateTable), from the first table tag or from the close of a table's element, where the
+	// table makes a body and a row as under a table.
+	templates []uint8
+	// foreignRun is, for each element on the stack, whether it is in SVG or MathML: a foreign element
+	// ends no scope of the body's, and the body's end tags do not close it.
+	foreignRun []bool
+	// quirks is the document's mode when no doctype opens it: there a table does not close a paragraph.
+	// The model takes a page for quirky only when no doctype came before its first tag: where one came,
+	// it leaves the paragraph to be closed, which counts more.
+	quirks  bool
+	doctype bool
 }
+
+// The modes of a template's rules.
+const (
+	templateFresh uint8 = iota
+	templateInBody
+	templateInTable
+)
 
 // afeItem is an element of the list of active formatting elements, or the marker the parser puts there
 // at a cell, a caption, an applet, a marquee, an object and a template. An element is on the stack while
@@ -60,8 +87,8 @@ var voidTags = map[atom.Atom]bool{
 	atom.Link: true, atom.Meta: true, atom.Param: true, atom.Source: true, atom.Track: true, atom.Wbr: true,
 }
 
-// blockTags are the start tags the parser inserts without remaking anything. A text and every other
-// start tag remake first.
+// blockTags are the start tags the parser inserts without remaking the open formatting elements. A text
+// and every other start tag remake first, each after what it closes.
 var blockTags = map[atom.Atom]bool{
 	atom.Address: true, atom.Article: true, atom.Aside: true, atom.Blockquote: true, atom.Center: true,
 	atom.Details: true, atom.Dialog: true, atom.Dir: true, atom.Div: true, atom.Dl: true, atom.Fieldset: true,
@@ -70,9 +97,9 @@ var blockTags = map[atom.Atom]bool{
 	atom.Summary: true, atom.Ul: true,
 	atom.H1: true, atom.H2: true, atom.H3: true, atom.H4: true, atom.H5: true, atom.H6: true,
 	atom.Pre: true, atom.Listing: true, atom.Form: true, atom.Li: true, atom.Dd: true, atom.Dt: true,
-	atom.Plaintext: true, atom.Table: true, atom.Hr: true, atom.Iframe: true, atom.Select: true,
-	atom.Optgroup: true, atom.Option: true, atom.Textarea: true, atom.Param: true, atom.Source: true,
-	atom.Track: true, atom.Frameset: true,
+	atom.Plaintext: true, atom.Table: true, atom.Hr: true, atom.Iframe: true, atom.Noembed: true,
+	atom.Textarea: true, atom.Param: true, atom.Source: true, atom.Track: true, atom.Frameset: true,
+	atom.Rb: true, atom.Rp: true, atom.Rt: true, atom.Rtc: true,
 	atom.Head: true, atom.Base: true, atom.Basefont: true, atom.Bgsound: true, atom.Link: true,
 	atom.Meta: true, atom.Noframes: true, atom.Script: true, atom.Style: true, atom.Template: true,
 	atom.Title: true, atom.Noscript: true,
@@ -80,6 +107,11 @@ var blockTags = map[atom.Atom]bool{
 
 // closesPTags are the start tags that close an open paragraph first.
 var closesPTags = map[atom.Atom]bool{
+	atom.Address: true, atom.Article: true, atom.Aside: true, atom.Blockquote: true, atom.Center: true,
+	atom.Details: true, atom.Dialog: true, atom.Dir: true, atom.Div: true, atom.Dl: true,
+	atom.Fieldset: true, atom.Figcaption: true, atom.Figure: true, atom.Footer: true, atom.Header: true,
+	atom.Hgroup: true, atom.Main: true, atom.Menu: true, atom.Nav: true, atom.Ol: true, atom.Section: true,
+	atom.Summary: true, atom.Ul: true,
 	atom.P: true, atom.Pre: true, atom.Listing: true, atom.Plaintext: true, atom.Form: true, atom.Hr: true,
 	atom.Xmp: true, atom.Table: true, atom.Li: true, atom.Dd: true, atom.Dt: true,
 	atom.H1: true, atom.H2: true, atom.H3: true, atom.H4: true, atom.H5: true, atom.H6: true,
@@ -98,16 +130,110 @@ var tableTags = map[atom.Atom]bool{
 	atom.Thead: true, atom.Tr: true, atom.Td: true, atom.Th: true,
 }
 
-// push puts an element on the stack of open elements.
-func (l *htmlList) push(tag atom.Atom) { l.oe = append(l.oe, tag) }
+// off is the stack slot of a formatting element that is off the stack for good: the stack may grow past
+// the slot it had, and the element is not back on it.
+const off = int(^uint(0) >> 1)
+
+// specialTags are the parser's special elements — the adoption agency runs once for each one a
+// formatting element has above it on the stack — with SVG's and MathML's, that are so in their namespace.
+var specialTags = map[atom.Atom]bool{
+	atom.Address: true, atom.Applet: true, atom.Area: true, atom.Article: true, atom.Aside: true,
+	atom.Base: true, atom.Basefont: true, atom.Bgsound: true, atom.Blockquote: true, atom.Body: true,
+	atom.Br: true, atom.Button: true, atom.Caption: true, atom.Center: true, atom.Col: true,
+	atom.Colgroup: true, atom.Dd: true, atom.Details: true, atom.Dialog: true, atom.Dir: true,
+	atom.Div: true, atom.Dl: true, atom.Dt: true, atom.Embed: true, atom.Fieldset: true,
+	atom.Figcaption: true, atom.Figure: true, atom.Footer: true, atom.Form: true, atom.Frame: true,
+	atom.Frameset: true, atom.H1: true, atom.H2: true, atom.H3: true, atom.H4: true, atom.H5: true,
+	atom.H6: true, atom.Head: true, atom.Header: true, atom.Hgroup: true, atom.Hr: true, atom.Html: true,
+	atom.Iframe: true, atom.Img: true, atom.Input: true, atom.Keygen: true, atom.Li: true,
+	atom.Link: true, atom.Listing: true, atom.Main: true, atom.Marquee: true, atom.Menu: true,
+	atom.Meta: true, atom.Nav: true, atom.Noembed: true, atom.Noframes: true, atom.Noscript: true,
+	atom.Object: true, atom.Ol: true, atom.P: true, atom.Param: true, atom.Plaintext: true,
+	atom.Pre: true, atom.Script: true, atom.Section: true, atom.Select: true, atom.Source: true,
+	atom.Style: true, atom.Summary: true, atom.Table: true, atom.Tbody: true, atom.Td: true,
+	atom.Template: true, atom.Textarea: true, atom.Tfoot: true, atom.Th: true, atom.Thead: true,
+	atom.Title: true, atom.Tr: true, atom.Track: true, atom.Ul: true, atom.Wbr: true, atom.Xmp: true,
+	atom.Desc: true, atom.Foreignobject: true, atom.Mi: true, atom.Mo: true, atom.Mn: true,
+	atom.Ms: true, atom.Mtext: true, atom.AnnotationXml: true,
+}
+
+// scopeStops are the elements that end the scope in which an end tag looks for its element: a formatting
+// element under one of them is out of the scope of its end tag, and the adoption agency leaves it.
+var scopeStops = []atom.Atom{atom.Applet, atom.Caption, atom.Html, atom.Table, atom.Td, atom.Th, atom.Marquee, atom.Object, atom.Template, atom.Select}
+
+// breakoutTags are the start tags that take the parser out of SVG or MathML: the foreign elements above
+// the root go off the stack, and the tag is handled as HTML.
+var breakoutTags = map[atom.Atom]bool{
+	atom.B: true, atom.Big: true, atom.Blockquote: true, atom.Body: true, atom.Br: true, atom.Center: true,
+	atom.Code: true, atom.Dd: true, atom.Div: true, atom.Dl: true, atom.Dt: true, atom.Em: true,
+	atom.Embed: true, atom.H1: true, atom.H2: true, atom.H3: true, atom.H4: true, atom.H5: true,
+	atom.H6: true, atom.Head: true, atom.Hr: true, atom.I: true, atom.Img: true, atom.Li: true,
+	atom.Listing: true, atom.Menu: true, atom.Meta: true, atom.Nobr: true, atom.Ol: true, atom.P: true,
+	atom.Pre: true, atom.Ruby: true, atom.S: true, atom.Small: true, atom.Span: true, atom.Strong: true,
+	atom.Strike: true, atom.Sub: true, atom.Sup: true, atom.Table: true, atom.Tt: true, atom.U: true,
+	atom.Ul: true, atom.Var: true,
+}
+
+// headTags are the start tags the body's rules hand to the head's: they change no mode.
+var headTags = map[atom.Atom]bool{
+	atom.Base: true, atom.Basefont: true, atom.Bgsound: true, atom.Link: true, atom.Meta: true,
+	atom.Noframes: true, atom.Script: true, atom.Style: true, atom.Template: true, atom.Title: true,
+}
+
+// headingTags are the headings: an end tag of one closes whichever is open, and a start tag of one closes
+// the heading that is the current node.
+var headingTags = map[atom.Atom]bool{
+	atom.H1: true, atom.H2: true, atom.H3: true, atom.H4: true, atom.H5: true, atom.H6: true,
+}
+
+// blockEndTags are the elements whose end tag takes the stack down to them when they are in the scope of
+// the end tag, whatever stands above them that does not end the scope.
+var blockEndTags = map[atom.Atom]bool{
+	atom.Address: true, atom.Article: true, atom.Aside: true, atom.Blockquote: true, atom.Button: true,
+	atom.Center: true, atom.Details: true, atom.Dialog: true, atom.Dir: true, atom.Div: true,
+	atom.Dl: true, atom.Fieldset: true, atom.Figcaption: true, atom.Figure: true, atom.Footer: true,
+	atom.Header: true, atom.Hgroup: true, atom.Listing: true, atom.Main: true, atom.Menu: true,
+	atom.Nav: true, atom.Ol: true, atom.Pre: true, atom.Section: true, atom.Select: true,
+	atom.Summary: true, atom.Ul: true,
+}
+
+// rawTextTags are the start tags after which the tokenizer reads text to the matching end tag — except
+// inside SVG or MathML, where the parser keeps it tokenizing and the content makes elements.
+var rawTextTags = map[atom.Atom]bool{
+	atom.Script: true, atom.Style: true, atom.Title: true, atom.Textarea: true, atom.Xmp: true,
+	atom.Iframe: true, atom.Noembed: true, atom.Noframes: true, atom.Plaintext: true, atom.Noscript: true,
+}
+
+// cut takes the stack of open elements down to n, and puts every formatting element at or above n off
+// the stack for good.
+func (l *htmlList) cut(n int) {
+	for _, at := range l.oe[n:] {
+		if at == atom.Template && len(l.templates) > 0 {
+			l.templates = l.templates[:len(l.templates)-1]
+		}
+	}
+	l.oe, l.foreignRun = l.oe[:n], l.foreignRun[:n]
+	for i := range l.afe {
+		if !l.afe[i].mark && l.afe[i].on >= n {
+			l.afe[i].on = off
+		}
+	}
+}
 
 // above is the topmost slot of a tag with none of stop above it, or -1.
-func (l *htmlList) above(tag atom.Atom, stop ...atom.Atom) int {
+func (l *htmlList) above(tag atom.Atom) int {
 	for i, at := range slices.Backward(l.oe) {
-		if slices.Contains(stop, at) {
-			return -1
-		}
 		if at == tag {
+			return i
+		}
+	}
+	return -1
+}
+
+// topmost is the slot of the topmost of the tags, or -1.
+func (l *htmlList) topmost(tags ...atom.Atom) int {
+	for i, at := range slices.Backward(l.oe) {
+		if slices.Contains(tags, at) {
 			return i
 		}
 	}
@@ -119,22 +245,24 @@ func (l *htmlList) above(tag atom.Atom, stop ...atom.Atom) int {
 func (l *htmlList) popTo(tags ...atom.Atom) bool {
 	for i, at := range slices.Backward(l.oe) {
 		if slices.Contains(tags, at) {
-			l.oe = l.oe[:i]
+			l.cut(i)
 			return true
 		}
 	}
 	return false
 }
 
-// popCell closes a cell: the elements down to and including the topmost cell or caption above the top
-// table go off the stack, and the list is cleared to its marker. With none, nothing moves.
+// popCell closes a cell or a caption: the elements down to and including the topmost cell or caption above
+// the top table or template go off the stack, and the list is cleared to its marker. With none, nothing
+// moves.
 func (l *htmlList) popCell() {
 	for i, at := range slices.Backward(l.oe) {
 		switch at {
-		case atom.Table:
+		case atom.Table, atom.Template:
+			// The table's scope: a cell below it is not the one to close.
 			return
 		case atom.Td, atom.Th, atom.Caption:
-			l.oe = l.oe[:i]
+			l.cut(i)
 			l.clearToMarker()
 			return
 		default:
@@ -142,6 +270,36 @@ func (l *htmlList) popCell() {
 		}
 	}
 }
+
+// foreign is the slot of the lowest SVG or MathML root of the foreign run the stack's top is in — where
+// a start tag is inserted as a foreign element and one of breakoutTags takes the parser out first, the
+// whole run with it — or -1: the top is of HTML, or an integration point, where the HTML rules hold.
+func (l *htmlList) foreign() int {
+	top := len(l.oe) - 1
+	if top < 0 || !l.foreignRun[top] {
+		return -1
+	}
+	switch l.oe[top] {
+	case atom.Foreignobject, atom.Desc, atom.Title, atom.AnnotationXml, atom.Mi, atom.Mo, atom.Mn, atom.Ms, atom.Mtext:
+		// An integration point: the HTML rules hold inside it.
+		return -1
+	default:
+		// Foreign content.
+	}
+	f := top
+	for f > 0 && l.foreignRun[f-1] {
+		f--
+	}
+	return f
+}
+
+// The ends of the scopes an end tag or a start tag's close looks for its element in: the default one, and
+// the button's, the list item's and the table's, each named for what it adds to the default or leaves out.
+var (
+	buttonStops   = append(slices.Clone(scopeStops), atom.Button)
+	listItemStops = append(slices.Clone(scopeStops), atom.Ol, atom.Ul)
+	tableStops    = []atom.Atom{atom.Html, atom.Table, atom.Template}
+)
 
 // clearToMarker takes the list of active formatting elements off up to and including its last marker;
 // with no marker, the whole list goes.
@@ -166,16 +324,18 @@ func (l *htmlList) reconstruct() {
 	if last := l.afe[n-1]; last.mark || last.on < len(l.oe) {
 		return
 	}
+	// Down from the top while the elements are off the stack: the first still open, or the marker, ends it.
 	i := n - 1
-	for i > 0 && !l.afe[i].mark {
+	for i > 0 && !l.afe[i].mark && l.afe[i-1].on >= len(l.oe) {
 		i--
-	}
-	if l.afe[i].mark {
-		i++
 	}
 	for ; i < n; i++ {
 		l.afe[i].on = len(l.oe)
-		l.push(l.afe[i].tag)
+		l.push(l.afe[i].tag, false)
+	}
+	// The count is the whole tail after the last marker: a remake the model's lists do not see — a
+	// shape their rules do not follow — is one of these, and the state stays the parser's.
+	for j := n - 1; j >= 0 && !l.afe[j].mark; j-- {
 		l.rebuilt++
 	}
 }
@@ -196,11 +356,48 @@ func (l *htmlList) addFormatting(tag atom.Atom, key string) {
 	l.afe = append(l.afe, afeItem{tag: tag, key: key, on: len(l.oe) - 1})
 }
 
-// endFormatting takes the topmost formatting element of the tag off the list — the parser's adoption
-// agency does — with every element opened after it, and takes the stack down to it.
+// scopeEndAbove says whether an HTML element that ends the body's scope stands above the slot.
+func (l *htmlList) scopeEndAbove(slot int) bool {
+	for i := slot + 1; i < len(l.oe); i++ {
+		if l.endsScope(i, scopeStops) {
+			return true
+		}
+	}
+	return false
+}
+
+// between is the count of formatting elements on the list whose slots are from a up to b, none of it.
+func (l *htmlList) between(a, b int) int {
+	n := 0
+	for _, it := range l.afe {
+		if !it.mark && it.on >= a && it.on < b {
+			n++
+		}
+	}
+	return n
+}
+
+// endFormatting is what the parser's adoption agency does to the end tag of a formatting element — the
+// last of the tag after the list's last marker:
+//
+//   - Off the stack, it leaves the list, and nothing else moves.
+//   - On the stack under the end of a scope — a table, a cell, a caption, an applet, a marquee, an
+//     object, a template —, the parser leaves the list and the stack as they are.
+//   - On the stack with no special element above it, the stack goes down to it and it alone leaves the
+//     list: the formatting elements opened after it stay on the list, off the stack, to be rebuilt.
+//   - With special elements above it, the agency runs once for each of the first eight. A run remakes
+//     the element, and the first remakes every formatting element between it and the block the run is
+//     for: each a node no token names. Under eight, the last run ends with the stack down to the last
+//     block and the element gone from the list; at eight the remake stays, on the list and on the stack
+//     above the eighth block.
+//
+// With no element of the tag on the list, the tag is any other end tag: the stack goes down to its element.
 func (l *htmlList) endFormatting(tag atom.Atom) {
-	for i := len(l.afe) - 1; i >= 0 && !l.afe[i].mark; i-- {
+	for i := len(l.afe) - 1; i >= 0; i-- {
 		it := l.afe[i]
+		if it.mark {
+			break
+		}
 		if it.tag != tag {
 			continue
 		}
@@ -208,54 +405,152 @@ func (l *htmlList) endFormatting(tag atom.Atom) {
 			l.afe = append(l.afe[:i], l.afe[i+1:]...)
 			return
 		}
-		l.oe = l.oe[:it.on]
-		kept := l.afe[:0]
-		for _, o := range l.afe {
-			if o.mark || o.on < it.on {
-				kept = append(kept, o)
+		if l.scopeEndAbove(it.on) {
+			return
+		}
+		runs, remade, last := 0, 0, it.on
+		for j, at := range l.oe[it.on+1:] {
+			if !specialTags[at] {
+				continue
+			}
+			runs++
+			remade += l.between(last+1, len(l.oe))
+			last = it.on + 1 + j
+			if runs == 8 {
+				break
 			}
 		}
-		l.afe = kept
+		l.rebuilt += runs + remade
+		if runs >= 8 {
+			l.afe[i].on = last + 1
+			return
+		}
+		if runs > 0 {
+			l.cut(last + 1)
+		} else {
+			l.cut(it.on)
+		}
+		l.afe = append(l.afe[:i], l.afe[i+1:]...)
 		return
 	}
-	l.popTo(tag)
+	l.endOther(tag)
 }
 
-// endMarker is an end tag of an element that put a marker on the list: with the element on the stack,
-// the stack goes down to it and the list is cleared to its marker.
+// inScopeOf says whether an element of the tag is open with no end of a scope above it.
+func (l *htmlList) inScopeOf(tag atom.Atom) bool {
+	for i, at := range slices.Backward(l.oe) {
+		if at == tag && !l.foreignRun[i] {
+			return true
+		}
+		if l.endsScope(i, scopeStops) {
+			return false
+		}
+	}
+	return false
+}
+
+// popScoped takes the stack of open elements down to and including the topmost of the tags that has no
+// end of the scope above it — stops are the scope's ends; it says whether there was one.
+func (l *htmlList) popScoped(stops []atom.Atom, tags ...atom.Atom) bool {
+	for i, at := range slices.Backward(l.oe) {
+		if slices.Contains(tags, at) {
+			l.cut(i)
+			return true
+		}
+		if l.endsScope(i, stops) {
+			return false
+		}
+	}
+	return false
+}
+
+// endsScope says whether the element at the slot is an HTML element that ends the scope: a foreign
+// element of the same name ends none.
+func (l *htmlList) endsScope(i int, stops []atom.Atom) bool {
+	return !l.foreignRun[i] && slices.Contains(stops, l.oe[i])
+}
+
+// endOther is any other end tag: the stack goes down to the topmost element of the tag when no special
+// element stands above it — the parser's walk stops at a special element and ignores the tag — and it says
+// whether there was one.
+func (l *htmlList) endOther(tag atom.Atom) {
+	for i, at := range slices.Backward(l.oe) {
+		if at == tag && !l.foreignRun[i] {
+			l.cut(i)
+			return
+		}
+		if specialTags[at] {
+			return
+		}
+	}
+}
+
+// endMarker is an end tag of an element that put a marker on the list: with the element in the scope of
+// its end tag, the stack goes down to it and the list is cleared to its marker; under the end of the
+// scope — a table above it — the parser ignores the tag, and so does the model.
 func (l *htmlList) endMarker(tag atom.Atom) {
-	if l.popTo(tag) {
+	if l.popScoped(scopeStops, tag) {
 		l.clearToMarker()
 	}
 }
 
+// tableRoot is the slot of the table the table's insertion modes hold for — inside a template, of the
+// template, where they hold with it for the table — or -1 where they hold for none.
+func (l *htmlList) tableRoot() int {
+	return max(l.above(atom.Table), l.above(atom.Template))
+}
+
 // tableTag is a start tag of the table's insertion modes: the elements above the table go off the
 // stack, a cell's close clearing the list to its marker; a row is made under an implied body, and a
-// cell made in a row puts a marker on the list. With no table open the tag is an ordinary element.
+// cell made in a row puts a marker on the list; a column gets its group. Inside a template a body and a
+// row are implied as under a table. With no table and no template open the parser ignores the tag.
 func (l *htmlList) tableTag(tag atom.Atom) {
-	t := l.above(atom.Table)
-	if t < 0 {
-		l.reconstruct()
-		if !voidTags[tag] {
-			l.push(tag)
-		}
+	if l.tableRoot() < 0 {
 		return
 	}
 	l.popCell()
+	if t := l.tableRoot(); t < 0 {
+		return
+	}
+	t := l.tableRoot()
 	// What the parser makes before the element: in "in table" a row gets a body (one element) and a cell
 	// a body and a row (two); in "in table body" a cell gets a row; in a row nothing — the cell's close
 	// leaves the row on top, and an element that is neither a row nor a body keeps the table's mode.
 	top := l.oe[len(l.oe)-1]
 	inBody := top == atom.Tbody || top == atom.Thead || top == atom.Tfoot
 	inRow := top == atom.Tr
-	l.oe = l.oe[:t+1]
+	if l.oe[t] == atom.Template {
+		// Inside a template the table's modes hold only while its rules take a table's tag as the
+		// table's: a token of another kind has set the body's mode for it, and the tag is ignored.
+		mode := templateInTable
+		if len(l.templates) > 0 {
+			mode = l.templates[len(l.templates)-1]
+		}
+		if mode == templateInBody {
+			return
+		}
+		if mode == templateFresh && top == atom.Template {
+			switch tag {
+			case atom.Tr, atom.Td, atom.Th, atom.Tbody, atom.Tfoot, atom.Thead:
+				// The template's rules set the mode for the tag — a row's, a cell's or a body's — and
+				// the table makes no body and no row before it.
+				inBody, inRow = true, tag == atom.Td || tag == atom.Th
+			default:
+				// A caption, a column group or a column: as under a table.
+			}
+		}
+		if len(l.templates) > 0 {
+			l.templates[len(l.templates)-1] = templateInTable
+		}
+	}
+	l.cut(t + 1)
 	switch tag {
 	case atom.Tr:
 		if !inBody {
 			l.implied++
 		}
-		l.push(atom.Tbody)
-		l.push(atom.Tr)
+		l.push(atom.Tbody, false)
+		l.push(atom.Tr, false)
 	case atom.Td, atom.Th:
 		if !inRow {
 			l.implied++
@@ -263,110 +558,443 @@ func (l *htmlList) tableTag(tag atom.Atom) {
 		if !inRow && !inBody {
 			l.implied++
 		}
-		l.push(tag)
-		if inRow || !inBody {
-			l.afe = append(l.afe, afeItem{mark: true})
-		}
-	case atom.Caption:
-		l.push(tag)
+		l.push(tag, false)
+		// A cell puts a marker on the list in every mode it is made in.
 		l.afe = append(l.afe, afeItem{mark: true})
+	case atom.Caption:
+		l.push(tag, false)
+		l.afe = append(l.afe, afeItem{mark: true})
+	case atom.Col:
+		// The parser makes a column group for a column, and the group stays open under the column.
+		l.implied++
+		l.push(atom.Colgroup, false)
 	default:
 		if !voidTags[tag] {
-			l.push(tag)
+			l.push(tag, false)
 		}
 	}
 }
 
-// token is one token of the page.
-func (l *htmlList) token(tk *html.Tokenizer, typ html.TokenType) {
+// tableMode is the element the table's modes are in — a caption, a column group, a cell, a row, a body —
+// above the innermost table, or the template, they hold for: the topmost of them, or -1 at the table itself.
+func (l *htmlList) tableMode() int {
+	m := l.topmost(atom.Caption, atom.Colgroup, atom.Td, atom.Th, atom.Tr, atom.Tbody, atom.Tfoot, atom.Thead)
+	if m < l.tableRoot() {
+		return -1
+	}
+	return m
+}
+
+// endTableTag is an end tag of the table's parts, by the mode above the table: in a caption it is ignored;
+// in a column group it closes the group; in a cell, a row or a body it closes the cell, and then the row
+// for the tag of a row, and the body for the tag of a body. A caption's, a column's and a column group's
+// end tag close no cell.
+func (l *htmlList) endTableTag(tag atom.Atom) {
+	if m := l.tableMode(); m >= 0 {
+		switch l.oe[m] {
+		case atom.Caption:
+			// The caption's rules answer its own end tag and the table's alone.
+			return
+		case atom.Colgroup:
+			l.cut(m)
+			return
+		default:
+			// A cell, a row or a body.
+		}
+	}
+	switch tag {
+	case atom.Col, atom.Colgroup:
+		// Ignored in a cell, a row, a body and at the table.
+	default:
+		l.popCell()
+		switch tag {
+		case atom.Tr:
+			l.popScoped(tableStops, atom.Tr)
+		case atom.Tbody, atom.Tfoot, atom.Thead:
+			l.popScoped(tableStops, atom.Tbody, atom.Tfoot, atom.Thead)
+		default:
+			// A cell's own end tag closed the cell and nothing more moves.
+		}
+	}
+}
+
+// closeColumnGroup closes a column group that is the table's mode: the group's rules answer anything but
+// a column, a template and its own end tag by closing it, and a text by keeping its leading whitespace
+// and closing it for the rest.
+func (l *htmlList) closeColumnGroup(text []byte) {
+	if m := l.tableMode(); m >= 0 && l.oe[m] == atom.Colgroup {
+		if text != nil && strings.TrimLeft(string(text), " \t\n\f\r") == "" {
+			return
+		}
+		l.cut(m)
+	}
+}
+
+// inTableScope says whether an element of the tag is open inside the table's scope: no template and no
+// table above it but itself.
+func (l *htmlList) inTableScope(tag atom.Atom) bool {
+	for i, at := range slices.Backward(l.oe) {
+		if at == tag && !l.foreignRun[i] {
+			return true
+		}
+		if l.endsScope(i, tableStops) {
+			return false
+		}
+	}
+	return false
+}
+
+// tableRulesHold says whether the table's rules are the parser's: a table is open, or a template is and
+// its rules are in a table's mode.
+func (l *htmlList) tableRulesHold() bool {
+	t := l.tableRoot()
+	if t < 0 {
+		return false
+	}
+	if l.oe[t] == atom.Table {
+		return true
+	}
+	return len(l.templates) > 0 && l.templates[len(l.templates)-1] == templateInTable
+}
+
+// token is one token of the page, and answers the tag of a start tag — 0 for any other token.
+func (l *htmlList) token(tk *html.Tokenizer, typ html.TokenType) atom.Atom {
+	var started atom.Atom
 	switch typ {
 	case html.ErrorToken, html.CommentToken, html.DoctypeToken:
-		// Nothing is made of them here.
+		// Counted among the tokens that make a node, or made nothing of here.
 	case html.TextToken:
+		l.closeColumnGroup(tk.Raw())
 		l.reconstruct()
 	case html.StartTagToken, html.SelfClosingTagToken:
 		tag, attrs := tagOf(tk)
-		if !blockTags[tag] {
-			l.reconstruct()
+		if tag == atom.Image {
+			tag = atom.Img
+		}
+		started = tag
+		if f := l.foreign(); f >= 0 {
+			if !breakoutTags[tag] && (tag != atom.Font || !fontAttribute(attrs)) {
+				// A foreign element: no rule of the body touches it, and it closes by its own end tag.
+				l.push(tag, true)
+				if typ == html.SelfClosingTagToken {
+					l.cut(len(l.oe) - 1)
+				}
+				return started
+			}
+			l.cut(f)
 		}
 		if tableTags[tag] {
 			l.tableTag(tag)
-			return
+			return started
+		}
+		l.closeColumnGroup(nil)
+		if !headTags[tag] {
+			l.templateBody()
 		}
 		switch tag {
-		case atom.Html, atom.Head, atom.Body:
-			return
-		case atom.Frameset:
-			l.oe = l.oe[:0]
-			return
+		case atom.Html, atom.Head, atom.Body, atom.Frameset:
+			// The first three are merged into the document's own; a frameset is taken only while the page
+			// may still be one, and nothing is inserted under one to be rebuilt: the model keeps the stack.
+			return started
 		case atom.Table:
-			l.popTo(atom.P)
-			l.push(tag)
-			return
+			if l.inTemplateTable() {
+				// Inside a template whose rules are in a table's mode the tag finds no table to close, and
+				// the parser ignores it.
+				return started
+			}
+			if !l.quirks {
+				l.popScoped(buttonStops, atom.P)
+			}
+			if m := l.tableMode(); m >= 0 && !l.foreignRun[m] && (l.oe[m] == atom.Caption || l.oe[m] == atom.Td || l.oe[m] == atom.Th) {
+				// Inside a caption or a cell the body's rules hold: the table goes in there, and the
+				// table's modes hold for it from its own tag.
+				l.push(tag, false)
+				return started
+			}
+			if l.above(atom.Table) >= 0 {
+				// A table inside a table: the cells and the bodies above it go first, then the table.
+				l.popCell()
+				l.popScoped(tableStops, atom.Tbody, atom.Tfoot, atom.Thead)
+				l.popTo(atom.Table)
+			}
+			l.push(tag, false)
+			return started
+		case atom.Col:
+			// Outside a table the parser ignores the tag.
+			return started
 		default:
-			// An ordinary element: what follows.
+			// An element of the body: what follows.
 		}
+		// What the tag closes first, as the body's rules have it.
 		if closesPTags[tag] {
-			l.popTo(atom.P)
+			l.popScoped(buttonStops, atom.P)
 		}
 		switch tag {
 		case atom.Li:
-			l.popTo(atom.Li)
+			l.popKind(atom.Li)
+			l.popScoped(buttonStops, atom.P)
 		case atom.Dd, atom.Dt:
-			l.popTo(atom.Dd, atom.Dt)
+			l.popKind(atom.Dd, atom.Dt)
+			l.popScoped(buttonStops, atom.P)
+		case atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6:
+			if len(l.oe) > 0 && headingTags[l.oe[len(l.oe)-1]] {
+				l.cut(len(l.oe) - 1)
+			}
 		case atom.Option:
-			l.popTo(atom.Option)
+			if l.inScopeOf(atom.Select) {
+				l.generateImplied(atom.Optgroup)
+			} else if l.onTop(atom.Option) {
+				l.cut(len(l.oe) - 1)
+			}
 		case atom.Optgroup:
-			l.popTo(atom.Option, atom.Optgroup)
-		case atom.Rb, atom.Rp, atom.Rt, atom.Rtc:
-			l.popTo(atom.Rb, atom.Rt, atom.Rtc)
+			if l.inScopeOf(atom.Select) {
+				l.generateImplied()
+			} else if l.onTop(atom.Option) {
+				l.cut(len(l.oe) - 1)
+			}
+		case atom.Rb, atom.Rtc:
+			if l.inScopeOf(atom.Ruby) {
+				l.generateImplied()
+			}
+		case atom.Rp, atom.Rt:
+			if l.inScopeOf(atom.Ruby) {
+				l.generateImplied(atom.Rtc)
+			}
 		case atom.Button:
-			l.popTo(atom.Button)
+			if l.inScopeOf(atom.Button) {
+				l.generateImplied()
+				l.popScoped(scopeStops, atom.Button)
+			}
+		case atom.Input:
+			l.popScoped(scopeStops, atom.Select)
+		case atom.Select:
+			if l.popScoped(scopeStops, atom.Select) {
+				// A select inside a select: the tag closes it and inserts nothing.
+				return started
+			}
 		case atom.Nobr:
-			l.popTo(atom.Nobr)
-			l.endFormatting(atom.Nobr)
+			l.reconstruct()
+			if l.inScopeOf(atom.Nobr) {
+				l.endFormatting(atom.Nobr)
+			}
 		case atom.A:
 			l.endFormatting(atom.A)
 		default:
 			// Nothing to close first.
 		}
-		if voidTags[tag] {
-			return
+		if !blockTags[tag] {
+			// The parser remakes the open formatting elements before it inserts, except before a block.
+			l.reconstruct()
 		}
-		l.push(tag)
-		switch {
-		case formattingTags[tag]:
-			l.addFormatting(tag, attrsKey(attrs))
-		case markerTags[tag]:
-			l.afe = append(l.afe, afeItem{mark: true})
+		if voidTags[tag] || tag == atom.Form && l.inTableMode() {
+			// A form inside a table's modes is made and closed at once: it stays on nobody's stack.
+			return started
 		}
-		if typ == html.SelfClosingTagToken {
-			l.oe = l.oe[:len(l.oe)-1]
+		l.push(tag, false)
+		if tag == atom.Math || tag == atom.Svg {
+			// A root of foreign content, from this element up.
+			l.foreignRun[len(l.foreignRun)-1] = true
+		}
+		// A formatting element or a marker goes on the list only where the body's rules hold: inside
+		// SVG or MathML the element is a foreign one, and neither does.
+		if l.foreign() < 0 {
+			switch {
+			case formattingTags[tag]:
+				l.addFormatting(tag, attrsKey(attrs))
+			case markerTags[tag]:
+				l.afe = append(l.afe, afeItem{mark: true})
+			}
+		}
+		if tag == atom.Template {
+			l.templates = append(l.templates, templateFresh)
+		}
+		if typ == html.SelfClosingTagToken && l.foreign() >= 0 {
+			// In foreign content a self-closing tag closes its element; in HTML it closes none.
+			l.cut(len(l.oe) - 1)
 		}
 	case html.EndTagToken:
 		tag, _ := tagOf(tk)
-		if voidTags[tag] {
-			return
+		if tag == atom.Image {
+			tag = atom.Img
 		}
-		inTable := l.above(atom.Table) >= 0
+		if voidTags[tag] && l.foreign() < 0 {
+			// An end tag of an element that cannot be open: the parser makes a br of </br> alone.
+			if tag == atom.Br {
+				l.implied++
+			}
+			return 0
+		}
+		if f := l.foreign(); f >= 0 {
+			// In foreign content the tag closes the top element when it is its own, and else the nearest
+			// element of its name inside the run; otherwise it is for the HTML rules, which take the
+			// foreign run with what they close.
+			if i := l.topmost(tag); i >= f && (i == len(l.oe)-1 || l.foreignRun[i]) {
+				l.cut(i)
+				return 0
+			}
+		}
+		inTable := l.tableRulesHold()
+		if !tableTags[tag] && tag != atom.Table && tag != atom.Template {
+			l.closeColumnGroup(nil)
+		}
 		switch {
-		case tableTags[tag] && inTable:
-			l.popCell()
-			l.popTo(atom.Table)
+		case tag == atom.Caption && inTable:
+			// In a caption the tag closes it and clears the list to its marker; in a cell, a row, a body
+			// and at the table it is ignored.
+			if m := l.tableMode(); m >= 0 && l.oe[m] == atom.Caption {
+				l.popCell()
+				l.templateTable()
+			}
 		case tag == atom.Table && inTable:
-			l.popCell()
-			l.popTo(atom.Table)
-		case tag == atom.Caption && l.above(atom.Caption, atom.Table) >= 0:
-			l.popCell()
-			l.popTo(atom.Table)
+			// A column group or a caption above goes first. A cell goes, with a body of the table and the
+			// table itself, where a table is in the table's scope: without one — a template ends it — a
+			// row and a cell stay, and only a body above the template goes.
+			m := l.tableMode()
+			if m >= 0 {
+				switch l.oe[m] {
+				case atom.Colgroup:
+					l.cut(m)
+				case atom.Caption:
+					l.popCell()
+				default:
+					// A cell, a row or a body.
+				}
+			}
+			if l.inTableScope(atom.Table) {
+				l.popCell()
+				l.popScoped(tableStops, atom.Tbody, atom.Tfoot, atom.Thead)
+				l.popScoped(tableStops, atom.Table)
+			} else {
+				l.popScoped(tableStops, atom.Tbody, atom.Tfoot, atom.Thead)
+			}
+			l.templateTable()
+		case tableTags[tag] && inTable:
+			l.endTableTag(tag)
+			l.templateTable()
+		case tag == atom.P:
+			if !l.popScoped(buttonStops, atom.P) {
+				// No paragraph above a button's scope: the parser inserts an empty one for the tag.
+				l.implied++
+			}
+		case blockEndTags[tag]:
+			l.popScoped(scopeStops, tag)
+		case tag == atom.Li:
+			l.popScoped(listItemStops, tag)
+		case tag == atom.Dd, tag == atom.Dt:
+			l.popScoped(scopeStops, tag)
+		case headingTags[tag]:
+			// The end tag of a heading closes whichever heading is open.
+			l.popScoped(scopeStops, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6)
 		case formattingTags[tag]:
 			l.endFormatting(tag)
+		case tag == atom.Template:
+			if l.popTo(tag) {
+				l.clearToMarker()
+			}
 		case markerTags[tag]:
 			l.endMarker(tag)
 		default:
-			l.popTo(tag)
+			l.endOther(tag)
 		}
 	}
+	return started
+}
+
+// push puts an element on the stack of open elements, foreign — in SVG or MathML — or of HTML.
+func (l *htmlList) push(tag atom.Atom, foreign bool) {
+	l.oe = append(l.oe, tag)
+	l.foreignRun = append(l.foreignRun, foreign)
+}
+
+// onTop says whether the element on the top of the stack is of the tag.
+func (l *htmlList) onTop(tag atom.Atom) bool {
+	return len(l.oe) > 0 && l.oe[len(l.oe)-1] == tag
+}
+
+// popKind is what the tag of a list's item or of a definition closes first: the stack goes down to the
+// topmost element of the tags, unless a special element that is not an address, a div or a paragraph
+// stands above it — there the parser stops and closes nothing.
+func (l *htmlList) popKind(tags ...atom.Atom) {
+	for i, at := range slices.Backward(l.oe) {
+		switch {
+		case slices.Contains(tags, at):
+			l.cut(i)
+			return
+		case at == atom.Address, at == atom.Div, at == atom.P:
+			// Gone through.
+		case specialTags[at]:
+			return
+		}
+	}
+}
+
+// impliedEndTags are the elements the parser closes on its own before it closes another: the top of the
+// stack, one after another.
+var impliedEndTags = map[atom.Atom]bool{
+	atom.Dd: true, atom.Dt: true, atom.Li: true, atom.Optgroup: true, atom.Option: true, atom.P: true,
+	atom.Rb: true, atom.Rp: true, atom.Rt: true, atom.Rtc: true, atom.Tbody: true, atom.Td: true,
+	atom.Tfoot: true, atom.Th: true, atom.Thead: true, atom.Tr: true,
+}
+
+// generateImplied closes the elements the parser closes on its own from the top of the stack, except the
+// tags.
+func (l *htmlList) generateImplied(except ...atom.Atom) {
+	for len(l.oe) > 0 {
+		top := l.oe[len(l.oe)-1]
+		if !impliedEndTags[top] || slices.Contains(except, top) {
+			return
+		}
+		l.cut(len(l.oe) - 1)
+	}
+}
+
+// fontAttribute says whether a font tag names a colour, a face or a size: then it is a formatting element.
+func fontAttribute(attrs []html.Attribute) bool {
+	for _, a := range attrs {
+		switch a.Key {
+		case "color", "face", "size":
+			return true
+		}
+	}
+	return false
+}
+
+// inTemplateTable says whether the innermost template's rules are in a table's mode with no table above
+// it: there a table's tag finds no table to close, and the parser ignores it.
+func (l *htmlList) inTemplateTable() bool {
+	if len(l.templates) == 0 || l.templates[len(l.templates)-1] != templateInTable {
+		return false
+	}
+	t := l.tableRoot()
+	return t >= 0 && l.oe[t] == atom.Template
+}
+
+// inTableMode says whether the parser is in one of the table's modes: a table, or a template whose rules
+// are in a table's mode, is open, and no cell and no caption stands above it.
+func (l *htmlList) inTableMode() bool {
+	return l.tableRulesHold() && l.topmost(atom.Td, atom.Th, atom.Caption) < l.tableRoot()
+}
+
+// templateBody is a start tag of another kind than a table's while the innermost template's rules are
+// still the mode: they set the body's mode for it.
+func (l *htmlList) templateBody() {
+	if len(l.templates) > 0 && l.templates[len(l.templates)-1] == templateFresh {
+		l.templates[len(l.templates)-1] = templateInBody
+	}
+}
+
+// templateTable is the close of a table's element inside a template, or a table's tag inside it: the
+// parser's mode there is a table's, where the table makes a body and a row as under a table.
+func (l *htmlList) templateTable() {
+	if len(l.templates) > 0 {
+		l.templates[len(l.templates)-1] = templateInTable
+	}
+}
+
+// inForeign says whether an SVG or MathML root is open: there the parser keeps the tokenizer from reading
+// raw text after a start tag, and the content of a script, a style or a title makes elements.
+func (l *htmlList) inForeign() bool {
+	return l.above(atom.Svg) >= 0 || l.above(atom.Math) >= 0
 }
 
 // tagOf is a start or an end tag's name and its attributes, as the tokenizer reads them.
@@ -404,23 +1032,63 @@ func attrsKey(attrs []html.Attribute) string {
 	return key.String()
 }
 
-// rebuiltHTML counts the elements the parser makes for no token of its own on the page — the ones it
-// rebuilds and the ones it implies — by the model of a pass of the tokenizer, and stops at room, one
-// over it. No node is made.
-func rebuiltHTML(data []byte, room int) int {
+// leadsWithSpace says whether a text begins with whitespace and goes on.
+func leadsWithSpace(raw []byte) bool {
+	i := 0
+	for i < len(raw) && isSpace(raw[i]) {
+		i++
+	}
+	return i > 0 && i < len(raw)
+}
+
+func isSpace(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\f', '\r':
+		return true
+	}
+	return false
+}
+
+// pageTokens is what one pass of the tokenizer counts of an HTML page, no node made: the tokens that make
+// a node, and the elements the parser makes for no token of its own — rebuilt and implied.
+type pageTokens struct {
+	tokens  int
+	rebuilt int
+}
+
+// countPage makes the pass and stops at limit, one over it: the tokens that make a node are counted as they
+// come, the rebuilt and the implied by the model of the parser's two lists.
+func countPage(data []byte, limit int) (pageTokens, error) {
+	var t pageTokens
 	l := &htmlList{implied: 4}
 	tk := html.NewTokenizer(bytes.NewReader(data))
 	for {
-		switch typ := tk.Next(); typ {
-		case html.ErrorToken:
-			return l.rebuilt + l.implied
-		case html.CommentToken, html.DoctypeToken:
-			// Neither makes an element.
-		case html.StartTagToken, html.SelfClosingTagToken, html.EndTagToken, html.TextToken:
-			l.token(tk, typ)
-			if l.rebuilt+l.implied > room {
-				return l.rebuilt + l.implied
+		typ := tk.Next()
+		if typ == html.DoctypeToken {
+			l.doctype = true
+		}
+		if typ == html.StartTagToken || typ == html.TextToken || typ == html.EndTagToken {
+			l.quirks = !l.doctype
+		}
+		if typ != html.ErrorToken {
+			if typ != html.EndTagToken {
+				t.tokens++
+				if typ == html.TextToken && l.onTop(atom.Colgroup) && leadsWithSpace(tk.Raw()) {
+					// Under a column group the leading whitespace is one text node and the rest another.
+					t.tokens++
+				}
 			}
+			if tag := l.token(tk, typ); rawTextTags[tag] && l.inForeign() {
+				// Inside SVG or MathML the parser keeps the tokenizer reading tags.
+				tk.NextIsNotRawText()
+			}
+		}
+		t.rebuilt = l.rebuilt + l.implied
+		if typ == html.ErrorToken {
+			return t, nil
+		}
+		if t.tokens+t.rebuilt > limit {
+			return t, &treeError{what: "nodes", got: t.tokens + t.rebuilt, max: limit}
 		}
 	}
 }
