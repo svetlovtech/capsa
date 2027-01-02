@@ -402,6 +402,30 @@ func TestAnAttemptGivesBackOnlyWhatItTook(t *testing.T) {
 		}
 		require.True(t, spentKeys(th, "login:alice"), "the late failure is not lost")
 	})
+	t.Run("a late failure is counted in a map full of ended windows", func(t *testing.T) {
+		th, clock := newTh()
+		late := admit(t, th, "login:alice")
+		// The map grows to the sweep's size while the attempt waits, and the windows end.
+		for i := range throttleSweep - 1 {
+			th.fail("login:fill-" + time.Duration(i).String())
+		}
+		clock.at = clock.at.Add(loginWindow)
+		// A later attempt sweeps the ended windows out — the key of the first among them — and live
+		// ones fill the map to its cap again.
+		spent, _, _ := th.begin("login:another")
+		require.False(t, spent)
+		require.Equal(t, 1, th.size(), "the sweep took the ended windows out, the attempt's key with them")
+		fillTheCap(th)
+		require.Equal(t, throttleCap, th.size())
+		// The windows end with no door between them and the failure: the map is full of ended windows.
+		clock.at = clock.at.Add(loginWindow)
+		th.failed(late)
+		require.Equal(t, 1, th.size(), "the ended windows were swept, and the failure went in")
+		for range loginFailures - 1 {
+			admit(t, th, "login:alice")
+		}
+		require.True(t, spentKeys(th, "login:alice"), "the late failure is not lost: the window is spent by its four")
+	})
 	t.Run("a success forgets the failures and its own count, and the attempts in flight keep theirs", func(t *testing.T) {
 		th, _ := newTh()
 		keys := loginKeys(fixtureAlice, "10.0.0.1")

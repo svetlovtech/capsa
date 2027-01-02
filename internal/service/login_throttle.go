@@ -157,11 +157,13 @@ func (t *loginThrottle) release(a loginAttempt) {
 
 // failed is an attempt of begin that ended as a failure: what it took stands as a failure of the window
 // it took it from. A window that is not the attempt's — it ended while the password was verified — gets
-// the failure where it happens, as fail counts it: a failure is never lost for being late.
+// the failure where it happens, as fail counts it — the map swept first, as fail sweeps it, so that a
+// full map of ended windows does not refuse the count: a failure is never lost for being late.
 func (t *loginThrottle) failed(a loginAttempt) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
+	t.sweep(now)
 	for i := range a.keys {
 		k := a.keys[i]
 		if f, ok := t.own(now, a, i); ok {
