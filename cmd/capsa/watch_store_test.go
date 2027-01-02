@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,15 +37,16 @@ func syncSetup(t *testing.T) *watchStand {
 	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
 	require.Equal(t, exitOK, code, out.stderr)
 	st.door.mu.Lock()
-	st.door.feeds, st.door.exports, st.door.hits = nil, nil, 0
+	st.door.feeds, st.door.exports, st.door.hits, st.door.asks = nil, nil, 0, 0
 	st.door.mu.Unlock()
 	return st
 }
 
 const (
-	byAgent    = "---\ntype: Document\n---\n# A\n\nChanged by an agent over MCP.\n"
-	byPerson   = "---\ntype: Document\n---\n# A\n\nChanged by the person in the folder.\n"
-	newInStore = "---\ntype: Document\n---\n# C\n\nStored by an agent.\n"
+	byAgent     = "---\ntype: Document\n---\n# A\n\nChanged by an agent over MCP.\n"
+	byPerson    = "---\ntype: Document\n---\n# A\n\nChanged by the person in the folder.\n"
+	newInStore  = "---\ntype: Document\n---\n# C\n\nStored by an agent.\n"
+	lateInStore = "---\ntype: Document\n---\n# D\n\nStored by an agent, later.\n"
 )
 
 // The store → the folder, the feed first. A concept the store holds and the folder lacks is written; one
@@ -246,6 +249,88 @@ func TestWatchTakesFromTheStore(t *testing.T) {
 		assert.False(t, there, "and never as an export names one")
 		st.close()
 	})
+}
+
+// The cursor moves when the export succeeded, and not before. A pass whose export fails after the feed named
+// a change writes no state, and the watch's own cursor stands where the state's was: the pass after, on the
+// same watch, reads the feed from the same place and asks the export for the same window — a change the feed
+// named is not lost until the base changes again. The same holds after a base's move, when the whole export
+// the 409 made the watch ask is what fails. A pass whose export is whole moves the cursor to the head the
+// export named, and the pass after asks no export.
+func TestWatchTakesTheStoreAgainAfterAFailedExport(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// refused is the ask of the export the door refuses with 503; 0 is none.
+		refused int
+		// moved stands for the base's move into a database of its own before the change: the export's door
+		// refuses the cursor, and the watch asks the export whole.
+		moved bool
+	}{
+		{"the export refused once: the pass after asks for the same window", 1, false},
+		{"the export whole: the cursor is the head it named", 0, false},
+		{"the base moved and the whole export refused once: both are asked again", 2, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st := syncSetup(t)
+			// The state's cursor at a head: the store changed once, and a pass brought it.
+			st.door.hold(t, map[string]string{"c.md": newInStore}, nil)
+			code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+			require.Equal(t, exitOK, code, out.stderr)
+			before, _ := stateOf(t, st.statePath())
+			require.NotZero(t, before.Cursor, "the state's cursor stands at a head")
+			if tt.moved {
+				st.door.move()
+			}
+			// The store changes again: one row above the cursor, the move's beside it when the base moved.
+			st.door.hold(t, map[string]string{"d.md": lateInStore}, nil)
+			st.door.mu.Lock()
+			head, since := st.door.head, strconv.FormatInt(before.Cursor, 10)
+			st.door.exports = nil
+			if tt.refused > 0 {
+				st.door.exportDown = map[int]bool{tt.refused: true}
+			}
+			st.door.mu.Unlock()
+			w := st.watchOf(t, false, "")
+			// What one pass asks of the export: the window since the cursor, and the whole of the base
+			// after the move's 409.
+			asks := []string{since}
+			if tt.moved {
+				asks = append(asks, "")
+			}
+
+			_, err := w.pass(context.Background(), false)
+			if tt.refused > 0 {
+				require.Error(t, err, "the export's refusal ends the pass")
+				assert.Contains(t, err.Error(), "503")
+				after, ok := stateOf(t, st.statePath())
+				require.True(t, ok)
+				assert.Equal(t, before, after, "the state stands: the pass is taken again")
+				assert.Equal(t, before.Cursor, w.state.Cursor, "and so does the watch's own cursor")
+				_, there := st.textOf(t, "d.md")
+				assert.False(t, there, "nothing of the refused export is written")
+				assert.Equal(t, asks, st.door.exports, "the refused pass asked what it asks")
+				asks = append(slices.Clone(asks), asks...)
+				st.door.mu.Lock()
+				st.door.exportDown = nil
+				st.door.mu.Unlock()
+				_, err = w.pass(context.Background(), false)
+			}
+			got, there := st.textOf(t, "d.md")
+			assert.True(t, there, "the change the feed named is in the folder")
+			assert.Equal(t, lateInStore, got)
+			assert.Equal(t, asks, st.door.exports, "the export is asked again for the same window, and no other")
+			require.NoError(t, err)
+			state, ok := stateOf(t, st.statePath())
+			require.True(t, ok)
+			assert.Equal(t, head, state.Cursor, "the cursor is the head of the export")
+
+			// The pass after: nothing changed, and no export is asked.
+			_, err = w.pass(context.Background(), false)
+			assert.ErrorContains(t, err, "nothing to send")
+			assert.Equal(t, asks, st.door.exports, "the pass after asks no export")
+			st.close()
+		})
+	}
 }
 
 // A base that moved into a database of its own: the export's door refuses every cursor below the move — a

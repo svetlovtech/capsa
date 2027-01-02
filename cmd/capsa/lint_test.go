@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -386,6 +388,96 @@ func TestLintFixDirectory(t *testing.T) {
 	out, err = cliRun(t, cmdLint, flagDir, root, "--fix")
 	require.NoError(t, err, "nothing left to fix: a dry run exits 0")
 	assert.NotContains(t, out, "would fix")
+}
+
+// A fix is written whole or not at all: the bytes go to a temporary file beside the original and a
+// rename moves them over, so a write that fails midway leaves the person's file byte for byte as
+// it was, and no temporary file is left beside it — whichever file the failed write was.
+func TestAFailedFixWriteLeavesTheFileWhole(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	before := treeOf(t, root)
+	require.Len(t, before, 3)
+
+	orig := writeFixed
+	writeFixed = func(f *os.File, content []byte) (int, error) {
+		n, _ := f.Write(content[:min(4, len(content))]) // the first bytes go through; then the disk gives out
+		return n, io.ErrShortWrite
+	}
+	defer func() { writeFixed = orig }()
+
+	_, err := cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.Error(t, err, "the failed write is answered")
+	assert.Contains(t, err.Error(), "lint: write")
+	assert.Equal(t, before, treeOf(t, root), "the bundle holds what it held: every file byte for byte, no temporary file")
+}
+
+// A fix that succeeds lands whole and with the file's mode: the fixed bytes are renamed over the
+// original, whose mode is set on the temporary file after the creation, which the umask cuts. The mode
+// compared is the one the filesystem gave the file, read back after the chmod: Windows keeps one bit of
+// a mode, whether the file is writable, and reports the rest as 0666.
+func TestAFixKeepsTheFilesMode(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	indexInfo, err := os.Stat(filepath.Join(root, "index.md"))
+	require.NoError(t, err)
+	a := filepath.Join(root, "concepts", "a.md")
+	require.NoError(t, os.Chmod(a, 0o640))
+	aInfo, err := os.Stat(a)
+	require.NoError(t, err)
+
+	_, err = cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.NoError(t, err, "the fixed bundle lints without errors")
+
+	assert.Contains(t, readFixture(t, root, "concepts/a.md"), "title: A heading, to become the title\n")
+	for p, want := range map[string]fs.FileMode{"concepts/a.md": aInfo.Mode().Perm(), "index.md": indexInfo.Mode().Perm()} {
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(p)))
+		require.NoError(t, err)
+		assert.Equal(t, want, info.Mode().Perm(), "%s keeps its mode", p)
+	}
+}
+
+// A temporary file's name is this write's alone: a file of the bundle's own that is named as one, or
+// ends as one, is not taken for a leftover and removed when the file beside it is fixed.
+func TestAFixLeavesAFileNamedLikeItsTemporaryAlone(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	const own = "the person's own file, named as a leftover\n"
+	named := map[string]string{
+		"a.md" + lintTempSuffix:                      own,
+		lintTempPrefix + "00000000" + lintTempSuffix: own, // a temporary file's exact name
+	}
+	for n, content := range named {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "concepts", n), []byte(content), 0o644))
+	}
+
+	_, err := cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.NoError(t, err, "the fixed bundle lints without errors")
+
+	assert.Contains(t, readFixture(t, root, "concepts/a.md"), "title: A heading, to become the title\n")
+	for n := range named {
+		assert.Equal(t, own, readFixture(t, root, "concepts/"+n), "%s is the person's still", n)
+	}
+}
+
+// A fix reaches a file whose name is as long as the filesystem admits: the temporary file's name is
+// fixed and short, not grown from the original's. Ext4, APFS and NTFS give a name 255 bytes at most;
+// a temporary name twenty bytes longer than a 240-byte original was refused as too long, and the fix
+// of that file failed before a byte was written.
+func TestAFixReachesAFileWhoseNameFillsTheLimit(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.CopyFS(root, os.DirFS(fixtureFixable)))
+	long := strings.Repeat("a", 236) + ".md" // 240 bytes
+	require.NoError(t, os.Rename(filepath.Join(root, "concepts", "a.md"), filepath.Join(root, "concepts", long)))
+	index, err := os.ReadFile(filepath.Join(root, "index.md"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "index.md"), bytes.Replace(index, []byte("concepts/a.md"), []byte("concepts/"+long), 1), 0o644))
+
+	_, err = cliRun(t, cmdLint, flagDir, root, "--fix", "--yes")
+	require.NoError(t, err, "the fixed bundle lints without errors")
+
+	assert.Contains(t, readFixture(t, root, "concepts/"+long), "title: A heading, to become the title\n")
+	assert.Len(t, treeOf(t, root), 3, "no temporary file is left beside it")
 }
 
 func readFixture(t *testing.T, root, p string) string {
