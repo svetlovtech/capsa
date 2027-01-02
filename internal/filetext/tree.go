@@ -34,6 +34,13 @@ const (
 const (
 	nodeAlloc  = 320
 	tokenAlloc = 9
+
+	// backstopAt is how many trees at the bound the process may allocate while one page is parsed before
+	// the parse is stopped as over the bound. The page's own size is known before the parse — its tokens
+	// and the elements it rebuilds are counted from its bytes — so the allocation is the host's last line
+	// for a shape the count does not follow, at a level a neighbour does not reach inside one parse: it
+	// would have to allocate 1.3 GB there to be taken for the page.
+	backstopAt = 4
 )
 
 // ErrTreeBound is answered for a document whose tree is over one of the package's bounds: its depth or its
@@ -88,10 +95,13 @@ func countHTML(data []byte, limit int) (htmlTokens, error) {
 
 // parseReader is the page as the HTML parser reads it. Between the parser's reads it asks the caller's
 // context, and it stops the parser — by the error the parser answers as it is — when the process has
-// allocated what a tree at the bound costs, with the page's longest token held beside it. The parser
-// rebuilds the formatting elements a page reopens: 492 KB of a page make 10,225,750 nodes that way
-// (2026-01-01), and no count of tokens sees them — the bytes the tree costs do. The allocation is the
-// process's, so a neighbour that allocates a tree's budget during one read is counted as the page's.
+// allocated backstopAt trees at the bound, the page's longest token held beside each. A page is bounded
+// before its parse (readHTML): its tokens and the elements it rebuilds are counted from its bytes, and
+// the parse is what makes the nodes the count allowed. The count is a model of the parser's common
+// shapes; a shape it does not follow can rebuild more — 492 KB of a page made 10,225,750 nodes that
+// way (2026-01-01) — and the allocation is what stops that. It is the process's, so it is not the page's
+// measure: a neighbour that allocates inside one read is counted with the page, and backstopAt is what
+// keeps a neighbour's tree's budget from being taken for the page's.
 type parseReader struct {
 	// ask is the caller's context's Err.
 	ask    func() error
@@ -104,7 +114,7 @@ type parseReader struct {
 
 // newParseReader makes the reader of a page for the parser.
 func newParseReader(ctx context.Context, data []byte, longest uint64) *parseReader {
-	p := &parseReader{ask: ctx.Err, data: data, budget: uint64(maxTreeNodes)*nodeAlloc + longest*uint64(tokenAlloc), sample: []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}}
+	p := &parseReader{ask: ctx.Err, data: data, budget: backstopAt * (uint64(maxTreeNodes)*nodeAlloc + longest*uint64(tokenAlloc)), sample: []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}}
 	metrics.Read(p.sample)
 	p.start = p.sample[0].Value.Uint64()
 	return p

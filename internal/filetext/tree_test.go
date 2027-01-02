@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/html"
 )
 
 // nestXML is a document part whose tree holds n elements under a root that is closed: nested one in the
@@ -126,8 +127,9 @@ func TestTheTokensOfAPageAreCountedToTheBound(t *testing.T) {
 
 // An HTML page's tree is bounded as a document's: a page of more tokens than the bound is refused before
 // a node is made; a page that makes the parser rebuild its formatting elements until the tree is ten
-// times the bound is stopped at the bound's memory; a nest between the package's bound and the parser's
-// own is measured and refused; a nest past the parser's own limit is the parser's error, and no walk.
+// times the bound — from three elements as from five hundred — is refused before a node is made too, by
+// the count of the rebuilt elements; a nest between the package's bound and the parser's own is measured
+// and refused; a nest past the parser's own limit is the parser's error, and no walk.
 func TestAnHTMLTreeIsBoundedInNodesAndDepth(t *testing.T) {
 	cases := []struct {
 		name string
@@ -135,6 +137,8 @@ func TestAnHTMLTreeIsBoundedInNodesAndDepth(t *testing.T) {
 		want treeError
 	}{
 		{"a page of 1,200,000 elements", strings.Repeat("<p>a", 600_000), treeError{what: "nodes", got: maxTreeNodes + 1, max: maxTreeNodes}},
+		{"a page that rebuilds 3 formatting elements 200,000 times", theReopeningPage(3, 200_000), treeError{what: "nodes", max: maxTreeNodes}},
+		{"a page that rebuilds 10 formatting elements 100,000 times", theReopeningPage(10, 100_000), treeError{what: "nodes", max: maxTreeNodes}},
 		{"a page that rebuilds 500 formatting elements 20,000 times", theReopeningPage(500, 20_000), treeError{what: "nodes", max: maxTreeNodes}},
 		{"a nest of 300 levels", strings.Repeat("<b>", 300) + "x", treeError{what: "levels", got: 303, max: maxTreeDepth}},
 	}
@@ -172,4 +176,99 @@ func TestAReaderAsksTheCallersContextAsItReads(t *testing.T) {
 	_, err = readHTML(ctx, nil, &source{name: "x", mediaType: "text/html", data: []byte(page), size: int64(len(page))})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// The count is not below the parser's: on a reopening page, a table of rows and cells, and a page of
+// blocks, the nodes the parser makes stand at or under the tokens plus the count, whatever the sizes —
+// the count may count more than the parser makes, never fewer, or a page would pass the door and be
+// left to the allocation.
+func TestTheRebuiltCountIsNotBelowTheParsers(t *testing.T) {
+	pages := []string{"<table><tr><td>a</td><td>b<tr><td>c", "<table><tbody><tr><td>a</td></tr><tr><td>b</table>"}
+	for _, c := range []struct{ k, m int }{{3, 50}, {10, 50}, {3, 3}, {1, 20}, {1, 0}} {
+		pages = append(pages, theReopeningPage(c.k, c.m))
+	}
+	for _, page := range pages {
+		data := []byte(page)
+		tokens, err := countHTML(data, maxTreeNodes)
+		require.NoError(t, err)
+		estimate := tokens.nodes + rebuiltHTML(data, maxTreeNodes)
+		doc, err := html.Parse(bytes.NewReader(data))
+		require.NoError(t, err)
+		made, _ := htmlBounds(doc)
+		assert.LessOrEqual(t, made, estimate, "a page of %d bytes: the parser made %d nodes, the count allows %d", len(page), made, estimate)
+	}
+}
+
+// The real page stands under the count: the DOM Standard's tokens and its rebuilt elements are under the
+// bound, as its 69,920 nodes are.
+func TestTheRealPageStandsUnderTheCount(t *testing.T) {
+	data := theRealPage(t)
+	tokens, err := countHTML(data, maxTreeNodes)
+	require.NoError(t, err)
+	rebuilt := rebuiltHTML(data, maxTreeNodes)
+	t.Logf("the DOM Standard page: %d tokens that make a node, %d elements counted as rebuilt", tokens.nodes, rebuilt)
+	assert.LessOrEqual(t, tokens.nodes+rebuilt, maxTreeNodes)
+}
+
+// aNeighbourAllocates makes the bytes the process has allocated grow by n, as a busy neighbour does: in
+// chunks dropped as they are made, so nothing is held.
+func aNeighbourAllocates(n uint64) {
+	for ; n > 0; n -= min(n, 1<<20) {
+		chunk := make([]byte, min(n, 1<<20))
+		chunk[0] = 1
+		runtime.KeepAlive(chunk)
+	}
+}
+
+// A neighbour's allocation is not the page's. The page is bounded before its parse, by its own tokens
+// and its rebuilt elements; what the process allocates meanwhile is the host's last line, at backstopAt
+// trees at the bound: a neighbour that allocates two trees' budgets between two of the parser's reads —
+// more than the page costs, and enough to have refused it when the allocation was the page's measure —
+// stops nothing, and one that allocates past backstopAt trees stops the parse. A valid page read beside
+// the first is read whole.
+func TestANeighbourSAllocationIsNotThePages(t *testing.T) {
+	const page = "<p>a paragraph</p>\n"
+	data := []byte(strings.Repeat(page, 5_000))
+	room := uint64(maxTreeNodes) * nodeAlloc
+
+	p := newParseReader(t.Context(), data, 0)
+	buf := make([]byte, 4096)
+	_, err := p.Read(buf)
+	require.NoError(t, err, "the parser's first read")
+	aNeighbourAllocates(2 * room)
+	_, err = p.Read(buf)
+	require.NoError(t, err, "two trees at the bound beside it are the neighbour's, not the page's")
+	if rest := int64(backstopAt)*int64(room) + 1<<20 - int64(2*room); rest > 0 {
+		aNeighbourAllocates(uint64(rest))
+	}
+	_, err = p.Read(buf)
+	var over *treeError
+	require.ErrorAs(t, err, &over, "the last line: past backstopAt trees the parse is stopped")
+	assert.Equal(t, treeError{what: "nodes", max: maxTreeNodes}, *over)
+
+	ctx := &allocatingContext{Context: t.Context(), bytes: 2 * room}
+	d, err := New(Options{}).Read(ctx, "x.html", "text/html", bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err, "a valid page beside a neighbour is read")
+	assert.Equal(t, uint64(2)*room, ctx.spent, "and the neighbour allocated inside the parse, after the door's ask")
+	assert.GreaterOrEqual(t, ctx.asks, 3, "the reader asked inside the parse")
+	assert.True(t, strings.HasPrefix(d.Text, "a paragraph"), "and the text was read")
+}
+
+// allocatingContext is a caller's context that stands for a neighbour: the door asks it once before the
+// read and the reader asks it between the parser's reads; on the second ask — inside the parse, where
+// the reader measures the process — it allocates its bytes.
+type allocatingContext struct {
+	context.Context
+	bytes uint64
+	spent uint64
+	asks  int
+}
+
+func (c *allocatingContext) Err() error {
+	c.asks++
+	if c.asks >= 2 && c.spent < c.bytes {
+		aNeighbourAllocates(c.bytes - c.spent)
+		c.spent = c.bytes
+	}
+	return c.Context.Err()
 }

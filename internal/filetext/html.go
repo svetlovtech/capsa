@@ -17,11 +17,15 @@ import (
 // is counted, and said once.
 //
 // The page's tree is bounded as any document's (tree.go): its tokens are counted
-// before a node is made, the parser is stopped at the memory of a tree at the
-// bound, and the tree that stands is measured — nodes and depth — before a walk
-// of this file goes into it. The walks recurse a level; none goes deeper than
-// maxTreeDepth, and the text a nest of inline elements rebuilds a level is
-// bounded with it.
+// before a node is made, and so are the elements the parser would rebuild — from
+// the tokens alone, by a model of the parser's open elements and of its list of
+// active formatting elements; a page whose tree is over the bound with them is
+// refused before its parse, and no allocation elsewhere in the process is its
+// measure. What the parse allocates is the host's last line, at backstopAt trees
+// at the bound, for a shape the model does not follow; the tree that stands is
+// measured — nodes and depth — before a walk of this file goes into it. The
+// walks recurse a level; none goes deeper than maxTreeDepth, and the text a nest
+// of inline elements rebuilds a level is bounded with it.
 func readHTML(ctx context.Context, _ *Reader, src *source) (*draft, error) {
 	tokens, err := countHTML(src.data, maxTreeNodes)
 	if err != nil {

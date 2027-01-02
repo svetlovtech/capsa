@@ -10,15 +10,18 @@ import (
 )
 
 // A pass of the tokenizer models the two lists the parser keeps beside the tree — the open elements and
-// the active formatting elements — and counts the elements the parser rebuilds: before a text or an
-// element that is not a block the parser remakes every formatting element the page left open and has
-// since closed, and a remake is a node no count of tokens sees. The model follows the parser's rules for
-// the common shapes — where an element is pushed, where it is popped, where the list is cleared to its
-// marker, and the Noah's Ark clause of three alike — and errs towards the larger count where it does not:
-// a pop the model makes that the parser does not leaves more elements off the stack to be rebuilt, and
-// a remake counts every element after the last marker, the most the parser remakes, which stops at the
-// nearest one still open. The count is an upper bound of those shapes; a shape the model does not follow
-// can rebuild more than it counts, and that is what the reader's last line is for (parseReader).
+// the active formatting elements — and counts the elements the parser makes for no token of its own:
+// before a text or an element that is not a block the parser remakes every formatting element the page
+// left open and has since closed, and a remake is a node no count of tokens sees; the document and its
+// html, head and body, and a table's body and row are made where no token names them. The model follows
+// the parser's rules for the common shapes — where an element is pushed, where it is popped, where the
+// list is cleared to its marker, and the Noah's Ark clause of three alike — and errs towards the larger
+// count where it does not: a pop the model makes that the parser does not leaves more elements off the
+// stack to be rebuilt, and a remake counts every element after the last marker, the most the parser
+// remakes, which stops at the nearest one still open. The count is an upper bound of those shapes; a
+// shape the model does not follow — a table nested in a cell, the contents of a select — can rebuild more
+// than it counts (a cell outside a row puts no marker on the list, as in the parser), and that is what
+// the reader's last line is for (parseReader).
 type htmlList struct {
 	// oe is the open elements, the top last.
 	oe []atom.Atom
@@ -26,6 +29,10 @@ type htmlList struct {
 	afe []afeItem
 	// rebuilt is what the model has counted as remade.
 	rebuilt int
+	// implied is the elements the parser makes for no token: the document and its html, head and body
+	// (four, the most a page's own tokens for them add up to with them), and the table's body and row it
+	// makes for a cell or a row that comes without one.
+	implied int
 }
 
 // afeItem is an element of the list of active formatting elements, or the marker the parser puts there
@@ -237,14 +244,29 @@ func (l *htmlList) tableTag(tag atom.Atom) {
 		return
 	}
 	l.popCell()
+	// What the parser makes before the element: in "in table" a row gets a body (one element) and a cell
+	// a body and a row (two); in "in table body" a cell gets a row; in a row nothing — the cell's close
+	// leaves the row on top, and an element that is neither a row nor a body keeps the table's mode.
+	top := l.oe[len(l.oe)-1]
+	inBody := top == atom.Tbody || top == atom.Thead || top == atom.Tfoot
+	inRow := top == atom.Tr
 	l.oe = l.oe[:t+1]
 	switch tag {
 	case atom.Tr:
+		if !inBody {
+			l.implied++
+		}
 		l.push(atom.Tbody)
 		l.push(atom.Tr)
 	case atom.Td, atom.Th:
+		if !inRow {
+			l.implied++
+		}
+		if !inRow && !inBody {
+			l.implied++
+		}
 		l.push(tag)
-		if l.oe[len(l.oe)-2] == atom.Tr {
+		if inRow || !inBody {
 			l.afe = append(l.afe, afeItem{mark: true})
 		}
 	case atom.Caption:
@@ -378,19 +400,20 @@ func attrsKey(attrs []html.Attribute) string {
 	return key.String()
 }
 
-// rebuiltHTML counts the elements the parser rebuilds on the page, by the model of a pass of the
-// tokenizer, and stops at room, one over it. No node is made.
+// rebuiltHTML counts the elements the parser makes for no token of its own on the page — the ones it
+// rebuilds and the ones it implies — by the model of a pass of the tokenizer, and stops at room, one
+// over it. No node is made.
 func rebuiltHTML(data []byte, room int) int {
-	l := &htmlList{}
+	l := &htmlList{implied: 4}
 	tk := html.NewTokenizer(bytes.NewReader(data))
 	for {
 		switch typ := tk.Next(); typ {
 		case html.ErrorToken:
-			return l.rebuilt
-		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken, html.TextToken:
+			return l.rebuilt + l.implied
+		case html.StartTagToken, html.SelfClosingTagToken, html.EndTagToken, html.TextToken:
 			l.token(tk, typ)
-			if l.rebuilt > room {
-				return l.rebuilt
+			if l.rebuilt+l.implied > room {
+				return l.rebuilt + l.implied
 			}
 		}
 	}
