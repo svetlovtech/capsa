@@ -215,9 +215,11 @@ func refusedMine(login string) error {
 // store holds its hash alone — and the session. The throttle is asked first, and an attempt it admits is
 // counted from that moment: a burst of logins begun together runs no more than the rule's number of
 // verifications of a password under one name or from one peer, and the rest is refused before the store
-// is asked and the password hashed. A failure leaves what it took, a success forgets the count of its
-// keys, and an attempt that ends as neither — the store's error, or the right password of a user who is
-// closed out — gives it back. A refusal is one read and one audit row of its own, with its reason:
+// is asked and the password hashed. What an attempt took is its own until it ends: a failure keeps it, a
+// success forgets the failures of its keys and gives back its own — the attempts still being verified
+// keep theirs — and an attempt that ends as neither — the store's error, or the right password of a user
+// who is closed out — gives it back, to the window it took it from and to no other. A refusal is one read
+// and one audit row of its own, with its reason:
 // `password`, `disabled` or `throttled`; peer is the caller's address ("" for none). The reason
 // `throttled` is written once a window for a key refused in it — the first refusal of the window — and
 // the refusals after it, inside the window, write none: a caller that keeps trying behind a proxy grows
@@ -229,20 +231,22 @@ func refusedMine(login string) error {
 func (c *console) Login(ctx context.Context, login, password, peer string) (string, *store.Session, error) {
 	const op = "login"
 	keys := loginKeys(login, peer)
-	if spent, first := c.throttle.begin(keys...); spent {
+	spent, first, a := c.throttle.begin(keys...)
+	if spent {
 		if first {
 			c.auditRefused(ctx, "", "throttled", peer)
 		}
 		return "", nil, ErrLoginThrottled
 	}
 	refused := func(reason string, actor string) error {
+		c.throttle.failed(a)
 		c.auditRefused(ctx, actor, reason, peer)
 		return ErrBadLogin
 	}
 	// Neither a failure nor a session — the store that failed, or the right password of a user who is
-	// closed out: the attempt gives back the count it took, as one that never began.
+	// closed out: the attempt gives back what it took, as one that never began.
 	uncounted := func(err error) error {
-		c.throttle.release(keys...)
+		c.throttle.release(a)
 		return err
 	}
 	login = normalizeLogin(login)
@@ -276,7 +280,7 @@ func (c *console) Login(ctx context.Context, login, password, peer string) (stri
 		return "", nil, uncounted(wrap(op, err))
 	}
 	sess.Hash = "" // the store's key stays the store's
-	c.throttle.forget(keys...)
+	c.throttle.forget(a)
 	return token, sess, nil
 }
 

@@ -153,7 +153,7 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 	t.Run("a success forgets the count of its keys", func(t *testing.T) {
 		th, _ := newTh()
 		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
-		th.forget(loginKeys(fixtureAlice, "10.0.0.1")...)
+		th.forget(loginAttempt{keys: loginKeys(fixtureAlice, "10.0.0.1")})
 		require.False(t, spentKeys(th, "login:alice"))
 		require.False(t, spentKeys(th, "peer:10.0.0.1"))
 	})
@@ -316,7 +316,7 @@ func TestLoginThrottleAnswersTheFirstRefusalOfAWindow(t *testing.T) {
 		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
 		_, first := th.refused(loginKeys(fixtureAlice, "10.0.0.1")...)
 		require.True(t, first)
-		th.forget(loginKeys(fixtureAlice, "10.0.0.1")...)
+		th.forget(loginAttempt{keys: loginKeys(fixtureAlice, "10.0.0.1")})
 		spent, _ := th.refused(loginKeys(fixtureAlice, "10.0.0.1")...)
 		require.False(t, spent)
 		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
@@ -354,6 +354,75 @@ func TestLoginThrottleAnswersTheFirstRefusalOfAWindow(t *testing.T) {
 		spent, first = th.refused("login:beyond", "peer:10.0.0.9")
 		require.True(t, spent)
 		require.True(t, first, "a new minute writes its row")
+	})
+}
+
+// What an attempt took is its own until it ends: its end touches the window it was counted in and no
+// other, a failure is never lost for ending late, and a success beside attempts still being verified
+// does not open the rule for them.
+func TestAnAttemptGivesBackOnlyWhatItTook(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	newTh := func() (*loginThrottle, *fakeClock) {
+		th := newLoginThrottle()
+		clock := &fakeClock{at: start}
+		th.now = clock.now
+		return th, clock
+	}
+	admit := func(t *testing.T, th *loginThrottle, keys ...string) loginAttempt {
+		t.Helper()
+		spent, _, a := th.begin(keys...)
+		require.False(t, spent)
+		return a
+	}
+	t.Run("an attempt that outlived its window takes nothing from the next one", func(t *testing.T) {
+		th, clock := newTh()
+		keys := loginKeys(fixtureAlice, "10.0.0.1")
+		late := admit(t, th, keys...) // begun in the first window, still waiting for the store
+		clock.at = clock.at.Add(loginWindow)
+		var burst []loginAttempt
+		for range loginFailures {
+			burst = append(burst, admit(t, th, keys...))
+		}
+		spent, _, _ := th.begin(keys...)
+		require.True(t, spent, "the next window is spent by its own four")
+		th.release(late)
+		spent, _, _ = th.begin(keys...)
+		require.True(t, spent, "the late attempt gives back to its window, which ended: the next one keeps its four")
+		th.release(burst[0])
+		admit(t, th, keys...) // a place the burst gave back is a place
+	})
+	t.Run("a failure that ends after its window ended is counted where it happens", func(t *testing.T) {
+		th, clock := newTh()
+		late := admit(t, th, "login:alice")
+		clock.at = clock.at.Add(loginWindow)
+		th.failed(late)
+		require.Equal(t, 1, th.size())
+		for range loginFailures - 1 {
+			admit(t, th, "login:alice")
+		}
+		require.True(t, spentKeys(th, "login:alice"), "the late failure is not lost")
+	})
+	t.Run("a success forgets the failures and its own count, and the attempts in flight keep theirs", func(t *testing.T) {
+		th, _ := newTh()
+		keys := loginKeys(fixtureAlice, "10.0.0.1")
+		var inflight []loginAttempt
+		for range loginFailures {
+			inflight = append(inflight, admit(t, th, keys...))
+		}
+		th.forget(inflight[0]) // the right password, answered first
+		require.False(t, spentKeys(th, "login:alice"), "the success gives back its own")
+		one := admit(t, th, keys...) // the rule's number again: three still verified and this one
+		require.True(t, spentKeys(th, "login:alice"), "a fifth beside the three still verified is refused")
+		require.True(t, spentKeys(th, "peer:10.0.0.1"), "under the peer too")
+		for _, a := range inflight[1:] {
+			th.failed(a) // the wrong passwords, answered after the success
+		}
+		th.release(one)
+		require.False(t, spentKeys(th, "login:alice"), "three failures stand: one short of the rule")
+		next := admit(t, th, keys...)
+		require.True(t, spentKeys(th, "login:alice"), "the fourth beside three failures is the last admitted")
+		th.failed(next)
+		require.True(t, spentKeys(th, "login:alice"), "and its failure spends the window")
 	})
 }
 func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
