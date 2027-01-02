@@ -252,19 +252,46 @@ func TestTheCountAsksTheCallersContext(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+// countTook is the time the count took over page(n), of its faster run of two: a preemption of one
+// run is nobody's.
+func countTook(t *testing.T, page func(n int) string, n int) time.Duration {
+	t.Helper()
+	run := func() time.Duration {
+		data := []byte(page(n))
+		started := time.Now()
+		_, err := countPage(t.Context(), data, maxTreeNodes)
+		require.NoError(t, err)
+		return time.Since(started)
+	}
+	return min(run(), run())
+}
+
 // The count's lookups are no walk of the stack: a page of forty thousand unclosed divs took fifteen
 // seconds while every token scanned the stack, and a thousand nested forms — where the model's stack is
-// taller than the parser's, and no limit of its own refuses it — are counted in under two seconds. On
-// deeper pages than the seeded ones the count stays at or above the parser's: three thousand pages of
-// up to six hundred tokens, those the parser refuses past its own limit aside.
+// taller than the parser's, and no limit of its own refuses it — were counted in the same walk. What
+// is pinned is the shape of the work, not the clock: a page eight times as long is counted in eight
+// times the time — at most in three times that, twenty-four — and not in sixty-four times, as the walks
+// grew; a slow machine slows both pages alike, under -race or not (a bound of two seconds on the divs
+// was broken on the runner under -race at 2.13, 2027-01-02). Each page is counted twice and its faster
+// run is taken, so a preemption of one run is nobody's, and no interval is bounded. On deeper pages
+// than the seeded ones the count stays at or above the parser's: three thousand pages of up to six
+// hundred tokens, those the parser refuses past its own limit aside.
 func TestTheCountIsNoWalkOfTheStack(t *testing.T) {
-	for _, page := range []string{strings.Repeat("<div>", 40_000), strings.Repeat("<form>", 1_000)} {
-		started := time.Now()
-		count, err := countPage(t.Context(), []byte(page), maxTreeNodes)
-		require.NoError(t, err)
-		took := time.Since(started)
-		t.Logf("%d tokens and %d counted as rebuilt, in %s", count.tokens, count.rebuilt, took)
-		assert.Less(t, took, 2*time.Second)
+	const eight = 8
+	for _, c := range []struct {
+		name  string
+		page  func(n int) string
+		big   int
+		small int
+	}{
+		{"unclosed divs", func(n int) string { return strings.Repeat("<div>", n) }, 40_000, 40_000 / eight},
+		{"nested forms", func(n int) string { return strings.Repeat("<form>", n) }, 8_000, 8_000 / eight},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			big, small := countTook(t, c.page, c.big), countTook(t, c.page, c.small)
+			t.Logf("%d tokens in %s, %d in %s: %2.1f times the work for %d times the page", c.big, big, c.small, small, float64(big)/float64(small), eight)
+			assert.Lessf(t, big, 3*eight*small, "%d tokens took %s and %d took %s: the work grew %2.1f times for %d times the page, as a walk of the stack would", c.big, big, c.small, small, float64(big)/float64(small), eight)
+		})
 	}
 	for seed := range 3_000 {
 		r := rand.New(rand.NewPCG(uint64(seed), 7))
