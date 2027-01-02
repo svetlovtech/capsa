@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -402,4 +403,34 @@ func TestAWholeFileReassignCarriesNoReceipt(t *testing.T) {
 	v, _, err := svc.PutConcept(t.Context(), bobs, "kb", toBob.Path, stored.Content)
 	require.NoError(t, err)
 	assert.Equal(t, stored.Version, v.Version, "a retried write of unchanged content is a no-op")
+}
+
+// A view's receipt is okf's reader over the stored row — the JSON the write keeps: on the same decoded frontmatter
+// receiptOf answers what (*okf.Concept).TaskReceipt answers: seen, declined with its reason, nothing without a
+// receipt and nothing for a value that is not one of the two. The rule is stated in okf alone.
+func TestTheViewsReceiptIsOkfsReader(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fm           map[string]any
+		kind, reason string
+	}{
+		"seen":                     {map[string]any{okf.ReceiptKey: "seen"}, okf.ReceiptSeen, ""},
+		"declined with its reason": {map[string]any{okf.ReceiptKey: "declined", okf.ReceiptReasonKey: "no time"}, okf.ReceiptDeclined, "no time"},
+		"no receipt":               {map[string]any{okf.AssignKey: "bob"}, "", ""},
+		"a value that is not one":  {map[string]any{okf.ReceiptKey: "accepted", okf.ReceiptReasonKey: "no time"}, "", ""},
+		"a reason beside a seen":   {map[string]any{okf.ReceiptKey: "seen", okf.ReceiptReasonKey: "no time"}, okf.ReceiptSeen, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			row, err := json.Marshal(tc.fm) // as conceptRow keeps a row's frontmatter
+			require.NoError(t, err)
+			var m map[string]any
+			require.NoError(t, json.Unmarshal(row, &m))
+			wantKind, wantReason := (&okf.Concept{Type: okf.TaskType, Frontmatter: m}).TaskReceipt()
+
+			kind, reason := receiptOf(row)
+			assert.Equal(t, wantKind, kind, "as okf reads the row")
+			assert.Equal(t, wantReason, reason)
+			assert.Equal(t, tc.kind, kind)
+			assert.Equal(t, tc.reason, reason)
+		})
+	}
 }

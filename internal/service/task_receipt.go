@@ -87,9 +87,14 @@ func mayWriteReceipt(tok *store.Token, stored *store.Concept, c *okf.Concept, ow
 	addressee := ""
 	if stored == nil {
 		addressee = c.TaskAssign()
-	} else if before, err := okf.ParseConcept(stored.Path, path.Dir(stored.Path), []byte(stored.Content)); err == nil {
-		knownKind, knownReason = receiptAsWritten(before.Frontmatter)
-		addressee = before.TaskAssign()
+	} else {
+		addressee = stored.Assignee
+		// The receipt is read from the parsed file, never from the row's JSON: the guard compares the values as the
+		// files carry them, and JSON gives a float64 for an integer, a string for a date and no key at all where the
+		// block kept its raw text — a reason left as it stands would read as changed.
+		if before, err := okf.ParseConcept(stored.Path, path.Dir(stored.Path), []byte(stored.Content)); err == nil {
+			knownKind, knownReason = receiptAsWritten(before.Frontmatter)
+		}
 	}
 	// A changed addressee beside a receipt — kept or changed — is the reassign the task tool clears by, judged
 	// before the unchanged pass below would let the kept one by.
@@ -121,8 +126,8 @@ func taskReceiptDetail(kind string) map[string]any {
 	return map[string]any{"receipt": kind}
 }
 
-// receiptOf reads a receipt from a stored row's frontmatter — the JSON the write keeps — as okf.Concept.TaskReceipt
-// reads it from a parsed file: the kind, and the reason with a decline alone.
+// receiptOf reads a receipt from a stored row's frontmatter — the JSON the write keeps — through okf's reader of a
+// parsed file, where the rule lives alone: the kind, and the reason with a decline alone.
 func receiptOf(fm []byte) (kind, reason string) {
 	if len(fm) == 0 {
 		return "", ""
@@ -131,12 +136,5 @@ func receiptOf(fm []byte) (kind, reason string) {
 	if err := json.Unmarshal(fm, &m); err != nil {
 		return "", ""
 	}
-	k, _ := m[okf.ReceiptKey].(string)
-	if k != okf.ReceiptSeen && k != okf.ReceiptDeclined {
-		return "", ""
-	}
-	if k == okf.ReceiptDeclined {
-		reason, _ = m[okf.ReceiptReasonKey].(string)
-	}
-	return k, reason
+	return (&okf.Concept{Type: okf.TaskType, Frontmatter: m}).TaskReceipt()
 }
