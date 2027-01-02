@@ -203,6 +203,16 @@ type WriteOptions struct {
 	// both. Only the import sets it; a version written without it has no
 	// such property, and absent reads as false.
 	Imported bool
+	// RefusesTrashed makes a concept in the trash one that is not there. With a
+	// positive ExpectedVersion that is the row's, the write is refused as over a
+	// concept that does not exist — a VersionConflictError whose Stored is 0 —
+	// and the concept stays in the trash, whatever the content; a version that
+	// differs is the conflict a live concept answers. A delete that lands
+	// between the write's read and its statement refuses the write the same
+	// way. The service sets it on a write whose caller named the version
+	// (ExpectVersion). Without it a write of a path in the trash makes the
+	// concept live again: an unchecked write, and the import's.
+	RefusesTrashed bool
 
 	// Chunks are the concept's new chunks, written in the same request as
 	// the concept (nil: only the concept).

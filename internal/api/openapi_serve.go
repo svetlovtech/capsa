@@ -30,8 +30,8 @@ const (
 // loopback alone, as its files are admitted; an anonymous caller has 401. Not LoopbackOnly: the
 // paths are a bearer's too, wherever an automation runs.
 func (h *Handler) registerOpenAPI(mux *http.ServeMux) {
-	mux.Handle("GET "+openAPIYAMLPath, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), "", "", h.servesOpenAPI(marshalDocument, mimeYAML))))
-	mux.Handle("GET "+openAPIJSONPath, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), "", "", h.servesOpenAPI(documentJSON, mimeJSON))))
+	mux.Handle("GET "+openAPIYAMLPath, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), "", "", h.servesOpenAPI(marshalDocument, mimeYAML), h.log())))
+	mux.Handle("GET "+openAPIJSONPath, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), "", "", h.servesOpenAPI(documentJSON, mimeJSON), h.log())))
 }
 
 // servesOpenAPI is one of the two paths: the document built again at the request — no file is

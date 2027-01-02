@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -193,10 +194,11 @@ func Open(dsn string) (*sql.DB, error) {
 }
 
 // OpenWithNotices is Open with the server's notices read: a pool of it hands each to the store's reader, which
-// logs the notice of an index build whose graph no longer fits its memory (logBuildNotice) and keeps no other —
-// as a pool opened by Open keeps them all. The string is read by the driver here, at the open — not at the first
-// statement — and its error is the same ErrNotURL: the driver's quotes the string, and one carries a password.
-func OpenWithNotices(dsn string) (*sql.DB, error) {
+// logs over logger the notice of an index build whose graph no longer fits its memory (logBuildNotice) and keeps
+// no other — as a pool opened by Open keeps them all. The string is read by the driver here, at the open — not at
+// the first statement — and its error is the same ErrNotURL: the driver's quotes the string, and one carries a
+// password.
+func OpenWithNotices(dsn string, logger *slog.Logger) (*sql.DB, error) {
 	if err := CheckURL(dsn); err != nil {
 		return nil, err
 	}
@@ -204,7 +206,7 @@ func OpenWithNotices(dsn string) (*sql.DB, error) {
 	if err != nil {
 		return nil, ErrNotURL
 	}
-	cfg.OnNotice = logBuildNotice
+	cfg.OnNotice = logBuildNotice(logger)
 	db := sql.OpenDB(stdlib.GetConnector(*cfg))
 	db.SetMaxOpenConns(maxOpenConns)
 	return db, nil

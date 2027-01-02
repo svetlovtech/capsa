@@ -21,16 +21,16 @@ const (
 // readXLSX reads a workbook: every sheet of the book under its heading, as a
 // Markdown table of its header and its first rows — the rows left out are said
 // by a count — and each cell's value as it is stored.
-func readXLSX(_ context.Context, _ *Reader, src *source) (*draft, error) {
+func readXLSX(ctx context.Context, _ *Reader, src *source) (*draft, error) {
 	zr, err := openArchive(src.data)
 	if err != nil {
 		return nil, err
 	}
-	shared, err := sharedStrings(zr)
+	shared, err := sharedStrings(ctx, zr)
 	if err != nil {
 		return nil, err
 	}
-	rels, err := relationships(zr, "xl/_rels/workbook.xml.rels")
+	rels, err := relationships(ctx, zr, "xl/_rels/workbook.xml.rels")
 	if err != nil {
 		return nil, err
 	}
@@ -38,13 +38,13 @@ func readXLSX(_ context.Context, _ *Reader, src *source) (*draft, error) {
 	if err != nil {
 		return nil, err
 	}
-	book, err := parseXML(data)
+	book, err := parseXML(ctx, data)
 	if err != nil {
 		return nil, err
 	}
 	w := &xlsxWriter{shared: shared}
 	for _, s := range book.find("sheets").all("sheet") {
-		if err := w.sheet(zr, s.attr("name"), "xl/"+strings.TrimPrefix(strings.TrimPrefix(rels[s.attr("id")], "/"), "xl/")); err != nil {
+		if err := w.sheet(ctx, zr, s.attr("name"), "xl/"+strings.TrimPrefix(strings.TrimPrefix(rels[s.attr("id")], "/"), "xl/")); err != nil {
 			return nil, err
 		}
 	}
@@ -61,12 +61,12 @@ func readXLSX(_ context.Context, _ *Reader, src *source) (*draft, error) {
 
 // sharedStrings reads the strings a workbook shares, by their index. A phonetic
 // guide beside a string is not the string.
-func sharedStrings(zr *zip.Reader) ([]string, error) {
+func sharedStrings(ctx context.Context, zr *zip.Reader) ([]string, error) {
 	data, err := optionalPart(zr, "xl/sharedStrings.xml")
 	if err != nil || data == nil {
 		return nil, err
 	}
-	root, err := parseXML(data)
+	root, err := parseXML(ctx, data)
 	if err != nil {
 		return nil, fmt.Errorf("the workbook's strings cannot be read: %w", err)
 	}
@@ -89,12 +89,12 @@ type xlsxWriter struct {
 
 // sheet writes one sheet: its heading, the table of its header and its first
 // rows, and the count of the rows left out.
-func (w *xlsxWriter) sheet(zr *zip.Reader, name, target string) error {
+func (w *xlsxWriter) sheet(ctx context.Context, zr *zip.Reader, name, target string) error {
 	data, err := part(zr, target)
 	if err != nil {
 		return err
 	}
-	root, err := parseXML(data)
+	root, err := parseXML(ctx, data)
 	if err != nil {
 		return err
 	}

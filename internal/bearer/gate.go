@@ -32,18 +32,21 @@ const SessionCookie = "capsa_session"
 // (`{slug}` in its path) gets the member's level on it — no grant: 404, as an unknown base, the session
 // standing; a level below the route's scope: 403 naming the scope, as a token's. A route naming none gets the
 // union of the member's grants. An admin's session answers the admin scope on every route. The session is read
-// at every request, so a level changed is seen at the next one.
-func WrapAdminAs(tokens authenticator, console sessions, scope, sessionScope string, next http.Handler) http.Handler {
-	return sessionGate(console, sessionScope, Wrap(tokens, scope, next), next)
+// at every request, so a level changed is seen at the next one. The gate's lines — a store that fails — go to
+// logger; none given, to slog's default.
+func WrapAdminAs(tokens authenticator, console sessions, scope, sessionScope string, next http.Handler, logger *slog.Logger) http.Handler {
+	logger = logOf(logger)
+	return sessionGate(console, sessionScope, logger, Wrap(tokens, scope, next, logger), next)
 }
 
 // WrapAdminEither is WrapAdminAs for a line of the console alone, which names a scope of its own — read or
 // write. A bearer is held to own or to the admin scope, as on every route of the admin API: a token of that
 // scope reaches the line, and an administrator's token keeps it. A bearer with neither is refused naming own.
 // A session's cookie is held to sessionScope, as there. The refusals are WrapAdminAs's.
-func WrapAdminEither(tokens authenticator, console sessions, own, sessionScope string, next http.Handler) http.Handler {
+func WrapAdminEither(tokens authenticator, console sessions, own, sessionScope string, next http.Handler, logger *slog.Logger) http.Handler {
+	logger = logOf(logger)
 	asBearer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tok, ok := authenticate(tokens, w, r)
+		tok, ok := authenticate(tokens, logger, w, r)
 		if !ok {
 			return
 		}
@@ -53,13 +56,13 @@ func WrapAdminEither(tokens authenticator, console sessions, own, sessionScope s
 		}
 		serve(w, r, tok, scope, next)
 	})
-	return sessionGate(console, sessionScope, asBearer, next)
+	return sessionGate(console, sessionScope, logger, asBearer, next)
 }
 
 // sessionGate is the gate of the admin API around asBearer — the bearer's own gate, next inside it —: a request
 // with an Authorization header, or without a session's cookie, is the bearer's; a cookie is the session's, read
-// at the request.
-func sessionGate(console sessions, sessionScope string, asBearer, next http.Handler) http.Handler {
+// at the request. A session store that fails is one line at warn, to logger.
+func sessionGate(console sessions, sessionScope string, logger *slog.Logger, asBearer, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			asBearer.ServeHTTP(w, r)
@@ -90,7 +93,7 @@ func sessionGate(console sessions, sessionScope string, asBearer, next http.Hand
 			writeError(w, http.StatusUnauthorized, "no session, or the session ran out")
 			return
 		default:
-			slog.Warn("capsa: session store unavailable", "error", err)
+			logger.Warn("capsa: session store unavailable", "error", err)
 			writeError(w, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
 			return
 		}

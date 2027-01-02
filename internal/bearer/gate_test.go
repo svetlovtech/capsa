@@ -149,7 +149,7 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 	// what it keeps.
 	route := WrapAdminAs(svc.Tokens(), svc.Console(), store.ScopeAdmin, store.ScopeWrite, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		got = From(r.Context())
-	}))
+	}), nil)
 	rec = send(t, route, hostConsole, peerBrowser, theCookie(token))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, "alice", strings.TrimPrefix(got.Name, "user:"))
@@ -169,7 +169,7 @@ func originOnly(token, origin string) map[string]string {
 func TestWrapAdminEither(t *testing.T) {
 	svc := newService(t)
 	reached := false
-	h := WrapAdminEither(svc.Tokens(), svc.Console(), store.ScopeRead, store.ScopeRead, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	h := WrapAdminEither(svc.Tokens(), svc.Console(), store.ScopeRead, store.ScopeRead, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }), nil)
 	const bearer = "Authorization"
 
 	t.Run("a bearer", func(t *testing.T) {
@@ -379,7 +379,7 @@ func TestWrapNeverReadsACookie(t *testing.T) {
 	svc := newService(t)
 	token := openSession(t, svc, "alice")
 	var reached bool
-	h := Wrap(svc.Tokens(), "", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	h := Wrap(svc.Tokens(), "", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }), nil)
 	rec := send(t, h, hostConsole, peerBrowser, theCookie(token))
 	assert.False(t, reached)
 	assertRefusal(t, rec, http.StatusUnauthorized, detailMissingAuth)

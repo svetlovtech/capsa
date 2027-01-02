@@ -34,7 +34,7 @@ func TestWrapRefusesATokenThatRanOutAsARevokedOne(t *testing.T) {
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("the wrapped handler must not run")
 	})
-	gate := Wrap(svc.Tokens(), store.ScopeRead, next)
+	gate := Wrap(svc.Tokens(), store.ScopeRead, next, nil)
 	expired, gone := call(t, gate, "Bearer "+plaintext), call(t, gate, "Bearer "+revoked.plaintext)
 	require.Equal(t, http.StatusForbidden, expired.Code)
 	assert.Equal(t, gone.Code, expired.Code, "the same status as a revoked token")

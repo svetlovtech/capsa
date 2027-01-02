@@ -212,28 +212,42 @@ func refusedMine(login string) error {
 }
 
 // Login checks a login and makes its session. It answers the token the cookie carries — raw, once: the
-// store holds its hash alone — and the session. A refusal is one read and one audit row of its own, with
-// its reason: `password`, `disabled` or `throttled`; peer is the caller's address ("" for none). The
-// reason `throttled` is written once a window for a key refused in it — the first refusal of the window
-// — and the refusals after it, inside the window, write none: a caller that keeps trying behind a proxy
-// grows the log by no row of them. A login refused because the throttle's count is full — its name or
-// its peer outside it — is written once a minute while the count is full.
+// store holds its hash alone — and the session. The throttle is asked first, and an attempt it admits is
+// counted from that moment: a burst of logins begun together runs no more than the rule's number of
+// verifications of a password under one name or from one peer, and the rest is refused before the store
+// is asked and the password hashed. What an attempt took is its own until it ends: a failure keeps it, a
+// success forgets the failures of its keys and gives back its own — the attempts still being verified
+// keep theirs — and an attempt that ends as neither — the store's error, or the right password of a user
+// who is closed out — gives it back, to the window it took it from and to no other. A refusal is one read
+// and one audit row of its own, with its reason:
+// `password`, `disabled` or `throttled`; peer is the caller's address ("" for none). The reason
+// `throttled` is written once a window for a key refused in it — the first refusal of the window — and
+// the refusals after it, inside the window, write none: a caller that keeps trying behind a proxy grows
+// the log by no row of them. A login refused because the throttle's count is full — its name or its
+// peer outside it — is written once a minute while the count is full.
 //
 // The refusal does not say which was wrong (ErrBadLogin). A row that cannot be written does not turn
 // a refusal into a login.
 func (c *console) Login(ctx context.Context, login, password, peer string) (string, *store.Session, error) {
 	const op = "login"
 	keys := loginKeys(login, peer)
-	refused := func(reason string, actor string) error {
-		c.throttle.fail(keys...)
-		c.auditRefused(ctx, actor, reason, peer)
-		return ErrBadLogin
-	}
-	if spent, first := c.throttle.refused(keys...); spent {
+	spent, first, a := c.throttle.begin(keys...)
+	if spent {
 		if first {
 			c.auditRefused(ctx, "", "throttled", peer)
 		}
 		return "", nil, ErrLoginThrottled
+	}
+	refused := func(reason string, actor string) error {
+		c.throttle.failed(a)
+		c.auditRefused(ctx, actor, reason, peer)
+		return ErrBadLogin
+	}
+	// Neither a failure nor a session — the store that failed, or the right password of a user who is
+	// closed out: the attempt gives back what it took, as one that never began.
+	uncounted := func(err error) error {
+		c.throttle.release(a)
+		return err
 	}
 	login = normalizeLogin(login)
 	u, err := c.repo.GetUserByLogin(ctx, login)
@@ -241,7 +255,7 @@ func (c *console) Login(ctx context.Context, login, password, peer string) (stri
 		verifyPassword(dummyHash(), password)
 		return "", nil, refused("password", "")
 	} else if err != nil {
-		return "", nil, wrap(op, err)
+		return "", nil, uncounted(wrap(op, err))
 	}
 	actor := userActor(u)
 	if !verifyPassword(u.PasswordHash, password) {
@@ -254,19 +268,19 @@ func (c *console) Login(ctx context.Context, login, password, peer string) (stri
 		// A user given no bundle — the cascade took the last one — is closed out, and the refusal says why:
 		// the password was right, so the throttle counts nothing.
 		c.auditRefused(ctx, actor, "no_bundle", peer)
-		return "", nil, fmt.Errorf("%w: an administrator gives one with \"capsa user bundles %s SLUG,…\"", store.ErrUserNoBundle, u.Login)
+		return "", nil, uncounted(fmt.Errorf("%w: an administrator gives one with \"capsa user bundles %s SLUG,…\"", store.ErrUserNoBundle, u.Login))
 	}
 	token, err := newSessionToken()
 	if err != nil {
-		return "", nil, wrap(op, err)
+		return "", nil, uncounted(wrap(op, err))
 	}
 	sess, err := c.repo.CreateSession(ctx, u.ID, hashToken(token), DefaultSessionTTL,
 		&store.AuditRow{Actor: actor, Action: store.ActionSessionLogin})
 	if err != nil {
-		return "", nil, wrap(op, err)
+		return "", nil, uncounted(wrap(op, err))
 	}
 	sess.Hash = "" // the store's key stays the store's
-	c.throttle.forget(keys...)
+	c.throttle.forget(a)
 	return token, sess, nil
 }
 

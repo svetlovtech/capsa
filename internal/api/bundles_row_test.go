@@ -57,7 +57,7 @@ func TestABaseNamedByARouteIsOneRowOfTheStore(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
-	})))
+	}), nil))
 	for _, tc := range []struct {
 		name, tok, slug string
 		want            int

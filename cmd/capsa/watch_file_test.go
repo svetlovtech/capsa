@@ -309,6 +309,40 @@ func TestWatchAMarkdownBesideASourceHasTheLastWord(t *testing.T) {
 	}
 }
 
+// Under --prune the hold for a file the walk could not read comes before anything else of the pass: a
+// source changed beside it goes nowhere and the feed is not read — no request reaches the door. The
+// sources went first on the assumption that the archive follows them; held, they would leave the text
+// the door read in the concept's place of its X.md for as long as the file cannot be read. Readable
+// again, the source goes by the file's door and the archive follows it.
+func TestWatchUnderPruneAnUnreadableFileHoldsTheSourcesToo(t *testing.T) {
+	st := syncSetup(t)
+	st.put(t, map[string]string{"specs/spec.pdf": "%PDF-1.7\na spec\n", "notes/b.md": "---\ntype: Document\n---\n# B\n\nSaved beside a note that could not be read.\n"})
+	st.unreadable(t, "a.md")
+	before, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once", "--prune")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: a.md: was not read", "the file is named, with what was held")
+	assert.Equal(t, 0, st.door.asksOf(), "no request reached the door: neither the feed, nor the file's door, nor the archive's")
+	assert.Empty(t, st.door.filesOf(), "the source beside the unreadable file was not sent")
+	after, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+	assert.Equal(t, before, after, "the state stands: the pass is taken again")
+
+	// Readable again: the source goes by the file's door, and the archive follows it.
+	st.readable(t, "a.md")
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once", "--prune")
+	require.Equal(t, exitOK, code, out.stderr)
+	files := st.door.filesOf()
+	require.Len(t, files, 1, "one request for the source, once the file reads")
+	assert.Equal(t, "specs/spec.pdf", files[0].name)
+	hits, archives, queries := st.door.kept()
+	assert.Equal(t, 1, hits, "and one archive, after it")
+	assert.Equal(t, "prune=true", queries[len(queries)-1], "the archive is the door's to prune by")
+	assert.Contains(t, archives[len(archives)-1], "a.md", "readable again, the file is in it")
+}
+
 // A token the file's door refuses ends the watch, as on every door: 401 and 403 stop it, 404 is the
 // bundle's, and the state stands as it was.
 func TestWatchStopsOnTheFileDoorsRefusal(t *testing.T) {

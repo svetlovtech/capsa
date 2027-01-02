@@ -16,7 +16,7 @@ import (
 // document and Markdown does not hold — a footnote's mark, a text box, a
 // picture, a symbol — is counted, and said once; a footnote's text, in a part
 // of its own, is not read.
-func readDOCX(_ context.Context, _ *Reader, src *source) (*draft, error) {
+func readDOCX(ctx context.Context, _ *Reader, src *source) (*draft, error) {
 	zr, err := openArchive(src.data)
 	if err != nil {
 		return nil, err
@@ -25,12 +25,12 @@ func readDOCX(_ context.Context, _ *Reader, src *source) (*draft, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc, err := parseXML(data)
+	doc, err := parseXML(ctx, data)
 	if err != nil {
 		return nil, err
 	}
 	w := &docxWriter{unread: map[string]int{}}
-	if err := w.open(zr); err != nil {
+	if err := w.open(ctx, zr); err != nil {
 		return nil, err
 	}
 	body := doc.find("body")
@@ -323,7 +323,7 @@ type docxWriter struct {
 }
 
 // open reads the parts a document refers to: its styles, its numbering and the targets of its links.
-func (w *docxWriter) open(zr *zip.Reader) error {
+func (w *docxWriter) open(ctx context.Context, zr *zip.Reader) error {
 	w.styles, w.nums, w.levels = docxStyles{}, map[string]string{}, map[string]bool{}
 	styles, err := optionalPart(zr, "word/styles.xml")
 	if err != nil {
@@ -333,19 +333,19 @@ func (w *docxWriter) open(zr *zip.Reader) error {
 	if err != nil {
 		return err
 	}
-	w.rels, err = relationships(zr, "word/_rels/document.xml.rels")
+	w.rels, err = relationships(ctx, zr, "word/_rels/document.xml.rels")
 	if err != nil {
 		return err
 	}
 	if styles != nil {
-		root, err := parseXML(styles)
+		root, err := parseXML(ctx, styles)
 		if err != nil {
 			return fmt.Errorf("the document's styles cannot be read: %w", err)
 		}
 		w.styles = readStyles(root)
 	}
 	if numbering != nil {
-		root, err := parseXML(numbering)
+		root, err := parseXML(ctx, numbering)
 		if err != nil {
 			return fmt.Errorf("the document's numbering cannot be read: %w", err)
 		}
@@ -354,9 +354,18 @@ func (w *docxWriter) open(zr *zip.Reader) error {
 	return nil
 }
 
-// blocks writes the elements of a body in its order: a paragraph, a table, the content of a control.
+// blocks writes the elements of a body in its order: a paragraph, a table, the content of a control. A
+// control's content is a level of its own: the walk keeps a stack of the levels it has open.
 func (w *docxWriter) blocks(kids []*xnode) {
-	for _, k := range kids {
+	levels := [][]*xnode{kids}
+	for len(levels) > 0 {
+		rest := levels[len(levels)-1]
+		if len(rest) == 0 {
+			levels = levels[:len(levels)-1]
+			continue
+		}
+		k := rest[0]
+		levels[len(levels)-1] = rest[1:]
 		switch k.name {
 		case "p":
 			w.paragraph(k)
@@ -364,7 +373,7 @@ func (w *docxWriter) blocks(kids []*xnode) {
 			w.table(k)
 		case "sdt":
 			if c := k.child("sdtContent"); c != nil {
-				w.blocks(c.kids)
+				levels = append(levels, c.kids)
 			}
 		case "altChunk":
 			w.unread["embedded documents"]++
@@ -504,10 +513,25 @@ func (w *docxWriter) spans(p *xnode) []span {
 }
 
 // inline appends what flows inside an element: the text of each run under its
-// formatting. An insertion under a revision is the text; a deletion is not.
+// formatting. An insertion under a revision is the text; a deletion is not. An
+// element's kids are a level of the walk, each under the formatting it
+// inherits: the walk keeps a stack of the levels it has open, whatever the depth.
 func (w *docxWriter) inline(dst *[]span, n *xnode, in span) {
-	for _, k := range n.kids {
-		s := in
+	type open struct {
+		kids []*xnode
+		next int
+		in   span
+	}
+	st := []open{{kids: n.kids, in: in}}
+	for len(st) > 0 {
+		f := &st[len(st)-1]
+		if f.next == len(f.kids) {
+			st = st[:len(st)-1]
+			continue
+		}
+		k := f.kids[f.next]
+		f.next++
+		s := f.in
 		switch k.name {
 		case "r":
 			s = s.run(k, w.styles)
@@ -516,12 +540,12 @@ func (w *docxWriter) inline(dst *[]span, n *xnode, in span) {
 			}
 		case "hyperlink":
 			s.href = w.href(k)
-			w.inline(dst, k, s)
+			st = append(st, open{kids: k.kids, in: s})
 		case "ins", "smartTag", "fldSimple":
-			w.inline(dst, k, s)
+			st = append(st, open{kids: k.kids, in: s})
 		case "sdt":
 			if c := k.child("sdtContent"); c != nil {
-				w.inline(dst, c, s)
+				st = append(st, open{kids: c.kids, in: s})
 			}
 		}
 	}
