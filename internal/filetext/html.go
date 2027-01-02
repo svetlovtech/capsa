@@ -27,6 +27,11 @@ func readHTML(ctx context.Context, _ *Reader, src *source) (*draft, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The elements the parser would rebuild are counted before the parse, from the tokens: with them the
+	// tree is over its bound, and nothing is made.
+	if room := maxTreeNodes - tokens.nodes; rebuiltHTML(src.data, room) > room {
+		return nil, &treeError{what: "nodes", max: maxTreeNodes}
+	}
 	doc, err := html.Parse(newParseReader(ctx, src.data, tokens.longest))
 	if err != nil {
 		if ctx.Err() != nil {
