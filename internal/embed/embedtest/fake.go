@@ -49,9 +49,6 @@ func NewFakeImage(dim int) *Fake {
 	return f
 }
 
-// TakesImages says whether the fake declares the capability.
-func (f *Fake) TakesImages() bool { return f.images }
-
 // Modalities is what the fake declares: text, and pictures for one made by NewFakeImage.
 func (f *Fake) Modalities() embed.Modality {
 	if f.images {
